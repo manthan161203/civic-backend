@@ -72,7 +72,7 @@ Each fix ships with a test that fails before it and passes after it.
   - [x] `scripts/seed_demo.py`: no seeded citizen had an email, so every citizen landed on
     setup. Dates were already relative to the seed run; the charts were empty because the dev
     database was seeded in July. Re-run `uv run python scripts/seed_demo.py` to refresh them.
-- [ ] OTP hardening, as its own PR with a migration (needs approval):
+- [x] OTP hardening, as its own PR with a migration (approved 2026-12-03):
   - store a hash of the code, not the code
   - add a `purpose` column so a login OTP cannot reset a password
   - attempt counter with lockout
