@@ -1,0 +1,60 @@
+"""The async database layer: engine, session factory and the request dependency.
+
+New code (``app/repositories``, ``app/services``, ``/api/v1`` routes) uses this.
+The sync engine in ``app/database.py`` keeps serving the legacy routes until each
+domain moves over (roadmap P4); both read the same ``DATABASE_URL``.
+
+Rules (CLAUDE.md, target architecture): one ``AsyncSession`` per request,
+``expire_on_commit=False`` so objects stay readable after a commit, relationships
+loaded with ``selectinload``, and services (not repositories) commit.
+"""
+
+from collections.abc import AsyncIterator
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import settings
+
+
+def build_async_database_url(database_url: str) -> str:
+    """The same database, addressed through the asyncpg driver.
+
+    ``DATABASE_URL`` is written for psycopg2. asyncpg names its TLS switch ``ssl``
+    rather than ``sslmode`` and rejects libpq-only options, so those are mapped
+    or dropped here instead of asking for a second URL in every environment.
+    """
+    parts = urlsplit(database_url)
+    scheme = "postgresql+asyncpg"
+    query = []
+    for key, value in parse_qsl(parts.query):
+        if key == "sslmode":
+            query.append(("ssl", value))
+        elif key in ("connect_timeout", "application_name", "keepalives", "keepalives_idle"):
+            continue
+        else:
+            query.append((key, value))
+    return urlunsplit((scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+async_engine = create_async_engine(
+    build_async_database_url(settings.DATABASE_URL),
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+    pool_pre_ping=True,
+    pool_recycle=300,
+    pool_timeout=15,
+    connect_args={"server_settings": {"application_name": "civic_app_async"}},
+)
+
+AsyncSessionLocal = async_sessionmaker(async_engine, expire_on_commit=False, autoflush=False)
+
+
+async def get_async_session() -> AsyncIterator[AsyncSession]:
+    """FastAPI dependency: one AsyncSession per request, rolled back on error."""
+    async with AsyncSessionLocal() as session:
+        try:
+            yield session
+        except Exception:
+            await session.rollback()
+            raise

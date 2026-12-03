@@ -62,8 +62,8 @@ pool_stats = PoolStats()
 engine = create_engine(
     settings.DATABASE_URL,
     poolclass=QueuePool,
-    pool_size=5,  # Increased from 2 to 5 for better concurrency
-    max_overflow=2,  # Allow 2 temporary connections during spikes
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
     pool_pre_ping=True,  # Test connections before use (critical for stability)
     pool_recycle=300,  # Recycle connections every 5 minutes
     pool_timeout=15,  # Increased from 10 to 15 seconds timeout

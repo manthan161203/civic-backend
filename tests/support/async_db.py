@@ -1,0 +1,57 @@
+"""Async test fixtures: a rolled-back AsyncSession and an httpx client wired to it.
+
+The async twin of ``db`` and ``client`` in ``tests/conftest.py``. Each test runs
+inside a transaction on one connection; the session joins it with
+``join_transaction_mode="create_savepoint"``, so a service's ``commit()`` only
+releases a SAVEPOINT and the test's writes are rolled back at the end.
+
+Use them in a test module with ``pytest_plugins = ["tests.support.async_db"]``.
+"""
+
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
+
+from app.core.database import build_async_database_url, get_async_session
+from app.main import app
+from tests.conftest import TEST_DATABASE_URL
+
+
+@pytest_asyncio.fixture
+async def async_session(engine) -> AsyncIterator[AsyncSession]:
+    """An AsyncSession whose writes vanish after the test. Depends on ``engine`` for the schema."""
+    # NullPool: each test's event loop gets its own connection, never a pooled
+    # one bound to a loop that has already closed.
+    test_engine = create_async_engine(
+        build_async_database_url(TEST_DATABASE_URL), poolclass=NullPool
+    )
+    async with test_engine.connect() as connection:
+        transaction = await connection.begin()
+        session = AsyncSession(
+            bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        )
+        try:
+            yield session
+        finally:
+            await session.close()
+            await transaction.rollback()
+    await test_engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def async_client(async_session: AsyncSession) -> AsyncIterator[httpx.AsyncClient]:
+    """An httpx client calling the app in-process, with requests using ``async_session``."""
+
+    async def override_session() -> AsyncIterator[AsyncSession]:
+        yield async_session
+
+    app.dependency_overrides[get_async_session] = override_session
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            yield client
+    finally:
+        app.dependency_overrides.pop(get_async_session, None)
