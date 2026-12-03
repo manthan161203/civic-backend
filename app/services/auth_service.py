@@ -187,9 +187,13 @@ def revoke_refresh_token(token: str, db: Session, commit: bool = True) -> bool:
 
     token_hash = _hash_token(token)
     try:
-        updated = db.query(RefreshToken).filter(
-            RefreshToken.token_hash == token_hash,
-        ).update({"is_revoked": True})
+        updated = (
+            db.query(RefreshToken)
+            .filter(
+                RefreshToken.token_hash == token_hash,
+            )
+            .update({"is_revoked": True})
+        )
         if commit:
             db.commit()
         if updated:
@@ -214,10 +218,14 @@ def revoke_all_user_tokens(user_id: str, db: Session) -> None:
     from app.models.refresh_token import RefreshToken
 
     try:
-        count = db.query(RefreshToken).filter(
-            RefreshToken.user_id == user_id,
-            RefreshToken.is_revoked == False,
-        ).update({"is_revoked": True})
+        count = (
+            db.query(RefreshToken)
+            .filter(
+                RefreshToken.user_id == user_id,
+                RefreshToken.is_revoked == False,
+            )
+            .update({"is_revoked": True})
+        )
         db.commit()
         logger.info(f"Revoked {count} refresh token(s) for user {user_id}")
     except Exception as e:

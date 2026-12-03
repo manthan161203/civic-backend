@@ -105,8 +105,11 @@ def test_duplicate_reward_row_is_rejected_by_the_database(db, citizen):
     for _ in range(2):
         db.add(
             RewardTransaction(
-                id=uuid.uuid4(), user_id=citizen.id, points=10,
-                event_type="report_issue", reference_id=ref,
+                id=uuid.uuid4(),
+                user_id=citizen.id,
+                points=10,
+                event_type="report_issue",
+                reference_id=ref,
             )
         )
     with pytest.raises(IntegrityError):
@@ -170,5 +173,7 @@ def test_vote_received_accumulates_per_vote(db, citizen):
     assert total == 50
     assert _points(db, citizen) == 50 * POINT_VALUES["vote_received"]
 
-    earned = {b.badge_key for b in db.query(UserBadge).filter(UserBadge.user_id == citizen.id).all()}
+    earned = {
+        b.badge_key for b in db.query(UserBadge).filter(UserBadge.user_id == citizen.id).all()
+    }
     assert "community_voice" in earned, "50 upvotes should unlock community_voice"

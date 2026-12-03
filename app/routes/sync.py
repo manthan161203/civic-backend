@@ -38,6 +38,7 @@ class SyncAction(BaseModel):
         timestamp: When the action was performed offline (ISO 8601).
         client_id: Client-generated unique ID to prevent duplicate processing.
     """
+
     action: str = Field(
         ...,
         description="create_issue | accept_task | start_task | update_location | add_note",
@@ -49,7 +50,9 @@ class SyncAction(BaseModel):
 
 
 class SyncRequest(BaseModel):
-    actions: List[SyncAction] = Field(..., min_length=1, max_length=50, description="Queued offline actions (max 50)")
+    actions: List[SyncAction] = Field(
+        ..., min_length=1, max_length=50, description="Queued offline actions (max 50)"
+    )
 
 
 class SyncResult(BaseModel):
@@ -141,8 +144,8 @@ def sync_offline_actions(
             # for this action to happen, and it has.
             result.success = True
             result.duplicate = True
-            result.resource_id = (
-                already_done.get(action.client_id) or seen_in_batch.get(action.client_id)
+            result.resource_id = already_done.get(action.client_id) or seen_in_batch.get(
+                action.client_id
             )
             results.append(result)
             continue
@@ -181,7 +184,10 @@ def sync_offline_actions(
             # SQL fragments, column names and value details.
             logger.warning(
                 "Sync action %s failed for user %s: %s",
-                action.action, current_user.id, e, exc_info=True,
+                action.action,
+                current_user.id,
+                e,
+                exc_info=True,
             )
             result.error = "Action could not be applied"
 
@@ -192,16 +198,22 @@ def sync_offline_actions(
     except Exception as e:
         db.rollback()
         logger.error(f"Sync commit failed: {e}", exc_info=True)
-        return SyncResponse(processed=0, results=[
-            SyncResult(client_id=r.client_id, success=False, error="Batch commit failed") for r in results
-        ])
+        return SyncResponse(
+            processed=0,
+            results=[
+                SyncResult(client_id=r.client_id, success=False, error="Batch commit failed")
+                for r in results
+            ],
+        )
 
     # Rewards are granted only once the batch is durably committed, and outside
     # any savepoint — `award_event` commits, which inside `begin_nested()` would
     # end the batch transaction early.
     _award_synced_reports(db, current_user, body.actions, results)
 
-    logger.info(f"Sync: {processed}/{len(body.actions)} actions processed for user {current_user.id}")
+    logger.info(
+        f"Sync: {processed}/{len(body.actions)} actions processed for user {current_user.id}"
+    )
     return SyncResponse(processed=processed, results=results)
 
 
@@ -294,7 +306,9 @@ def _sync_create_issue(db: Session, user: User, action: SyncAction) -> uuid.UUID
         issue_type=body.issue_type.value if hasattr(body.issue_type, "value") else body.issue_type,
         custom_issue_type_label=body.custom_issue_type_label,
         severity=body.severity or ISSUE_SEVERITY_DEFAULT,
-        priority=ISSUE_PRIORITY_URGENT if body.is_sos else (body.priority or ISSUE_PRIORITY_DEFAULT),
+        priority=ISSUE_PRIORITY_URGENT
+        if body.is_sos
+        else (body.priority or ISSUE_PRIORITY_DEFAULT),
         department=body.department,
         description=body.description,
         latitude=body.latitude,
@@ -328,10 +342,14 @@ def _sync_create_issue(db: Session, user: User, action: SyncAction) -> uuid.UUID
 def _sync_accept_task(db: Session, user: User, action: SyncAction):
     if not action.issue_id:
         raise HTTPException(status_code=400, detail="issue_id required")
-    issue = db.query(Issue).filter(
-        Issue.id == action.issue_id,
-        Issue.assigned_worker_id == user.id,
-    ).first()
+    issue = (
+        db.query(Issue)
+        .filter(
+            Issue.id == action.issue_id,
+            Issue.assigned_worker_id == user.id,
+        )
+        .first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Task not found or not assigned to you")
     # Accepting starts the work, exactly as POST /workers/tasks/{id}/accept does
@@ -339,19 +357,21 @@ def _sync_accept_task(db: Session, user: User, action: SyncAction):
     # a no-op — so a worker who accepted a task offline came back online to find
     # it still sitting unaccepted.
     if issue.status != "assigned":
-        raise HTTPException(
-            status_code=400, detail="Task cannot be accepted in its current state"
-        )
+        raise HTTPException(status_code=400, detail="Task cannot be accepted in its current state")
     issue.status = "in_progress"
 
 
 def _sync_start_task(db: Session, user: User, action: SyncAction):
     if not action.issue_id:
         raise HTTPException(status_code=400, detail="issue_id required")
-    issue = db.query(Issue).filter(
-        Issue.id == action.issue_id,
-        Issue.assigned_worker_id == user.id,
-    ).first()
+    issue = (
+        db.query(Issue)
+        .filter(
+            Issue.id == action.issue_id,
+            Issue.assigned_worker_id == user.id,
+        )
+        .first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Task not found or not assigned to you")
     if issue.status in ("assigned", "open"):
@@ -392,10 +412,14 @@ def _sync_add_note(db: Session, user: User, action: SyncAction):
     if not notes or not str(notes).strip():
         raise HTTPException(status_code=400, detail="notes required in payload")
 
-    issue = db.query(Issue).filter(
-        Issue.id == action.issue_id,
-        Issue.assigned_worker_id == user.id,
-    ).first()
+    issue = (
+        db.query(Issue)
+        .filter(
+            Issue.id == action.issue_id,
+            Issue.assigned_worker_id == user.id,
+        )
+        .first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Task not found or not assigned to you")
 

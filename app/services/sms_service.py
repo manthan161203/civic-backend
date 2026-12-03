@@ -41,8 +41,7 @@ async def send_otp(phone: str, code: str) -> bool:
     # locking every user out with no error surfaced anywhere.
     if not settings.MSG91_API_KEY or not settings.MSG91_TEMPLATE_ID:
         logger.error(
-            "MSG91 is not configured (API key and/or template ID missing) — "
-            "cannot send OTP to %s",
+            "MSG91 is not configured (API key and/or template ID missing) — cannot send OTP to %s",
             phone,
         )
         return False

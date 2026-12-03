@@ -47,9 +47,16 @@ logger = get_logger("seed_locations")
 
 DEFAULT_CSV = Path(__file__).resolve().parent / "locations_gujarat.csv"
 REQUIRED_COLUMNS = {
-    "district", "district_lat", "district_lon",
-    "taluka", "taluka_lat", "taluka_lon",
-    "ward_number", "ward", "ward_lat", "ward_lon",
+    "district",
+    "district_lat",
+    "district_lon",
+    "taluka",
+    "taluka_lat",
+    "taluka_lon",
+    "ward_number",
+    "ward",
+    "ward_lat",
+    "ward_lon",
 }
 
 
@@ -172,7 +179,9 @@ def seed(csv_path: Path, state_name: str, dry_run: bool) -> int:
                     )
                 )
                 created["ward"] += 1
-                logger.info("    Ward created: %s / %s / %s (#%s)", d_name, t_name, w_name, ward_number)
+                logger.info(
+                    "    Ward created: %s / %s / %s (#%s)", d_name, t_name, w_name, ward_number
+                )
             else:
                 skipped["ward"] += 1
 
@@ -183,10 +192,13 @@ def seed(csv_path: Path, state_name: str, dry_run: bool) -> int:
             db.commit()
 
         logger.info(
-            "Created %d district(s), %d taluka(s), %d ward(s); "
-            "existing rows left alone: %d/%d/%d",
-            created["district"], created["taluka"], created["ward"],
-            skipped["district"], skipped["taluka"], skipped["ward"],
+            "Created %d district(s), %d taluka(s), %d ward(s); existing rows left alone: %d/%d/%d",
+            created["district"],
+            created["taluka"],
+            created["ward"],
+            skipped["district"],
+            skipped["taluka"],
+            skipped["ward"],
         )
         return 0
 
@@ -206,9 +218,7 @@ def main() -> int:
         default=os.getenv("SEED_STATE_NAME", "Gujarat"),
         help="State name for the districts (default: Gujarat)",
     )
-    parser.add_argument(
-        "--dry-run", action="store_true", help="Report changes without writing"
-    )
+    parser.add_argument("--dry-run", action="store_true", help="Report changes without writing")
     args = parser.parse_args()
     return seed(args.file, args.state, args.dry_run)
 

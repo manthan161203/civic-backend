@@ -143,12 +143,16 @@ async def _dev_verify_otp(aadhaar_number: str, otp: str, db) -> Optional[dict]:
     from app.models.otp import OTP
 
     key = f"{_AADHAR_PREFIX}{hash_aadhar(aadhaar_number)}"
-    record = db.query(OTP).filter(
-        OTP.phone == key,
-        OTP.code == otp,
-        OTP.is_used == False,
-        OTP.expires_at > now_utc(),
-    ).first()
+    record = (
+        db.query(OTP)
+        .filter(
+            OTP.phone == key,
+            OTP.code == otp,
+            OTP.is_used == False,
+            OTP.expires_at > now_utc(),
+        )
+        .first()
+    )
 
     if not record:
         logger.warning(f"[console] Invalid or expired Aadhaar OTP for {_masked(aadhaar_number)}")
@@ -230,7 +234,11 @@ async def _surepass_send_otp(aadhaar_number: str) -> dict:
         raise RuntimeError("KYC provider did not return a client_id")
 
     logger.info(f"Surepass OTP sent for {_masked(aadhaar_number)}, client_id={client_id}")
-    return {"client_id": client_id, "txn_id": client_id, "message": "OTP sent to Aadhaar-linked mobile"}
+    return {
+        "client_id": client_id,
+        "txn_id": client_id,
+        "message": "OTP sent to Aadhaar-linked mobile",
+    }
 
 
 async def _surepass_verify_otp(client_id: str, otp: str) -> Optional[dict]:
@@ -259,7 +267,9 @@ async def _surepass_verify_otp(client_id: str, otp: str) -> Optional[dict]:
 
     async with httpx.AsyncClient(timeout=20) as client:
         try:
-            resp = await client.post(url, json={"client_id": client_id, "otp": otp}, headers=headers)
+            resp = await client.post(
+                url, json={"client_id": client_id, "otp": otp}, headers=headers
+            )
         except httpx.TimeoutException:
             logger.error("Surepass API timed out during OTP verification")
             raise RuntimeError("Aadhaar KYC provider timed out. Please try again.")
@@ -345,7 +355,11 @@ async def _idfy_send_otp(aadhaar_number: str) -> dict:
 
     request_id = resp.json().get("request_id", task_id)
     logger.info(f"IDfy OTP sent for {_masked(aadhaar_number)}, request_id={request_id}")
-    return {"client_id": request_id, "txn_id": request_id, "message": "OTP sent to Aadhaar-linked mobile"}
+    return {
+        "client_id": request_id,
+        "txn_id": request_id,
+        "message": "OTP sent to Aadhaar-linked mobile",
+    }
 
 
 async def _idfy_verify_otp(aadhaar_number: str, otp: str, request_id: str) -> Optional[dict]:
@@ -396,12 +410,7 @@ async def _idfy_verify_otp(aadhaar_number: str, otp: str, request_id: str) -> Op
         logger.warning(f"IDfy OTP verify failed {resp.status_code}: {resp.text[:200]}")
         return None
 
-    aadhaar_data = (
-        resp.json()
-        .get("result", {})
-        .get("entity", {})
-        .get("aadhaar_data", {})
-    )
+    aadhaar_data = resp.json().get("result", {}).get("entity", {}).get("aadhaar_data", {})
     if not aadhaar_data:
         logger.warning("IDfy OTP verify: aadhaar_data missing in response")
         return None

@@ -10,21 +10,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# uv comes from its official image, pinned to the version that wrote uv.lock.
+COPY --from=ghcr.io/astral-sh/uv:0.11.28 /uv /usr/local/bin/uv
+
 # Install into a self-contained venv so the runtime stage copies one directory
-# and never depends on the interpreter's site-packages path.
-RUN python -m venv /opt/venv
+# and never depends on the interpreter's site-packages path. The interpreter
+# is the image's own Python, never one uv downloads.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
 ENV PATH="/opt/venv/bin:$PATH"
 
-# INSTALL_DEV=true adds pytest/ruff/mypy and the fixture libraries. Only the
-# `tests` compose service sets it — the runtime image ships neither the test
-# runner nor the linters, which it previously did because there was one
-# undifferentiated requirements.txt.
+# INSTALL_DEV=true adds the dev group (pytest, ruff, mypy, fixtures). Only the
+# `tests` compose service sets it; the runtime image ships neither the test
+# runner nor the linters.
 ARG INSTALL_DEV=false
 
-COPY requirements.txt requirements-dev.txt ./
-RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -r requirements.txt \
-    && if [ "$INSTALL_DEV" = "true" ]; then pip install --no-cache-dir -r requirements-dev.txt; fi
+# --frozen installs exactly what uv.lock records and fails if the lock is stale.
+#
+# The optional `ca_bundle` secret is for networks whose firewall re-signs HTTPS
+# (TLS inspection): the host's CA bundle is mounted for this one step so uv
+# trusts the firewall's certificate. It is never copied into an image layer,
+# and when it is absent or empty (CI, production) uv uses its built-in roots.
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    --mount=type=secret,id=ca_bundle,required=false \
+    if [ -s /run/secrets/ca_bundle ]; then export SSL_CERT_FILE=/run/secrets/ca_bundle; fi; \
+    if [ "$INSTALL_DEV" = "true" ]; then uv sync --frozen; \
+    else uv sync --frozen --no-dev; fi
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
 FROM python:${PYTHON_VERSION}-slim

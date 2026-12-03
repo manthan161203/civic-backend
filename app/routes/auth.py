@@ -135,7 +135,10 @@ async def send_otp_route(request: Request, body: SendOTPRequest, db: Session = D
     sent = await send_otp(body.phone, code)
     if not sent:
         logger.error(f"SMS delivery failed for phone {body.phone}")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Failed to send OTP via SMS. Please try again.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Failed to send OTP via SMS. Please try again.",
+        )
 
     logger.info(f"OTP generated and sent for phone {body.phone}")
     if settings.OTP_ECHO_IN_RESPONSE:
@@ -174,7 +177,9 @@ def verify_otp_route(request: Request, body: VerifyOTPRequest, db: Session = Dep
         )
         if not otp:
             logger.warning(f"Invalid or expired OTP attempt for phone {body.phone}")
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP"
+            )
 
         # Check if existing user is active BEFORE consuming the OTP so it can be reused if forbidden
         existing_user = db.query(User).filter(User.phone == body.phone).first()
@@ -193,7 +198,9 @@ def verify_otp_route(request: Request, body: VerifyOTPRequest, db: Session = Dep
                 pass
             else:
                 logger.warning(f"Login attempt on deactivated account (phone={body.phone})")
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated"
+                )
 
         otp.is_used = True
         db.commit()
@@ -274,7 +281,10 @@ def google_login(request: Request, body: GoogleLoginRequest, db: Session = Depen
         # Never str(e): provider errors carry token fragments, client IDs and
         # request payload details. Log it, return a fixed message.
         logger.warning(f"Google sign-in rejected: {e}")
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Google sign-in failed. Please try again.")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Google sign-in failed. Please try again.",
+        )
 
     google_id = google_info["google_id"]
     email = google_info.get("email")
@@ -314,7 +324,9 @@ def google_login(request: Request, body: GoogleLoginRequest, db: Session = Depen
 
         if not user.is_active:
             logger.warning(f"Google login attempt on deactivated account {user.id}")
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated"
+            )
 
         access_token = create_access_token({"sub": str(user.id)})
         refresh_token = create_refresh_token(str(user.id), db)
@@ -345,7 +357,9 @@ def google_login(request: Request, body: GoogleLoginRequest, db: Session = Depen
     status_code=status.HTTP_200_OK,
 )
 @limiter.limit("5/minute")
-async def aadhar_send_otp(request: Request, body: AadharSendOTPRequest, db: Session = Depends(get_db)):
+async def aadhar_send_otp(
+    request: Request, body: AadharSendOTPRequest, db: Session = Depends(get_db)
+):
     """Request an OTP to the mobile number linked with the given Aadhaar number.
 
     Uses the configured KYC provider (Surepass or IDfy) to send the OTP.
@@ -364,7 +378,9 @@ async def aadhar_send_otp(request: Request, body: AadharSendOTPRequest, db: Sess
 
     if not validate_aadhar_format(body.aadhaar_number):
         logger.warning("Invalid Aadhaar format submitted")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Aadhaar number format")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Aadhaar number format"
+        )
 
     try:
         result = await send_aadhar_otp(body.aadhaar_number, db)
@@ -372,7 +388,10 @@ async def aadhar_send_otp(request: Request, body: AadharSendOTPRequest, db: Sess
         logger.error(f"Aadhaar OTP send failed: {e}")
         # See the note on the Google branch — no provider text to the client.
         logger.warning(f"Aadhaar KYC provider error: {e}")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Aadhaar verification is temporarily unavailable. Please try again.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Aadhaar verification is temporarily unavailable. Please try again.",
+        )
     except Exception as e:
         logger.error(f"Unexpected error sending Aadhaar OTP: {e}", exc_info=True)
         raise HTTPException(
@@ -393,7 +412,9 @@ async def aadhar_send_otp(request: Request, body: AadharSendOTPRequest, db: Sess
 
 @router.post("/aadhar/verify", response_model=TokenResponse)
 @limiter.limit("10/minute")
-async def aadhar_verify_otp(request: Request, body: AadharVerifyRequest, db: Session = Depends(get_db)):
+async def aadhar_verify_otp(
+    request: Request, body: AadharVerifyRequest, db: Session = Depends(get_db)
+):
     """Verify the Aadhaar OTP and return JWT tokens.
 
     On success, creates or logs in the user. The Aadhaar number is
@@ -415,7 +436,10 @@ async def aadhar_verify_otp(request: Request, body: AadharVerifyRequest, db: Ses
         logger.error(f"Aadhaar OTP verification provider error: {e}")
         # See the note on the Google branch — no provider text to the client.
         logger.warning(f"Aadhaar KYC provider error: {e}")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Aadhaar verification is temporarily unavailable. Please try again.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Aadhaar verification is temporarily unavailable. Please try again.",
+        )
     except Exception as e:
         logger.error(f"Unexpected error verifying Aadhaar OTP: {e}", exc_info=True)
         raise HTTPException(
@@ -425,7 +449,9 @@ async def aadhar_verify_otp(request: Request, body: AadharVerifyRequest, db: Ses
 
     if not verified:
         logger.warning("Invalid or expired Aadhaar OTP")
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired Aadhaar OTP")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired Aadhaar OTP"
+        )
 
     try:
         aadhar_hash = hash_aadhar(body.aadhaar_number)
@@ -450,18 +476,26 @@ async def aadhar_verify_otp(request: Request, body: AadharVerifyRequest, db: Ses
 
         if not user.is_active:
             logger.warning(f"Aadhaar login attempt on deactivated account {user.id}")
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated"
+            )
 
         # One-time reward for completing Aadhaar verification
         if first_verification:
             try:
                 from app.services.rewards_service import award_event
+
                 # reference_id = the user, because Aadhaar verification is a
                 # once-per-lifetime event. With no reference_id the idempotency
                 # check was skipped and re-running the verify flow banked +50
                 # points every time.
-                award_event(db, user.id, "aadhar_verified", reference_id=user.id,
-                            note="Aadhaar KYC completed")
+                award_event(
+                    db,
+                    user.id,
+                    "aadhar_verified",
+                    reference_id=user.id,
+                    note="Aadhaar KYC completed",
+                )
             except Exception:
                 pass
 
@@ -567,7 +601,9 @@ def register_citizen(request: Request, body: RegisterRequest, db: Session = Depe
 
 @router.post("/login", response_model=TokenResponse)
 @limiter.limit("10/minute")
-def login_with_password(request: Request, body: PasswordLoginRequest, db: Session = Depends(get_db)):
+def login_with_password(
+    request: Request, body: PasswordLoginRequest, db: Session = Depends(get_db)
+):
     """Authenticate via email or phone + password.
 
     Returns TokenResponse with access_token, refresh_token, and user profile.
@@ -658,7 +694,9 @@ def login_with_password(request: Request, body: PasswordLoginRequest, db: Sessio
 
 @router.post("/forgot-password", status_code=status.HTTP_200_OK)
 @limiter.limit("5/minute")
-async def forgot_password(request: Request, body: ForgotPasswordRequest, db: Session = Depends(get_db)):
+async def forgot_password(
+    request: Request, body: ForgotPasswordRequest, db: Session = Depends(get_db)
+):
     """Initiate password reset flow by sending OTP to phone.
 
     Always returns 200 regardless of whether the account exists (no account enumeration).
@@ -815,7 +853,9 @@ def change_password(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="This account does not have a password. Please use OTP or another login method.",
                 )
-            if not body.current_password or not verify_password(body.current_password, current_user.password_hash):
+            if not body.current_password or not verify_password(
+                body.current_password, current_user.password_hash
+            ):
                 logger.warning(f"Invalid current password for user {current_user.id}")
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -877,8 +917,7 @@ def refresh_token_route(body: RefreshTokenRequest, db: Session = Depends(get_db)
         if not user_id:
             logger.warning("Invalid or expired refresh token presented")
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired refresh token"
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token"
             )
 
         # Query for user with error handling
@@ -888,14 +927,13 @@ def refresh_token_route(body: RefreshTokenRequest, db: Session = Depends(get_db)
             logger.error(f"Database error fetching user {user_id}: {e}", exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Database temporarily unavailable. Please try again in a few moments."
+                detail="Database temporarily unavailable. Please try again in a few moments.",
             )
 
         if not user:
             logger.warning(f"Refresh token for non-existent or inactive user {user_id}")
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found or inactive"
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive"
             )
 
         # Rotate: revoke old token and create new one atomically so that a
@@ -907,11 +945,13 @@ def refresh_token_route(body: RefreshTokenRequest, db: Session = Depends(get_db)
             db.commit()
             logger.info(f"Refresh token rotated for user {user_id}")
         except (OperationalError, DatabaseError) as e:
-            logger.error(f"Database error during token rotation for user {user_id}: {e}", exc_info=True)
+            logger.error(
+                f"Database error during token rotation for user {user_id}: {e}", exc_info=True
+            )
             db.rollback()
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Token refresh temporarily unavailable. Please try again in a few moments."
+                detail="Token refresh temporarily unavailable. Please try again in a few moments.",
             )
 
     except HTTPException:
@@ -1019,14 +1059,24 @@ def update_profile(
         if body.fcm_token is not None:
             current_user.fcm_token = body.fcm_token
         if body.email is not None:
-            existing = db.query(User).filter(User.email == body.email, User.id != current_user.id).first()
+            existing = (
+                db.query(User).filter(User.email == body.email, User.id != current_user.id).first()
+            )
             if existing:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already in use by another account")
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Email already in use by another account",
+                )
             current_user.email = body.email
         if body.phone is not None:
-            existing = db.query(User).filter(User.phone == body.phone, User.id != current_user.id).first()
+            existing = (
+                db.query(User).filter(User.phone == body.phone, User.id != current_user.id).first()
+            )
             if existing:
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Phone number already in use by another account")
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Phone number already in use by another account",
+                )
             current_user.phone = body.phone
         if body.latitude is not None:
             current_user.latitude = body.latitude
@@ -1099,55 +1149,43 @@ def delete_account(
         from app.models.worker_complaint import WorkerComplaint
         from app.models.worker_shift import WorkerShift
         from app.models.reward import RewardTransaction, UserBadge
-        
+
         user_id = current_user.id
-        
+
         # 1. Revoke all authentication tokens
         revoke_all_user_tokens(str(user_id), db)
         logger.info(f"Revoked authentication tokens for user {user_id}")
-        
+
         # 2. Clean up notifications (both sent to and from this user)
-        notif_count = db.query(Notification).filter(
-            Notification.user_id == user_id
-        ).delete()
+        notif_count = db.query(Notification).filter(Notification.user_id == user_id).delete()
         logger.info(f"Deleted {notif_count} notifications for user {user_id}")
-        
+
         # 3. Clean up issue comments authored by this user
-        comment_count = db.query(IssueComment).filter(
-            IssueComment.author_id == user_id
-        ).delete()
+        comment_count = db.query(IssueComment).filter(IssueComment.author_id == user_id).delete()
         logger.info(f"Deleted {comment_count} issue comments for user {user_id}")
-        
+
         # 4. Clean up issue votes (upvotes/downvotes)
-        vote_count = db.query(IssueVote).filter(
-            IssueVote.user_id == user_id
-        ).delete()
+        vote_count = db.query(IssueVote).filter(IssueVote.user_id == user_id).delete()
         logger.info(f"Deleted {vote_count} issue votes for user {user_id}")
-        
+
         # 5. Clean up issue flags (reported issues)
-        flag_count = db.query(IssueFlag).filter(
-            IssueFlag.reporter_id == user_id
-        ).delete()
+        flag_count = db.query(IssueFlag).filter(IssueFlag.reporter_id == user_id).delete()
         logger.info(f"Deleted {flag_count} issue flags for user {user_id}")
-        
+
         # 6. Clean up ward subscriptions (for citizens)
-        sub_count = db.query(WardSubscription).filter(
-            WardSubscription.user_id == user_id
-        ).delete()
+        sub_count = db.query(WardSubscription).filter(WardSubscription.user_id == user_id).delete()
         logger.info(f"Deleted {sub_count} ward subscriptions for user {user_id}")
-        
+
         # 7. Clean up worker complaints about this worker
-        complaint_count = db.query(WorkerComplaint).filter(
-            WorkerComplaint.worker_id == user_id
-        ).delete()
+        complaint_count = (
+            db.query(WorkerComplaint).filter(WorkerComplaint.worker_id == user_id).delete()
+        )
         logger.info(f"Deleted {complaint_count} worker complaints for user {user_id}")
-        
+
         # 8. Clean up worker shifts
-        shift_count = db.query(WorkerShift).filter(
-            WorkerShift.worker_id == user_id
-        ).delete()
+        shift_count = db.query(WorkerShift).filter(WorkerShift.worker_id == user_id).delete()
         logger.info(f"Deleted {shift_count} worker shifts for user {user_id}")
-        
+
         # 9. Clean up reward records.
         #
         # Two tables, not one. This referenced a `Reward` model that has never
@@ -1155,27 +1193,28 @@ def delete_account(
         # by the blanket handler below, and returned as a generic 500. Account
         # deletion has therefore never worked once, for any user, which for a
         # DPDP/GDPR erasure right is not a cosmetic bug.
-        reward_count = db.query(RewardTransaction).filter(
-            RewardTransaction.user_id == user_id
-        ).delete()
-        badge_count = db.query(UserBadge).filter(
-            UserBadge.user_id == user_id
-        ).delete()
+        reward_count = (
+            db.query(RewardTransaction).filter(RewardTransaction.user_id == user_id).delete()
+        )
+        badge_count = db.query(UserBadge).filter(UserBadge.user_id == user_id).delete()
         logger.info(
             f"Deleted {reward_count} reward transaction(s) and {badge_count} badge(s) for user {user_id}"
         )
-        
+
         # 10. Unassign any unstarted tasks (status='assigned' or 'in_progress')
         # These will be reassigned to 'open' so other workers can pick them up
-        pending_issues = db.query(Issue).filter(
-            Issue.assigned_worker_id == user_id,
-            Issue.status.in_(["assigned", "in_progress"])
-        ).all()
+        pending_issues = (
+            db.query(Issue)
+            .filter(
+                Issue.assigned_worker_id == user_id, Issue.status.in_(["assigned", "in_progress"])
+            )
+            .all()
+        )
         for issue in pending_issues:
             issue.assigned_worker_id = None
             issue.status = "open"
         logger.info(f"Unassigned {len(pending_issues)} pending tasks for worker {user_id}")
-        
+
         # 11. Mark account as inactive and retire live access tokens.
         # revoke_all_user_tokens above only reaches refresh tokens; access
         # tokens are stateless and would otherwise keep working until expiry.
@@ -1184,11 +1223,11 @@ def delete_account(
         current_user.invitation_sent_at = None
         current_user.tokens_valid_from = now_utc()
         db.commit()
-        
+
         logger.info(
             f"Account {user_id} permanently deactivated with comprehensive cascade cleanup",
             extra={
-                "user_id": str(user_id), 
+                "user_id": str(user_id),
                 "role": current_user.role,
                 "notifications_deleted": notif_count,
                 "comments_deleted": comment_count,
@@ -1199,8 +1238,8 @@ def delete_account(
                 "shifts_deleted": shift_count,
                 "rewards_deleted": reward_count,
                 "badges_deleted": badge_count,
-                "pending_issues_unassigned": len(pending_issues)
-            }
+                "pending_issues_unassigned": len(pending_issues),
+            },
         )
     except Exception as e:
         db.rollback()
@@ -1265,16 +1304,14 @@ def upload_profile_photo(
         # Raises rather than returning None, which would have overwritten the
         # user's existing profile photo with null on a storage failure.
         photo_url = upload_image_or_raise(
-            file_bytes=file_content,
-            filename=file.filename,
-            user_id=str(current_user.id)
+            file_bytes=file_content, filename=file.filename, user_id=str(current_user.id)
         )
 
         # Update user's profile photo
         current_user.profile_photo_url = photo_url
         db.commit()
         db.refresh(current_user)
-        
+
         logger.info(f"Profile photo uploaded for user {current_user.id}: {photo_url}")
         return UserResponse.model_validate(current_user)
     except CivicException:
@@ -1283,7 +1320,9 @@ def upload_profile_photo(
         db.rollback()
         raise
     except Exception as e:
-        logger.error(f"Error uploading profile photo for user {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error uploading profile photo for user {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to upload profile photo. Please try again.",
@@ -1315,9 +1354,14 @@ async def phone_change_send_otp(
         409: New phone number is already registered to another account.
         429: OTP cooldown — wait 60 seconds before retrying.
     """
-    existing = db.query(User).filter(User.phone == body.new_phone, User.id != current_user.id).first()
+    existing = (
+        db.query(User).filter(User.phone == body.new_phone, User.id != current_user.id).first()
+    )
     if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Phone number already registered to another account")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Phone number already registered to another account",
+        )
 
     # Cooldown: check for a recent unexpired OTP on this new phone
     recent = (
@@ -1328,6 +1372,7 @@ async def phone_change_send_otp(
     )
     if recent:
         from datetime import timezone
+
         created = recent.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
@@ -1347,7 +1392,10 @@ async def phone_change_send_otp(
     sent = await send_otp(body.new_phone, code)
     if not sent:
         logger.error(f"SMS delivery failed for phone {body.new_phone}")
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Failed to send OTP via SMS. Please try again.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Failed to send OTP via SMS. Please try again.",
+        )
     logger.info(f"Phone change OTP sent to {body.new_phone} for user {current_user.id}")
     return {"message": "OTP sent to new phone number"}
 
@@ -1373,11 +1421,17 @@ def phone_change_verify(
         409: Phone number already taken.
     """
     # Double-check uniqueness at verify time too
-    existing = db.query(User).filter(User.phone == body.new_phone, User.id != current_user.id).first()
+    existing = (
+        db.query(User).filter(User.phone == body.new_phone, User.id != current_user.id).first()
+    )
     if existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Phone number already registered to another account")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Phone number already registered to another account",
+        )
 
     from datetime import timezone
+
     now_utc = datetime.now(timezone.utc)
     otp_record = (
         db.query(OTP)
@@ -1394,7 +1448,9 @@ def phone_change_verify(
         expires = expires.replace(tzinfo=timezone.utc)
 
     if not otp_record or not expires or expires < now_utc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP"
+        )
 
     try:
         otp_record.is_used = True
@@ -1406,7 +1462,9 @@ def phone_change_verify(
         revoke_all_user_tokens(str(current_user.id), db)
     except Exception as e:
         logger.error(f"Error changing phone for user {current_user.id}: {e}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Phone change failed")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Phone change failed"
+        )
 
     logger.info(f"User {current_user.id} changed phone to {body.new_phone}")
     return UserResponse.model_validate(current_user)
@@ -1436,22 +1494,37 @@ def export_my_data(
     from app.models.reward import RewardTransaction, UserBadge
 
     try:
-        issues = db.query(Issue).filter(
-            Issue.reporter_id == current_user.id,
-            Issue.is_deleted == False,
-        ).order_by(Issue.created_at.desc()).all()
+        issues = (
+            db.query(Issue)
+            .filter(
+                Issue.reporter_id == current_user.id,
+                Issue.is_deleted == False,
+            )
+            .order_by(Issue.created_at.desc())
+            .all()
+        )
 
-        notifications = db.query(Notification).filter(
-            Notification.user_id == current_user.id
-        ).order_by(Notification.created_at.desc()).limit(200).all()
+        notifications = (
+            db.query(Notification)
+            .filter(Notification.user_id == current_user.id)
+            .order_by(Notification.created_at.desc())
+            .limit(200)
+            .all()
+        )
 
-        transactions = db.query(RewardTransaction).filter(
-            RewardTransaction.user_id == current_user.id
-        ).order_by(RewardTransaction.created_at.desc()).all()
+        transactions = (
+            db.query(RewardTransaction)
+            .filter(RewardTransaction.user_id == current_user.id)
+            .order_by(RewardTransaction.created_at.desc())
+            .all()
+        )
 
-        badges = db.query(UserBadge).filter(
-            UserBadge.user_id == current_user.id
-        ).order_by(UserBadge.earned_at.desc()).all()
+        badges = (
+            db.query(UserBadge)
+            .filter(UserBadge.user_id == current_user.id)
+            .order_by(UserBadge.earned_at.desc())
+            .all()
+        )
     except Exception as e:
         logger.error(f"Error exporting data for user {current_user.id}: {e}", exc_info=True)
         raise HTTPException(

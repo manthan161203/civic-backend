@@ -55,11 +55,19 @@ from app.models.location import Taluka, Ward
 from app.models.user import User
 from app.core.config import settings
 from app.schemas.admin import (
-    AssignWorker, CreateWorker, CreateGeofenceRequest, DashboardStats,
-    GeofenceListResponse, GeofenceResponse, UpdateWorker, UpdateSubAdmin,
-    UpdateGeofenceRequest, WorkerInvitationResult
+    AssignWorker,
+    CreateWorker,
+    CreateGeofenceRequest,
+    DashboardStats,
+    GeofenceListResponse,
+    GeofenceResponse,
+    UpdateWorker,
+    UpdateSubAdmin,
+    UpdateGeofenceRequest,
+    WorkerInvitationResult,
 )
 from app.schemas.auth import UserResponse
+
 # Admins get the variants carrying the reporter's phone number. Every other
 # router uses the plain IssueResponse, which has no phone field to emit — see
 # the docstring on IssueReporterInfo.
@@ -90,6 +98,7 @@ ISSUE_STATUS_VALUES = tuple(s.value for s in IssueStatusEnum)
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────
 
+
 @router.get("/dashboard", response_model=DashboardStats)
 def get_dashboard(
     current_user: User = Depends(require_any_admin),
@@ -115,21 +124,29 @@ def get_dashboard(
         total_workers_online = (
             db.query(func.count(User.id))
             .filter(User.role == "worker", User.is_online == True)
-            .scalar() or 0
+            .scalar()
+            or 0
         )
 
         # Compute average resolution time in SQL (avoids loading all resolved issues into Python)
         from sqlalchemy import extract
+
         avg_resolution_seconds = (
-            apply_admin_scope(db.query(
-                func.avg(
-                    extract('epoch', Issue.resolved_at) - extract('epoch', Issue.created_at)
-                )
-            ), current_user, Issue)
+            apply_admin_scope(
+                db.query(
+                    func.avg(
+                        extract("epoch", Issue.resolved_at) - extract("epoch", Issue.created_at)
+                    )
+                ),
+                current_user,
+                Issue,
+            )
             .filter(Issue.status == "resolved", Issue.resolved_at.isnot(None))
             .scalar()
         )
-        avg_hours = round(float(avg_resolution_seconds) / 3600, 1) if avg_resolution_seconds else None
+        avg_hours = (
+            round(float(avg_resolution_seconds) / 3600, 1) if avg_resolution_seconds else None
+        )
     except Exception as e:
         logger.error(f"Error fetching dashboard stats: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to load dashboard data.")
@@ -146,6 +163,7 @@ def get_dashboard(
 
 # ── Issues ────────────────────────────────────────────────────────────────────
 
+
 @router.get("/issues", response_model=IssueAdminListResponse)
 def list_all_issues(
     page: int = Query(1, ge=1),
@@ -156,9 +174,7 @@ def list_all_issues(
     severity: Optional[str] = Query(None),
     priority: Optional[str] = Query(None, description="Filter by priority: urgent/high/medium/low"),
     department: Optional[str] = Query(None, description="Filter by department"),
-    is_escalated: Optional[bool] = Query(
-        None, description="True lists only escalated issues."
-    ),
+    is_escalated: Optional[bool] = Query(None, description="True lists only escalated issues."),
     is_blocked: Optional[bool] = Query(
         None, description="True lists only issues a worker has flagged as blocked."
     ),
@@ -240,14 +256,21 @@ def list_all_issues(
             query = query.filter(Issue.ai_resolution_quality == "poor")
 
         total = query.count()
-        items = query.order_by(Issue.created_at.desc(), Issue.id.desc()).offset((page - 1) * size).limit(size).all()
+        items = (
+            query.order_by(Issue.created_at.desc(), Issue.id.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+            .all()
+        )
     except Exception as e:
         logger.error(f"Error listing issues: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch issues.")
 
     return IssueAdminListResponse(
         items=[IssueAdminResponse.model_validate(i) for i in items],
-        total=total, page=page, size=size,
+        total=total,
+        page=page,
+        size=size,
     )
 
 
@@ -259,40 +282,42 @@ def reassign_worker(
     db: Session = Depends(get_db),
 ):
     """Reassign an issue to a different worker.
-    
+
     Validates:
     - Worker role must be 'worker'
     - Worker must be active, online, and accepting tasks
     - Worker must be in admin's jurisdiction
     - Worker workload < 100 active tasks
     - Worker must NOT be in the issue's rejected_by_ids list
-    
+
     **Roles**: any admin.
     """
     # STEP 1: Verify issue exists in admin's jurisdiction
-    issue = apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    issue = (
+        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-    
+
     # STEP 2: Fetch worker and verify ROLE
     worker = db.query(User).filter(User.id == body.worker_id).first()
     if not worker:
         raise HTTPException(status_code=404, detail="Worker not found")
     if worker.role != "worker":
         raise HTTPException(status_code=400, detail="User is not a worker")
-    
+
     # STEP 3: Verify worker is ACTIVE
     if not worker.is_active:
         raise HTTPException(status_code=400, detail="Worker is inactive or suspended")
-    
+
     # STEP 4: Verify worker is ONLINE
     if not worker.is_online:
         raise HTTPException(status_code=400, detail="Worker is offline (not connected)")
-    
+
     # STEP 5: Verify worker is AVAILABLE (accepting new tasks)
     if not worker.is_available:
         raise HTTPException(status_code=400, detail="Worker is not accepting new assignments")
-    
+
     # STEP 6: Verify worker is in JURISDICTION (admin's scope)
     # FIX: Properly validate scope filters - was using zip(scope, scope) which always evaluates to true
     scope = user_scope_filter(current_user)
@@ -300,21 +325,28 @@ def reassign_worker(
         # Create a test query with worker and scope filters to validate jurisdiction
         test_query = db.query(User).filter(User.id == worker.id, *scope).first()
         if not test_query:
-            raise HTTPException(status_code=403, detail="Worker is not in your administrative jurisdiction")
-    
+            raise HTTPException(
+                status_code=403, detail="Worker is not in your administrative jurisdiction"
+            )
+
     # STEP 7: Check worker's WORKLOAD (active task count)
-    active_task_count = db.query(Issue).filter(
-        Issue.assigned_worker_id == worker.id,
-        Issue.status.in_(["assigned", "in_progress"])
-    ).count()
+    active_task_count = (
+        db.query(Issue)
+        .filter(
+            Issue.assigned_worker_id == worker.id, Issue.status.in_(["assigned", "in_progress"])
+        )
+        .count()
+    )
     if active_task_count >= 100:
-        raise HTTPException(status_code=400, detail=f"Worker has {active_task_count} active tasks (limit: 100)")
-    
+        raise HTTPException(
+            status_code=400, detail=f"Worker has {active_task_count} active tasks (limit: 100)"
+        )
+
     # STEP 8: Verify worker NOT in REJECTED_BY_IDS (didn't reject this issue)
     rejected_list = issue.rejected_by_ids or []
     if str(worker.id) in [str(rid) for rid in rejected_list]:
         raise HTTPException(status_code=400, detail="This worker previously rejected this issue")
-    
+
     # STEP 9: Perform reassignment
     try:
         old_worker_id = issue.assigned_worker_id
@@ -322,22 +354,32 @@ def reassign_worker(
         issue.status = "assigned"
         db.commit()
         db.refresh(issue)
-        
+
         # Notify new worker
         from app.services.notification_service import notify_localized
+
         notify_localized(
-            db=db, user=worker, key="assignment", notification_type="assignment",
-            issue_id=str(issue.id), issue_type=issue.issue_type, ward=issue.ward or "your area"
+            db=db,
+            user=worker,
+            key="assignment",
+            notification_type="assignment",
+            issue_id=str(issue.id),
+            issue_type=issue.issue_type,
+            ward=issue.ward or "your area",
         )
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error reassigning issue {issue_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to reassign issue.")
-    
+
     logger.info(
         f"Admin {current_user.id} reassigned issue {issue_id} from {old_worker_id} to {worker.id}",
-        extra={"old_worker_id": str(old_worker_id), "new_worker_id": str(worker.id), "active_tasks": active_task_count}
+        extra={
+            "old_worker_id": str(old_worker_id),
+            "new_worker_id": str(worker.id),
+            "active_tasks": active_task_count,
+        },
     )
     return IssueAdminResponse.model_validate(issue)
 
@@ -345,30 +387,34 @@ def reassign_worker(
 @router.post("/issues/{issue_id}/unblock", response_model=IssueAdminResponse)
 def unblock_task(
     issue_id: uuid.UUID,
-    admin_notes: str = Query(..., min_length=1, max_length=500, description="Why task is being unblocked"),
+    admin_notes: str = Query(
+        ..., min_length=1, max_length=500, description="Why task is being unblocked"
+    ),
     current_user: User = Depends(require_any_admin),
     db: Session = Depends(get_db),
 ):
     """Admin unblocks a task and clears the blocked flag.
-    
+
     Updates:
     - is_blocked → false
     - unblocked_at → now
     - unblocked_by_id → current admin
     - admin_unblock_note → provided reason
     - block_resolved_by → 'unblock'
-    
+
     Notifies assigned worker that block is cleared.
-    
+
     **Roles**: any admin.
     """
-    issue = apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    issue = (
+        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-    
+
     if not issue.is_blocked:
         raise HTTPException(status_code=400, detail="Task is not blocked")
-    
+
     try:
         issue.is_blocked = False
         issue.unblocked_at = now_utc()
@@ -377,10 +423,11 @@ def unblock_task(
         issue.block_resolved_by = "unblock"
         db.commit()
         db.refresh(issue)
-        
+
         # Notify assigned worker that block is cleared
         if issue.assigned_worker:
             from app.services.notification_service import notify_localized
+
             notify_localized(
                 db=db,
                 user=issue.assigned_worker,
@@ -389,18 +436,17 @@ def unblock_task(
                 issue_id=str(issue.id),
                 issue_type=issue.issue_type,
                 admin_note=admin_notes[:100],  # Truncate for notification
-                ward=issue.ward or "your area"
+                ward=issue.ward or "your area",
             )
-        
+
         logger.info(
-            f"Admin {current_user.id} unblocked issue {issue_id}. "
-            f"Reason: {admin_notes}",
-            extra={"issue_id": str(issue_id), "admin_id": str(current_user.id)}
+            f"Admin {current_user.id} unblocked issue {issue_id}. Reason: {admin_notes}",
+            extra={"issue_id": str(issue_id), "admin_id": str(current_user.id)},
         )
     except Exception as e:
         logger.error(f"Error unblocking issue {issue_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to unblock task")
-    
+
     return IssueAdminResponse.model_validate(issue)
 
 
@@ -413,17 +459,17 @@ def list_blocked_tasks(
     db: Session = Depends(get_db),
 ):
     """List all blocked tasks in admin's jurisdiction.
-    
+
     Filters: is_blocked=true
     Sorting: by block duration (oldest first) or other fields
-    
+
     **Roles**: any admin.
     """
     from datetime import datetime, timezone
-    
+
     base_query = apply_admin_scope(db.query(Issue), current_user, Issue)
     base_query = base_query.filter(Issue.is_blocked == True)
-    
+
     # Apply sorting
     if sort == "blocked_at":
         base_query = base_query.order_by(Issue.blocked_at.asc())  # oldest first
@@ -431,50 +477,56 @@ def list_blocked_tasks(
         base_query = base_query.order_by(Issue.status, Issue.blocked_at.asc())
     else:  # blocked_duration (default)
         base_query = base_query.order_by(Issue.blocked_at.asc())  # oldest = longest duration
-    
+
     total = base_query.count()
     issues = base_query.limit(limit).offset(offset).all()
-    
+
     # Enrich with block duration
     responses = []
     for issue in issues:
         resp = IssueAdminResponse.model_validate(issue)
         if issue.blocked_at:
-            blocked_duration = (datetime.now(timezone.utc) - issue.blocked_at).total_seconds() / 3600
+            blocked_duration = (
+                datetime.now(timezone.utc) - issue.blocked_at
+            ).total_seconds() / 3600
             resp.blocked_duration_hours = round(blocked_duration, 1)
         responses.append(resp)
-    
+
     return IssueAdminListResponse(items=responses, total=total, limit=limit, offset=offset)
 
 
 @router.post("/issues/{issue_id}/respond-to-block", response_model=IssueAdminResponse)
 def respond_to_block(
     issue_id: uuid.UUID,
-    message: str = Query(..., min_length=1, max_length=500, description="Message to worker about block"),
+    message: str = Query(
+        ..., min_length=1, max_length=500, description="Message to worker about block"
+    ),
     resources_provided: str = Query("", description="Comma-separated list of resources provided"),
     can_proceed: bool = Query(False, description="Whether worker can now proceed"),
     current_user: User = Depends(require_any_admin),
     db: Session = Depends(get_db),
 ):
     """Admin responds to a blocked task without clearing the block.
-    
+
     Use this endpoint when:
     - Acknowledging the block
     - Informing worker of provided resources
     - Providing partial resolution
     - Asking for more information
-    
+
     Does NOT clear is_blocked flag. Worker can still call unblock if resolved.
-    
+
     **Roles**: any admin.
     """
-    issue = apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    issue = (
+        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-    
+
     if not issue.is_blocked:
         raise HTTPException(status_code=400, detail="Task is not blocked")
-    
+
     try:
         # Create or append admin response in resolution_notes
         response_text = f"\n[Admin Response from {current_user.name or current_user.id}]: {message}"
@@ -482,18 +534,19 @@ def respond_to_block(
             response_text += f"\nResources provided: {resources_provided}"
         if can_proceed:
             response_text += "\n✓ You can proceed with the task."
-        
+
         if issue.resolution_notes:
             issue.resolution_notes = issue.resolution_notes + response_text
         else:
             issue.resolution_notes = response_text
-        
+
         db.commit()
         db.refresh(issue)
-        
+
         # Notify assigned worker of response
         if issue.assigned_worker:
             from app.services.notification_service import notify_localized
+
             notify_localized(
                 db=db,
                 user=issue.assigned_worker,
@@ -502,67 +555,75 @@ def respond_to_block(
                 issue_id=str(issue.id),
                 message=message[:150],
                 can_proceed=can_proceed,
-                ward=issue.ward or "your area"
+                ward=issue.ward or "your area",
             )
-        
+
         logger.info(
             f"Admin {current_user.id} responded to blocked issue {issue_id}. "
             f"Can proceed: {can_proceed}",
-            extra={"issue_id": str(issue_id), "admin_id": str(current_user.id), "can_proceed": can_proceed}
+            extra={
+                "issue_id": str(issue_id),
+                "admin_id": str(current_user.id),
+                "can_proceed": can_proceed,
+            },
         )
     except Exception as e:
         logger.error(f"Error responding to block on issue {issue_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to respond to block")
-    
+
     return IssueAdminResponse.model_validate(issue)
 
 
 @router.post("/blocked-tasks/bulk-unblock", response_model=dict)
 def bulk_unblock_tasks(
     issue_ids: list = Query(..., description="List of issue IDs to unblock"),
-    admin_notes: str = Query(..., min_length=1, max_length=500, description="Reason for bulk unblock"),
+    admin_notes: str = Query(
+        ..., min_length=1, max_length=500, description="Reason for bulk unblock"
+    ),
     current_user: User = Depends(require_any_admin),
     db: Session = Depends(get_db),
 ):
     """Bulk unblock multiple tasks at once.
-    
+
     Use for:
     - Disaster scenarios (e.g., "equipment now available for all")
     - Policy changes
     - Bulk resource allocation
-    
+
     Validates each issue is:
     - In admin's jurisdiction
     - Currently blocked
-    
+
     Returns count of successfully unblocked tasks.
-    
+
     **Roles**: any admin.
     """
     if not issue_ids or len(issue_ids) == 0:
         raise HTTPException(status_code=400, detail="At least one issue ID required")
-    
+
     if len(issue_ids) > 500:
         raise HTTPException(status_code=400, detail="Maximum 500 issues per bulk operation")
-    
+
     unblocked_count = 0
     errors = []
-    
+
     for issue_id_str in issue_ids:
         try:
             issue_id = uuid.UUID(issue_id_str)
-            issue = apply_admin_scope(db.query(Issue), current_user, Issue).filter(
-                Issue.id == issue_id
-            ).first()
-            
+            issue = (
+                apply_admin_scope(db.query(Issue), current_user, Issue)
+                .filter(Issue.id == issue_id)
+                .first()
+            )
+
             if not issue:
                 errors.append(f"{issue_id_str}: not found or not in jurisdiction")
                 continue
-            
+
             if not issue.is_blocked:
                 errors.append(f"{issue_id_str}: not blocked")
                 continue
-            
+
             # Unblock the task
             issue.is_blocked = False
             issue.unblocked_at = now_utc()
@@ -577,7 +638,7 @@ def bulk_unblock_tasks(
             logger.error(f"Error unblocking {issue_id_str}: {e}")
             errors.append(f"{issue_id_str}: error during unblock")
             continue
-    
+
     # Batch commit
     try:
         db.commit()
@@ -585,18 +646,18 @@ def bulk_unblock_tasks(
         db.rollback()
         logger.error(f"Bulk unblock commit failed: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to commit bulk unblock")
-    
+
     logger.info(
         f"Admin {current_user.id} bulk unblocked {unblocked_count}/{len(issue_ids)} tasks. "
         f"Reason: {admin_notes}",
-        extra={"admin_id": str(current_user.id), "count": unblocked_count, "total": len(issue_ids)}
+        extra={"admin_id": str(current_user.id), "count": unblocked_count, "total": len(issue_ids)},
     )
-    
+
     return {
         "unblocked_count": unblocked_count,
         "total_requested": len(issue_ids),
         "errors": errors,
-        "message": f"Successfully unblocked {unblocked_count} task(s)"
+        "message": f"Successfully unblocked {unblocked_count} task(s)",
     }
 
 
@@ -608,25 +669,27 @@ def assign_worker(
     db: Session = Depends(get_db),
 ):
     """Manually assign a worker to an issue.
-    
+
     Validates:
     - Worker role must be 'worker'
     - Worker must be active, online, and accepting tasks
     - Worker must be in admin's jurisdiction
     - Worker workload < 100 active tasks
-    
+
     **Roles**: any admin.
     """
     # STEP 1: Verify issue exists in admin's jurisdiction
-    issue = apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    issue = (
+        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-    
+
     # STEP 2-6: Fetch worker with full validation including jurisdiction checks
     # FIX HIGH PRIORITY BUG #1: Location hierarchy validation
     # Ensure worker's location is within admin's scope
     query = db.query(User).filter(User.id == body.worker_id, User.role == "worker")
-    
+
     # Verify worker is within admin's jurisdiction using location hierarchy
     # Admin can only assign workers in their scope:
     # - super-admin: any worker
@@ -640,71 +703,98 @@ def assign_worker(
         elif current_user.taluka_id:
             # Taluka admin can only assign workers in their taluka's wards
             from app.models.location import Ward as WardModel
-            taluka_wards = db.query(WardModel.id).filter(WardModel.taluka_id == current_user.taluka_id).subquery()
+
+            taluka_wards = (
+                db.query(WardModel.id)
+                .filter(WardModel.taluka_id == current_user.taluka_id)
+                .subquery()
+            )
             query = query.filter(User.ward_id.in_(taluka_wards))
         elif current_user.district_id:
             # District admin can only assign workers in their district's talukas/wards
             from app.models.location import Taluka as TalukaModel, Ward as WardModel
-            district_talukas = db.query(TalukaModel.id).filter(TalukaModel.district_id == current_user.district_id).subquery()
-            taluka_wards = db.query(WardModel.id).filter(WardModel.taluka_id.in_(district_talukas)).subquery()
+
+            district_talukas = (
+                db.query(TalukaModel.id)
+                .filter(TalukaModel.district_id == current_user.district_id)
+                .subquery()
+            )
+            taluka_wards = (
+                db.query(WardModel.id).filter(WardModel.taluka_id.in_(district_talukas)).subquery()
+            )
             query = query.filter(User.ward_id.in_(taluka_wards))
-    
+
     # Apply jurisdiction scope filters (additional safety check)
     scope_filters = user_scope_filter(current_user)
     if scope_filters:
         query = query.filter(*scope_filters)
-    
+
     worker = query.first()
     if not worker:
         from app.core.exceptions import AuthorizationError
+
         raise AuthorizationError(
             "assign",
             "worker",
-            {"reason": "Worker not found or outside your jurisdiction", "worker_id": str(body.worker_id)}
+            {
+                "reason": "Worker not found or outside your jurisdiction",
+                "worker_id": str(body.worker_id),
+            },
         )
-    
+
     # Verify worker is ACTIVE
     if not worker.is_active:
         raise HTTPException(status_code=400, detail="Worker is inactive or suspended")
-    
+
     # Verify worker is ONLINE
     if not worker.is_online:
         raise HTTPException(status_code=400, detail="Worker is offline (not connected)")
-    
+
     # Verify worker is AVAILABLE (accepting new tasks)
     if not worker.is_available:
         raise HTTPException(status_code=400, detail="Worker is not accepting new assignments")
-    
+
     # STEP 7: Check worker's WORKLOAD (active task count)
-    active_task_count = db.query(Issue).filter(
-        Issue.assigned_worker_id == worker.id,
-        Issue.status.in_(["assigned", "in_progress"])
-    ).count()
+    active_task_count = (
+        db.query(Issue)
+        .filter(
+            Issue.assigned_worker_id == worker.id, Issue.status.in_(["assigned", "in_progress"])
+        )
+        .count()
+    )
     if active_task_count >= 100:
-        raise HTTPException(status_code=400, detail=f"Worker has {active_task_count} active tasks (limit: 100)")
-    
+        raise HTTPException(
+            status_code=400, detail=f"Worker has {active_task_count} active tasks (limit: 100)"
+        )
+
     # STEP 8: Perform assignment
     try:
         issue.assigned_worker_id = worker.id
         issue.status = "assigned"
         db.commit()
         db.refresh(issue)
-        
+
         # Notify worker
         from app.services.notification_service import notify_localized
+
         notify_localized(
-            db=db, user=worker, key="assignment", notification_type="assignment",
-            issue_id=str(issue.id), issue_type=issue.issue_type, ward=issue.ward or "your area",
+            db=db,
+            user=worker,
+            key="assignment",
+            notification_type="assignment",
+            issue_id=str(issue.id),
+            issue_type=issue.issue_type,
+            ward=issue.ward or "your area",
         )
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Error assigning worker to issue {issue_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to assign worker.")
-    
+
     logger.info(
         f"Admin {current_user.id} assigned worker {worker.id} to issue {issue_id}",
-        extra={"worker_id": str(worker.id), "active_tasks": active_task_count}
+        extra={"worker_id": str(worker.id), "active_tasks": active_task_count},
     )
     return IssueAdminResponse.model_validate(issue)
 
@@ -716,7 +806,9 @@ def escalate_issue(
     db: Session = Depends(get_db),
 ):
     """Manually escalate an issue. **Roles**: any admin."""
-    issue = apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    issue = (
+        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found")
     if issue.is_escalated:
@@ -737,12 +829,18 @@ def escalate_issue(
 
 # ── Bulk operations ───────────────────────────────────────────────────────────
 
+
 class BulkIssueRequest(BaseModel):
     """Bulk operation request body."""
-    issue_ids: List[uuid.UUID] = Field(..., min_length=1, max_length=100, description="List of issue UUIDs")
+
+    issue_ids: List[uuid.UUID] = Field(
+        ..., min_length=1, max_length=100, description="List of issue UUIDs"
+    )
     action: str = Field(..., description="Action: close | escalate | assign")
     worker_id: Optional[uuid.UUID] = Field(None, description="Required for 'assign' action")
-    priority: Optional[str] = Field(None, description="For 'set_priority' action: urgent/high/medium/low")
+    priority: Optional[str] = Field(
+        None, description="For 'set_priority' action: urgent/high/medium/low"
+    )
 
 
 @router.post("/issues/bulk")
@@ -766,7 +864,9 @@ def bulk_issue_action(
     """
     allowed = {"close", "escalate", "assign", "set_priority"}
     if body.action not in allowed:
-        raise HTTPException(status_code=400, detail=f"Invalid action. Must be one of: {', '.join(allowed)}")
+        raise HTTPException(
+            status_code=400, detail=f"Invalid action. Must be one of: {', '.join(allowed)}"
+        )
 
     if body.action == "assign" and not body.worker_id:
         raise HTTPException(status_code=400, detail="worker_id required for 'assign' action")
@@ -804,10 +904,15 @@ def bulk_issue_action(
                 # Notify worker of assignment
                 try:
                     from app.services.notification_service import notify_localized
+
                     notify_localized(
-                        db=db, user=worker, key="assignment",
-                        notification_type="assignment", issue_id=str(issue.id),
-                        issue_type=issue.issue_type, ward=issue.ward or "your area",
+                        db=db,
+                        user=worker,
+                        key="assignment",
+                        notification_type="assignment",
+                        issue_id=str(issue.id),
+                        issue_type=issue.issue_type,
+                        ward=issue.ward or "your area",
                     )
                 except Exception:
                     pass  # don't break the loop if notification fails
@@ -824,7 +929,9 @@ def bulk_issue_action(
         logger.error(f"Bulk action error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Bulk operation failed.")
 
-    logger.info(f"Admin {current_user.id} bulk '{body.action}': {processed} processed, {skipped} skipped")
+    logger.info(
+        f"Admin {current_user.id} bulk '{body.action}': {processed} processed, {skipped} skipped"
+    )
     return {"processed": processed, "skipped": skipped}
 
 
@@ -918,43 +1025,44 @@ def delete_user(
     db: Session = Depends(get_db),
 ):
     """Delete a user account (soft-delete/deactivation).
-    
+
     FIX HIGH PRIORITY BUG #8: Admin can delete any user - Add role-based deletion checks
-    
+
     Authorization rules:
     - super_admin: can delete any user
     - district_admin: can delete users in their district (workers and ward_admins)
     - taluka_admin: can delete users in their taluka (workers and ward_admins)
     - ward_admin: can delete workers in their ward only
     - Cannot delete other admins of equal or higher rank
-    
+
     **Roles**: any admin.
     """
     if str(user_id) == str(current_user.id):
         raise ValidationError(
-            "user_id",
-            "Cannot delete your own account. Contact support to deactivate your account."
+            "user_id", "Cannot delete your own account. Contact support to deactivate your account."
         )
-    
+
     # Fetch the user to delete
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise ResourceNotFoundError("User", user_id)
-    
+
     # Authorization checks based on admin role and user role
     if current_user.role == "admin":  # super-admin
         # Super-admin can delete anyone
         pass
-    elif user.role == "admin":  
+    elif user.role == "admin":
         # No regular admin can delete other admins
         from app.core.exceptions import AuthorizationError
+
         raise AuthorizationError("delete", "admin user")
     elif current_user.role == "district_admin":
         # District admin can only delete workers and ward_admins in their district
         if user.role in ["admin", "district_admin", "taluka_admin"]:
             from app.core.exceptions import AuthorizationError
+
             raise AuthorizationError("delete", "higher-rank admin")
-        
+
         # Check user is in their district.
         #
         # The `user.district_id and ...` guard these three checks used to carry
@@ -966,28 +1074,33 @@ def delete_user(
         # so no scoped admin owns them: only the super-admin may delete them.
         if user.district_id != current_user.district_id:
             from app.core.exceptions import AuthorizationError
+
             raise AuthorizationError("delete", "user outside your jurisdiction")
     elif current_user.role == "taluka_admin":
         # Taluka admin can only delete workers and ward_admins in their taluka
         if user.role in ["admin", "district_admin", "taluka_admin"]:
             from app.core.exceptions import AuthorizationError
+
             raise AuthorizationError("delete", "higher-rank admin")
 
         # Check user is in their taluka (see the NULL-scope note above)
         if user.taluka_id != current_user.taluka_id:
             from app.core.exceptions import AuthorizationError
+
             raise AuthorizationError("delete", "user outside your jurisdiction")
     elif current_user.role == "ward_admin":
         # Ward admin can only delete workers in their ward
         if user.role != "worker":
             from app.core.exceptions import AuthorizationError
+
             raise AuthorizationError("delete", "non-worker user")
 
         # (see the NULL-scope note above)
         if user.ward_id != current_user.ward_id:
             from app.core.exceptions import AuthorizationError
+
             raise AuthorizationError("delete", "worker outside your ward")
-    
+
     # Perform soft delete (deactivation)
     try:
         # Log the deletion action for audit purposes
@@ -998,10 +1111,10 @@ def delete_user(
                 "deleting_admin_role": current_user.role,
                 "deleted_user_id": str(user_id),
                 "deleted_user_role": user.role,
-                "timestamp": now_utc().isoformat()
-            }
+                "timestamp": now_utc().isoformat(),
+            },
         )
-        
+
         # Mark as inactive and revoke tokens
         user.is_active = False
         # Clear any outstanding invitation so the account cannot reactivate
@@ -1011,26 +1124,30 @@ def delete_user(
         user.invitation_sent_at = None
         user.tokens_valid_from = now_utc()
         revoke_all_user_tokens(str(user_id), db)
-        
+
         # If worker, unassign pending tasks
         if user.role == "worker":
-            pending = db.query(Issue).filter(
-                Issue.assigned_worker_id == user_id,
-                Issue.status.in_(["assigned", "in_progress"])
-            ).all()
+            pending = (
+                db.query(Issue)
+                .filter(
+                    Issue.assigned_worker_id == user_id,
+                    Issue.status.in_(["assigned", "in_progress"]),
+                )
+                .all()
+            )
             for issue in pending:
                 issue.assigned_worker_id = None
                 issue.status = "open"
-        
+
         db.commit()
-        
+
         logger.info(
             f"User {user_id} ({user.role}) deleted by admin {current_user.id}",
             extra={
                 "admin_role": current_user.role,
                 "user_role": user.role,
-                "pending_tasks_reassigned": len(pending) if user.role == "worker" else 0
-            }
+                "pending_tasks_reassigned": len(pending) if user.role == "worker" else 0,
+            },
         )
     except Exception as e:
         db.rollback()
@@ -1052,7 +1169,9 @@ def delete_issue(
 
     **Roles**: any admin (scoped to their area).
     """
-    issue = apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    issue = (
+        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    )
     if not issue:
         raise HTTPException(status_code=404, detail="Issue not found")
     if issue.is_deleted:
@@ -1068,6 +1187,7 @@ def delete_issue(
 
 
 # ── CSV Export ────────────────────────────────────────────────────────────────
+
 
 @router.get("/issues/export")
 def export_issues(
@@ -1085,9 +1205,8 @@ def export_issues(
 
     try:
         since = now_utc() - timedelta(days=days)
-        query = (
-            apply_admin_scope(db.query(Issue), current_user, Issue)
-            .filter(Issue.created_at >= since)
+        query = apply_admin_scope(db.query(Issue), current_user, Issue).filter(
+            Issue.created_at >= since
         )
         query = apply_not_deleted_filter(query)
 
@@ -1100,21 +1219,44 @@ def export_issues(
 
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow([
-            "id", "issue_type", "severity", "priority", "status", "department",
-            "ward", "address", "description", "upvote_count",
-            "is_escalated", "is_blocked", "created_at", "resolved_at",
-        ])
+        writer.writerow(
+            [
+                "id",
+                "issue_type",
+                "severity",
+                "priority",
+                "status",
+                "department",
+                "ward",
+                "address",
+                "description",
+                "upvote_count",
+                "is_escalated",
+                "is_blocked",
+                "created_at",
+                "resolved_at",
+            ]
+        )
         count = 0
         for i in query.order_by(Issue.created_at.desc()).yield_per(500):
-            writer.writerow([
-                str(i.id), i.issue_type, i.severity, i.priority, i.status,
-                i.department or "", i.ward or "", i.address or "",
-                (i.description or "").replace("\n", " "),
-                i.upvote_count, i.is_escalated, i.is_blocked,
-                i.created_at.isoformat() if i.created_at else "",
-                i.resolved_at.isoformat() if i.resolved_at else "",
-            ])
+            writer.writerow(
+                [
+                    str(i.id),
+                    i.issue_type,
+                    i.severity,
+                    i.priority,
+                    i.status,
+                    i.department or "",
+                    i.ward or "",
+                    i.address or "",
+                    (i.description or "").replace("\n", " "),
+                    i.upvote_count,
+                    i.is_escalated,
+                    i.is_blocked,
+                    i.created_at.isoformat() if i.created_at else "",
+                    i.resolved_at.isoformat() if i.resolved_at else "",
+                ]
+            )
             count += 1
 
         output.seek(0)
@@ -1131,6 +1273,7 @@ def export_issues(
 
 
 # ── Admin scope context ───────────────────────────────────────────────────────
+
 
 @router.get("/me/scope")
 def get_my_scope(
@@ -1153,17 +1296,21 @@ def get_my_scope(
             "ward_id": null, "ward_name": null,
         }
     """
-    from app.models.location import District as DistrictModel, Taluka as TalukaModel, Ward as WardModel
+    from app.models.location import (
+        District as DistrictModel,
+        Taluka as TalukaModel,
+        Ward as WardModel,
+    )
 
     district_id = district_name = taluka_id = taluka_name = ward_id = ward_name = None
 
     # ── OPTIMIZATION: Batch-load all location IDs instead of sequential queries ──
     location_ids = {
-        'district': current_user.district_id,
-        'taluka': current_user.taluka_id,
-        'ward': current_user.ward_id,
+        "district": current_user.district_id,
+        "taluka": current_user.taluka_id,
+        "ward": current_user.ward_id,
     }
-    
+
     # Build a single batch query for all needed locations
     needed_ids = [v for v in location_ids.values() if v]
     if needed_ids:
@@ -1214,6 +1361,7 @@ def get_my_scope(
 
 
 # ── Workers ───────────────────────────────────────────────────────────────────
+
 
 @router.get("/workers", response_model=Dict)
 def list_workers(
@@ -1292,11 +1440,15 @@ def list_workers(
 
     return {
         "items": [UserResponse.model_validate(w).model_dump() for w in workers],
-        "total": total, "page": page, "size": size,
+        "total": total,
+        "page": page,
+        "size": size,
     }
 
 
-async def _try_send_invitation(*, to_email: str, worker_name: str, phone: str, temp_password: str) -> bool:
+async def _try_send_invitation(
+    *, to_email: str, worker_name: str, phone: str, temp_password: str
+) -> bool:
     """Send the invitation, converting any failure into a False return.
 
     The password hash is committed before this runs, so an exception escaping
@@ -1316,7 +1468,9 @@ async def _try_send_invitation(*, to_email: str, worker_name: str, phone: str, t
         return False
 
 
-def _invitation_result(worker: User, temp_password: str, email_sent: bool) -> WorkerInvitationResult:
+def _invitation_result(
+    worker: User, temp_password: str, email_sent: bool
+) -> WorkerInvitationResult:
     """Build the invitation response, disclosing the password only when needed.
 
     Only the hash is stored, so if the worker did not receive the email this is
@@ -1398,11 +1552,13 @@ async def create_worker(
         # Auto-populate taluka_id and district_id from ward hierarchy
         if ward_id:
             from app.models.location import Ward
+
             ward_obj = db.query(Ward).filter(Ward.id == ward_id).first()
             if ward_obj:
                 taluka_id = ward_obj.taluka_id
                 # Get district from taluka
                 from app.models.location import Taluka
+
                 taluka_obj = db.query(Taluka).filter(Taluka.id == taluka_id).first()
                 if taluka_obj:
                     district_id = taluka_obj.district_id
@@ -1534,7 +1690,7 @@ def update_worker(
             worker.name = body.name
         if body.phone is not None:
             # Validate phone format
-            if not re.match(r'^\+91\d{10}$', body.phone):
+            if not re.match(r"^\+91\d{10}$", body.phone):
                 raise HTTPException(status_code=400, detail="Phone must be in format +91XXXXXXXXXX")
             # Check for uniqueness if changed
             if body.phone != worker.phone:
@@ -1548,6 +1704,7 @@ def update_worker(
             worker.ward_id = body.ward_id
             # Auto-populate taluka_id and district_id from ward hierarchy
             from app.models.location import Ward, Taluka
+
             ward_obj = db.query(Ward).filter(Ward.id == body.ward_id).first()
             if ward_obj:
                 worker.taluka_id = ward_obj.taluka_id
@@ -1638,6 +1795,7 @@ def worker_leaderboard(
         board = []
         # Pre-load ward names for all workers to avoid N+1
         from app.models.location import Ward as WardModel
+
         ward_ids = {w.ward_id for w in workers if w.ward_id}
         ward_map = {}
         if ward_ids:
@@ -1660,7 +1818,17 @@ def worker_leaderboard(
 
         # Build a per-worker stats dict
         from collections import defaultdict as _dd
-        worker_stats = _dd(lambda: {"resolved": 0, "in_progress": 0, "closed": 0, "total": 0, "rating_sum": 0, "rating_cnt": 0})
+
+        worker_stats = _dd(
+            lambda: {
+                "resolved": 0,
+                "in_progress": 0,
+                "closed": 0,
+                "total": 0,
+                "rating_sum": 0,
+                "rating_cnt": 0,
+            }
+        )
         for row in stats_rows:
             ws = worker_stats[row.assigned_worker_id]
             ws["total"] += row.cnt
@@ -1685,21 +1853,23 @@ def worker_leaderboard(
             # Calculate resolution rate based on completed tasks (resolved + closed)
             completed = ws["resolved"]  # Now includes both resolved and closed
             resolution_rate = round((completed / ws["total"]) * 100, 1) if ws["total"] > 0 else 0.0
-            board.append({
-                "worker_id": str(w.id),
-                "name": w.name or w.phone,
-                "phone": w.phone,
-                "ward": w.ward or ward_map.get(str(w.ward_id)),
-                "department": w.department,
-                "is_online": w.is_online,
-                "is_available": w.is_available,
-                "tasks_resolved": completed,
-                "tasks_total": ws["total"],
-                "tasks_in_progress": ws["in_progress"],
-                "resolution_rate": resolution_rate,
-                "avg_rating": avg_r,
-                "score": round(completed * (avg_r or 3.0), 1),
-            })
+            board.append(
+                {
+                    "worker_id": str(w.id),
+                    "name": w.name or w.phone,
+                    "phone": w.phone,
+                    "ward": w.ward or ward_map.get(str(w.ward_id)),
+                    "department": w.department,
+                    "is_online": w.is_online,
+                    "is_available": w.is_available,
+                    "tasks_resolved": completed,
+                    "tasks_total": ws["total"],
+                    "tasks_in_progress": ws["in_progress"],
+                    "resolution_rate": resolution_rate,
+                    "avg_rating": avg_r,
+                    "score": round(completed * (avg_r or 3.0), 1),
+                }
+            )
         board.sort(key=lambda x: x["score"], reverse=True)
     except Exception as e:
         logger.error(f"Error fetching leaderboard: {e}", exc_info=True)
@@ -1752,15 +1922,25 @@ def get_worker(
     """Get a single worker's full profile with task statistics. **Roles**: any admin."""
     worker = _get_scoped_worker(worker_id, current_user, db)
     try:
-        resolved = db.query(func.count(Issue.id)).filter(
-            Issue.assigned_worker_id == worker.id, Issue.status == "resolved"
-        ).scalar() or 0
-        pending = db.query(func.count(Issue.id)).filter(
-            Issue.assigned_worker_id == worker.id, Issue.status.in_(["assigned", "in_progress"])
-        ).scalar() or 0
-        avg_rating = db.query(func.avg(Issue.citizen_rating)).filter(
-            Issue.assigned_worker_id == worker.id, Issue.citizen_rating.isnot(None)
-        ).scalar()
+        resolved = (
+            db.query(func.count(Issue.id))
+            .filter(Issue.assigned_worker_id == worker.id, Issue.status == "resolved")
+            .scalar()
+            or 0
+        )
+        pending = (
+            db.query(func.count(Issue.id))
+            .filter(
+                Issue.assigned_worker_id == worker.id, Issue.status.in_(["assigned", "in_progress"])
+            )
+            .scalar()
+            or 0
+        )
+        avg_rating = (
+            db.query(func.avg(Issue.citizen_rating))
+            .filter(Issue.assigned_worker_id == worker.id, Issue.citizen_rating.isnot(None))
+            .scalar()
+        )
     except Exception as e:
         logger.error(f"Error fetching worker {worker_id} stats: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch worker details.")
@@ -1807,6 +1987,7 @@ def get_worker_performance_report(
     **Roles**: any admin (scoped).
     """
     from sqlalchemy import extract
+
     worker = _get_scoped_worker(worker_id, current_user, db)
     since = now_utc() - timedelta(days=days)
 
@@ -1824,11 +2005,13 @@ def get_worker_performance_report(
         avg_resolution_secs = (
             base.filter(Issue.status == "resolved", Issue.resolved_at.isnot(None))
             .with_entities(
-                func.avg(extract('epoch', Issue.resolved_at) - extract('epoch', Issue.created_at))
+                func.avg(extract("epoch", Issue.resolved_at) - extract("epoch", Issue.created_at))
             )
             .scalar()
         )
-        avg_resolution_hours = round(float(avg_resolution_secs) / 3600, 1) if avg_resolution_secs else None
+        avg_resolution_hours = (
+            round(float(avg_resolution_secs) / 3600, 1) if avg_resolution_secs else None
+        )
 
         avg_rating_val = (
             base.filter(Issue.citizen_rating.isnot(None))
@@ -1867,7 +2050,9 @@ def get_worker_performance_report(
         by_type = {row[0]: row[1] for row in type_rows}
 
     except Exception as e:
-        logger.error(f"Error generating performance report for worker {worker_id}: {e}", exc_info=True)
+        logger.error(
+            f"Error generating performance report for worker {worker_id}: {e}", exc_info=True
+        )
         raise HTTPException(status_code=500, detail="Failed to generate worker report.")
 
     return {
@@ -1890,6 +2075,7 @@ def get_worker_performance_report(
 
 
 # ── Citizens ──────────────────────────────────────────────────────────────────
+
 
 @router.get("/citizens", response_model=Dict)
 def list_citizens(
@@ -1915,33 +2101,41 @@ def list_citizens(
             )
 
         total = query.count()
-        citizens = query.order_by(User.created_at.desc()).offset((page - 1) * size).limit(size).all()
+        citizens = (
+            query.order_by(User.created_at.desc()).offset((page - 1) * size).limit(size).all()
+        )
 
         # Batch fetch issue counts for all citizens on this page (avoid N+1)
         citizen_ids = [c.id for c in citizens]
         issue_count_rows = (
-            db.query(Issue.reporter_id, func.count(Issue.id))
-            .filter(Issue.reporter_id.in_(citizen_ids))
-            .group_by(Issue.reporter_id)
-            .all()
-        ) if citizen_ids else []
+            (
+                db.query(Issue.reporter_id, func.count(Issue.id))
+                .filter(Issue.reporter_id.in_(citizen_ids))
+                .group_by(Issue.reporter_id)
+                .all()
+            )
+            if citizen_ids
+            else []
+        )
         issue_counts = {row[0]: row[1] for row in issue_count_rows}
 
         items = []
         for c in citizens:
-            items.append({
-                "id": str(c.id),
-                "name": c.name,
-                "phone": c.phone,
-                "email": c.email,
-                "ward": c.ward,
-                "language": c.language,
-                "is_active": c.is_active,
-                "google_linked": c.google_id is not None,
-                "aadhar_verified": c.aadhar_verified,
-                "total_issues_reported": issue_counts.get(c.id, 0),
-                "created_at": c.created_at.isoformat() if c.created_at else None,
-            })
+            items.append(
+                {
+                    "id": str(c.id),
+                    "name": c.name,
+                    "phone": c.phone,
+                    "email": c.email,
+                    "ward": c.ward,
+                    "language": c.language,
+                    "is_active": c.is_active,
+                    "google_linked": c.google_id is not None,
+                    "aadhar_verified": c.aadhar_verified,
+                    "total_issues_reported": issue_counts.get(c.id, 0),
+                    "created_at": c.created_at.isoformat() if c.created_at else None,
+                }
+            )
     except Exception as e:
         logger.error(f"Error listing citizens: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch citizens.")
@@ -1963,13 +2157,24 @@ def get_citizen(
     if not citizen:
         raise HTTPException(status_code=404, detail="Citizen not found")
     try:
-        total_reported = db.query(func.count(Issue.id)).filter(Issue.reporter_id == citizen.id).scalar() or 0
-        total_resolved = db.query(func.count(Issue.id)).filter(
-            Issue.reporter_id == citizen.id, Issue.status == "resolved"
-        ).scalar() or 0
-        total_open = db.query(func.count(Issue.id)).filter(
-            Issue.reporter_id == citizen.id, Issue.status.in_(["open", "assigned", "in_progress"])
-        ).scalar() or 0
+        total_reported = (
+            db.query(func.count(Issue.id)).filter(Issue.reporter_id == citizen.id).scalar() or 0
+        )
+        total_resolved = (
+            db.query(func.count(Issue.id))
+            .filter(Issue.reporter_id == citizen.id, Issue.status == "resolved")
+            .scalar()
+            or 0
+        )
+        total_open = (
+            db.query(func.count(Issue.id))
+            .filter(
+                Issue.reporter_id == citizen.id,
+                Issue.status.in_(["open", "assigned", "in_progress"]),
+            )
+            .scalar()
+            or 0
+        )
     except Exception as e:
         logger.error(f"Error fetching citizen {citizen_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch citizen details.")
@@ -1984,7 +2189,11 @@ def get_citizen(
         "google_linked": citizen.google_id is not None,
         "aadhar_verified": citizen.aadhar_verified,
         "created_at": citizen.created_at.isoformat() if citizen.created_at else None,
-        "stats": {"total_reported": total_reported, "total_resolved": total_resolved, "total_open": total_open},
+        "stats": {
+            "total_reported": total_reported,
+            "total_resolved": total_resolved,
+            "total_open": total_open,
+        },
     }
 
 
@@ -2038,8 +2247,10 @@ def reactivate_citizen(
 
 # ── Sub-admin management ──────────────────────────────────────────────────────
 
+
 class CreateSubAdminRequest(BaseModel):
     """Request body for creating a sub-admin account."""
+
     phone: str = Field(..., examples=["+919876543210"])
     name: str = Field(..., min_length=2)
     role: str = Field(..., description="ward_admin | taluka_admin | district_admin")
@@ -2071,24 +2282,23 @@ def create_sub_admin(
     # ADMIN AUDIT FIX: Explicit hierarchy validation - prevent lower-level admins from creating higher roles
     allowed_role_creation = {
         "admin": {"ward_admin", "taluka_admin", "district_admin"},  # super-admin can create all
-        "district_admin": {"taluka_admin", "ward_admin"},           # district can create taluka/ward
-        "taluka_admin": {"ward_admin"},                             # taluka can only create ward
+        "district_admin": {"taluka_admin", "ward_admin"},  # district can create taluka/ward
+        "taluka_admin": {"ward_admin"},  # taluka can only create ward
         # ward_admin is intentionally excluded - cannot create admins
     }
-    
+
     # Check if current user's role is allowed to create admins at all
     if current_user.role not in allowed_role_creation:
         raise HTTPException(
-            status_code=403,
-            detail=f"Your role ({current_user.role}) cannot create admin accounts."
+            status_code=403, detail=f"Your role ({current_user.role}) cannot create admin accounts."
         )
-    
+
     # Check if attempted role is in the allowed set for current user
     if body.role not in allowed_role_creation.get(current_user.role, set()):
         raise HTTPException(
             status_code=403,
             detail=f"Your role ({current_user.role}) cannot create a {body.role}. "
-                   f"Allowed roles: {', '.join(allowed_role_creation.get(current_user.role, set())) or 'none'}"
+            f"Allowed roles: {', '.join(allowed_role_creation.get(current_user.role, set())) or 'none'}",
         )
 
     try:
@@ -2115,13 +2325,17 @@ def create_sub_admin(
         logger.error(f"Error creating sub-admin: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to create sub-admin account.")
 
-    logger.info(f"Admin {current_user.id} ({current_user.role}) created {body.role}: {sub_admin.id}")
+    logger.info(
+        f"Admin {current_user.id} ({current_user.role}) created {body.role}: {sub_admin.id}"
+    )
     return UserResponse.model_validate(sub_admin)
 
 
 @router.get("/admins", response_model=Dict)
 def list_sub_admins(
-    role: Optional[str] = Query(None, description="Filter by role: ward_admin/taluka_admin/district_admin"),
+    role: Optional[str] = Query(
+        None, description="Filter by role: ward_admin/taluka_admin/district_admin"
+    ),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
     current_user: User = Depends(require_role("admin", "district_admin", "taluka_admin")),
@@ -2129,6 +2343,7 @@ def list_sub_admins(
 ):
     """List sub-admins in the current admin's scope. **Roles**: admin, district_admin, taluka_admin."""
     from app.core.deps import ADMIN_ROLES
+
     query = db.query(User).filter(User.role.in_(list(ADMIN_ROLES - {"admin"})))
     scope = user_scope_filter(current_user)
     if scope:
@@ -2139,7 +2354,9 @@ def list_sub_admins(
     admins = query.order_by(User.created_at.desc()).offset((page - 1) * size).limit(size).all()
     return {
         "items": [UserResponse.model_validate(a).model_dump() for a in admins],
-        "total": total, "page": page, "size": size,
+        "total": total,
+        "page": page,
+        "size": size,
     }
 
 
@@ -2151,7 +2368,13 @@ def update_admin(
     db: Session = Depends(get_db),
 ):
     """Update an admin's profile (name, phone, role, scope). **Roles**: admin and above."""
-    admin = db.query(User).filter(User.id == admin_id, User.role.in_(["district_admin", "taluka_admin", "ward_admin"])).first()
+    admin = (
+        db.query(User)
+        .filter(
+            User.id == admin_id, User.role.in_(["district_admin", "taluka_admin", "ward_admin"])
+        )
+        .first()
+    )
     if not admin:
         raise HTTPException(status_code=404, detail="Admin not found")
 
@@ -2172,7 +2395,9 @@ def update_admin(
         user_query = db.query(User).filter(User.id == admin_id)
         user_query = user_query.filter(*scope)
         if not user_query.first():
-            raise HTTPException(status_code=403, detail="You don't have permission to edit this admin")
+            raise HTTPException(
+                status_code=403, detail="You don't have permission to edit this admin"
+            )
 
     # Hierarchy validation for role change
     if body.role and body.role != admin.role:
@@ -2192,7 +2417,7 @@ def update_admin(
             admin.name = body.name
         if body.phone is not None:
             # Validate phone format
-            if not re.match(r'^\+91\d{10}$', body.phone):
+            if not re.match(r"^\+91\d{10}$", body.phone):
                 raise HTTPException(status_code=400, detail="Phone must be in format +91XXXXXXXXXX")
             # Check for uniqueness if changed
             if body.phone != admin.phone:
@@ -2234,10 +2459,13 @@ def update_admin(
 
 # ── Role management ───────────────────────────────────────────────────────────
 
+
 @router.patch("/users/{user_id}/role", response_model=UserResponse)
 def change_user_role(
     user_id: uuid.UUID,
-    role: str = Query(..., description="New role: citizen/worker/ward_admin/taluka_admin/district_admin/admin"),
+    role: str = Query(
+        ..., description="New role: citizen/worker/ward_admin/taluka_admin/district_admin/admin"
+    ),
     current_user: User = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ):
@@ -2250,7 +2478,9 @@ def change_user_role(
 
     valid_roles = {"citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin"}
     if role not in valid_roles:
-        raise HTTPException(status_code=400, detail=f"Invalid role. Must be one of: {', '.join(valid_roles)}")
+        raise HTTPException(
+            status_code=400, detail=f"Invalid role. Must be one of: {', '.join(valid_roles)}"
+        )
 
     try:
         old_role = user.role
@@ -2269,13 +2499,17 @@ def change_user_role(
 # ADMIN ROLES AUDIT - GAP #3: Cross-Admin Data Visibility Override
 # Allows super-admins to grant temporary access to data outside normal scope with audit logging
 
+
 class GrantOverrideRequest(BaseModel):
     """Request to grant override access to another admin."""
+
     target_admin_id: uuid.UUID = Field(..., description="Admin to grant override to")
     scope_level: str = Field(..., description="Scope level: 'ward', 'taluka', 'district'")
     target_scope_id: uuid.UUID = Field(..., description="UUID of the location/scope")
     reason: str = Field(..., description="Reason for override (incident ID, emergency, etc.)")
-    duration_minutes: Optional[int] = Field(None, description="How long override lasts (None = permanent)")
+    duration_minutes: Optional[int] = Field(
+        None, description="How long override lasts (None = permanent)"
+    )
 
 
 @router.post("/overrides/grant")
@@ -2285,34 +2519,40 @@ def grant_override_access(
     db: Session = Depends(get_db),
 ):
     """Grant an admin temporary access to data outside their normal geographic scope.
-    
+
     Incident Response Use Case:
     - Ward 1 admin needs to coordinate with Ward 2 during emergency
     - Super-admin grants temporary override to access Ward 2 data
     - All access is logged for compliance/audit trail
-    
+
     **Roles**: super-admin only.
     """
     from app.models import AdminOverride
-    
+
     # Verify target admin exists
-    target_admin = db.query(User).filter(
-        User.id == body.target_admin_id,
-        User.role.in_(["ward_admin", "taluka_admin", "district_admin"])
-    ).first()
+    target_admin = (
+        db.query(User)
+        .filter(
+            User.id == body.target_admin_id,
+            User.role.in_(["ward_admin", "taluka_admin", "district_admin"]),
+        )
+        .first()
+    )
     if not target_admin:
         raise HTTPException(status_code=404, detail="Target admin not found")
-    
+
     # Validate scope level
     if body.scope_level not in ["ward", "taluka", "district"]:
-        raise HTTPException(status_code=400, detail="Invalid scope_level. Must be 'ward', 'taluka', or 'district'")
-    
+        raise HTTPException(
+            status_code=400, detail="Invalid scope_level. Must be 'ward', 'taluka', or 'district'"
+        )
+
     try:
         # Calculate override expiry time
         override_until = None
         if body.duration_minutes:
             override_until = now_utc() + timedelta(minutes=body.duration_minutes)
-        
+
         # Create the AdminOverride entry
         override = AdminOverride(
             id=uuid.uuid4(),
@@ -2323,11 +2563,11 @@ def grant_override_access(
             reason=body.reason,
             override_until=override_until,
         )
-        
+
         db.add(override)
         db.commit()
         db.refresh(override)
-        
+
         # Also log to audit trail
         log_override_access(
             admin=target_admin,
@@ -2335,15 +2575,15 @@ def grant_override_access(
             reason=body.reason,
             resource_type="override_grant",
             duration_minutes=body.duration_minutes,
-            db=db
+            db=db,
         )
-        
+
         logger.info(
             f"Super-admin {current_user.id} granted override to {target_admin.id} "
             f"for {body.scope_level}:{body.target_scope_id}. Reason: {body.reason}",
-            extra={"audit": True}
+            extra={"audit": True},
         )
-        
+
         return {
             "status": "success",
             "override_id": str(override.id),
@@ -2367,28 +2607,33 @@ def list_active_overrides(
     db: Session = Depends(get_db),
 ):
     """List all active override access grants.
-    
+
     **Roles**: super-admin only.
     """
     from app.models import AdminOverride, User as UserModel
-    
+
     try:
         # Build query for active overrides
         query = db.query(AdminOverride).filter(
             AdminOverride.revoked_at.is_(None),  # Not revoked
-            (AdminOverride.override_until.is_(None)) |  # Permanent or
-            (AdminOverride.override_until > now_utc())  # Not expired
+            (AdminOverride.override_until.is_(None))  # Permanent or
+            | (AdminOverride.override_until > now_utc()),  # Not expired
         )
-        
+
         if admin_id:
             query = query.filter(AdminOverride.granted_to_admin_id == admin_id)
-        
+
         # Count total
         total = query.count()
-        
+
         # Apply pagination
-        overrides = query.order_by(AdminOverride.created_at.desc()).offset((page - 1) * size).limit(size).all()
-        
+        overrides = (
+            query.order_by(AdminOverride.created_at.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+            .all()
+        )
+
         # One query for every name on the page, not one per row.
         #
         # This loop used to issue a `SELECT ... WHERE id = ?` per override, so a
@@ -2397,11 +2642,7 @@ def list_active_overrides(
         # queries were fetching a row already fetched.
         admin_ids = {o.granted_to_admin_id for o in overrides}
         names = (
-            dict(
-                db.query(UserModel.id, UserModel.name)
-                .filter(UserModel.id.in_(admin_ids))
-                .all()
-            )
+            dict(db.query(UserModel.id, UserModel.name).filter(UserModel.id.in_(admin_ids)).all())
             if admin_ids
             else {}
         )
@@ -2419,14 +2660,14 @@ def list_active_overrides(
             }
             for o in overrides
         ]
-        
+
         return {
             "status": "success",
             "count": len(override_list),
             "total": total,
             "page": page,
             "size": size,
-            "items": override_list
+            "items": override_list,
         }
     except Exception as e:
         logger.error(f"Error listing active overrides: {e}", exc_info=True)
@@ -2440,36 +2681,36 @@ def revoke_admin_override(
     db: Session = Depends(get_db),
 ):
     """Revoke an active override access grant.
-    
+
     **Roles**: super-admin only.
     """
     from app.models import AdminOverride
-    
+
     try:
         override = db.query(AdminOverride).filter(AdminOverride.id == override_id).first()
         if not override:
             raise HTTPException(status_code=404, detail="Override not found")
-        
+
         if override.revoked_at:
             raise HTTPException(status_code=400, detail="Override is already revoked")
-        
+
         # Update revocation fields
         override.revoked_at = now_utc()
         override.revoked_by = current_user.id
         db.commit()
         db.refresh(override)
-        
+
         logger.info(
             f"Super-admin {current_user.id} revoked override {override_id} "
             f"for admin {override.granted_to_admin_id}",
-            extra={"audit": True}
+            extra={"audit": True},
         )
-        
+
         return {
             "status": "success",
             "message": "Override successfully revoked",
             "override_id": str(override_id),
-            "revoked_at": override.revoked_at.isoformat()
+            "revoked_at": override.revoked_at.isoformat(),
         }
     except HTTPException:
         raise
@@ -2487,24 +2728,24 @@ def get_override_audit_log(
     db: Session = Depends(get_db),
 ):
     """Get audit log of all override access (active and revoked).
-    
+
     **Roles**: super-admin only.
     """
     from app.services.admin_override import AdminOverrideLog
-    
+
     try:
         # Build query for audit logs
         query = db.query(AdminOverrideLog).order_by(AdminOverrideLog.created_at.desc())
-        
+
         if admin_id:
             query = query.filter(AdminOverrideLog.admin_id == admin_id)
-        
+
         # Count total
         total = query.count()
-        
+
         # Apply pagination
         logs = query.offset((page - 1) * size).limit(size).all()
-        
+
         return {
             "status": "success",
             "count": len(logs),
@@ -2521,10 +2762,10 @@ def get_override_audit_log(
                     "reason": o.reason,
                     "created_at": o.created_at.isoformat(),
                     "expires_at": o.override_until.isoformat() if o.override_until else None,
-                    "is_active": o.override_until is None or o.override_until > now_utc()
+                    "is_active": o.override_until is None or o.override_until > now_utc(),
                 }
                 for o in logs
-            ]
+            ],
         }
     except Exception as e:
         logger.error(f"Error fetching override audit log: {e}", exc_info=True)
@@ -2535,12 +2776,16 @@ def get_override_audit_log(
 # ADMIN ROLES AUDIT - GAP #1: Admin-to-Admin Communication
 # Messaging system for inter-admin coordination across hierarchy
 
+
 class SendMessageRequest(BaseModel):
     """Request to send a message between admins."""
+
     receiver_id: uuid.UUID = Field(..., description="ID of receiving admin")
     subject: str = Field(..., min_length=1, max_length=255)
     body: str = Field(..., min_length=1, max_length=5000)
-    message_type: str = Field("general", description="general | issue | worker | incident | escalation")
+    message_type: str = Field(
+        "general", description="general | issue | worker | incident | escalation"
+    )
     is_urgent: str = Field("normal", description="normal | urgent | critical")
     related_resource_type: Optional[str] = Field(None, description="issue | worker | incident")
     related_resource_id: Optional[uuid.UUID] = Field(None, description="ID of related resource")
@@ -2553,23 +2798,27 @@ def send_message(
     db: Session = Depends(get_db),
 ):
     """Send a message to another admin.
-    
+
     **Roles**: any admin.
     """
     try:
         from app.services.admin_messaging import send_admin_message
-        
+
         # Verify receiver exists and is an admin
-        receiver = db.query(User).filter(
-            User.id == body.receiver_id,
-            User.role.in_(["ward_admin", "taluka_admin", "district_admin", "admin"])
-        ).first()
+        receiver = (
+            db.query(User)
+            .filter(
+                User.id == body.receiver_id,
+                User.role.in_(["ward_admin", "taluka_admin", "district_admin", "admin"]),
+            )
+            .first()
+        )
         if not receiver:
             raise HTTPException(status_code=404, detail="Recipient not found or is not an admin")
-        
+
         if body.receiver_id == current_user.id:
             raise HTTPException(status_code=400, detail="Cannot send message to yourself")
-        
+
         # Send message
         message = send_admin_message(
             sender=current_user,
@@ -2580,9 +2829,9 @@ def send_message(
             related_resource_type=body.related_resource_type,
             related_resource_id=body.related_resource_id,
             is_urgent=body.is_urgent,
-            db=db
+            db=db,
         )
-        
+
         return {
             "status": "success",
             "message_id": str(message.id),
@@ -2606,7 +2855,7 @@ def get_inbox_messages(
     db: Session = Depends(get_db),
 ):
     """Get inbox messages for current admin.
-    
+
     **Roles**: any admin.
     """
     try:
@@ -2617,10 +2866,13 @@ def get_inbox_messages(
         # on each row, one query per message.
         total = count_inbox(current_user.id, db, unread_only=unread_only)
         messages = get_inbox(
-            current_user.id, unread_only=unread_only, db=db,
-            limit=size, offset=(page - 1) * size,
+            current_user.id,
+            unread_only=unread_only,
+            db=db,
+            limit=size,
+            offset=(page - 1) * size,
         )
-        
+
         return {
             "status": "success",
             "total": total,
@@ -2639,11 +2891,13 @@ def get_inbox_messages(
                     "received_at": m.created_at.isoformat(),
                     "related_resource": {
                         "type": m.related_resource_type,
-                        "id": str(m.related_resource_id) if m.related_resource_id else None
-                    } if m.related_resource_type else None,
+                        "id": str(m.related_resource_id) if m.related_resource_id else None,
+                    }
+                    if m.related_resource_type
+                    else None,
                 }
                 for m in messages
-            ]
+            ],
         }
     except Exception as e:
         logger.error(f"Error fetching inbox: {e}", exc_info=True)
@@ -2656,18 +2910,15 @@ def get_unread_count(
     db: Session = Depends(get_db),
 ):
     """Get unread message count.
-    
+
     **Roles**: any admin.
     """
     try:
         from app.services.admin_messaging import get_unread_count
-        
+
         count = get_unread_count(current_user.id, db)
-        
-        return {
-            "status": "success",
-            "unread_count": count
-        }
+
+        return {"status": "success", "unread_count": count}
     except Exception as e:
         logger.error(f"Error getting unread count: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to get unread count")
@@ -2681,7 +2932,7 @@ def get_sent_messages(
     db: Session = Depends(get_db),
 ):
     """Get sent messages for current admin.
-    
+
     **Roles**: any admin.
     """
     try:
@@ -2689,10 +2940,8 @@ def get_sent_messages(
 
         # Count and page in SQL — see the note in get_inbox.
         total = count_sent(current_user.id, db)
-        messages = get_sent_messages(
-            current_user.id, db=db, limit=size, offset=(page - 1) * size
-        )
-        
+        messages = get_sent_messages(current_user.id, db=db, limit=size, offset=(page - 1) * size)
+
         return {
             "status": "success",
             "total": total,
@@ -2711,11 +2960,13 @@ def get_sent_messages(
                     "sent_at": m.created_at.isoformat(),
                     "related_resource": {
                         "type": m.related_resource_type,
-                        "id": str(m.related_resource_id) if m.related_resource_id else None
-                    } if m.related_resource_type else None,
+                        "id": str(m.related_resource_id) if m.related_resource_id else None,
+                    }
+                    if m.related_resource_type
+                    else None,
                 }
                 for m in messages
-            ]
+            ],
         }
     except Exception as e:
         logger.error(f"Error fetching sent messages: {e}", exc_info=True)
@@ -2729,15 +2980,13 @@ def get_message(
     db: Session = Depends(get_db),
 ):
     """Get full message details.
-    
+
     **Roles**: any admin.
     """
     try:
         from app.services.admin_messaging import mark_read, AdminMessage
 
-        message = db.query(AdminMessage) \
-            .filter(AdminMessage.id == message_id) \
-            .first()
+        message = db.query(AdminMessage).filter(AdminMessage.id == message_id).first()
 
         if not message:
             raise HTTPException(status_code=404, detail="Message not found")
@@ -2770,8 +3019,10 @@ def get_message(
             "created_at": message.created_at.isoformat(),
             "related_resource": {
                 "type": message.related_resource_type,
-                "id": str(message.related_resource_id) if message.related_resource_id else None
-            } if message.related_resource_type else None,
+                "id": str(message.related_resource_id) if message.related_resource_id else None,
+            }
+            if message.related_resource_type
+            else None,
         }
     except HTTPException:
         raise
@@ -2782,8 +3033,10 @@ def get_message(
 
 # ── Announcements ─────────────────────────────────────────────────────────────
 
+
 class CreateAnnouncementRequest(BaseModel):
     """Request body for creating an announcement."""
+
     title: str = Field(..., min_length=1, max_length=200)
     body: str = Field(..., min_length=1, max_length=5000)
     scope: str = Field(..., description="ward | taluka | district | state")
@@ -2791,8 +3044,12 @@ class CreateAnnouncementRequest(BaseModel):
     taluka_id: Optional[uuid.UUID] = Field(None, description="Required for scope=taluka")
     district_id: Optional[uuid.UUID] = Field(None, description="Required for scope=district")
     expires_at: Optional[datetime] = Field(None, description="Optional expiry datetime (UTC)")
-    location_lat: Optional[float] = Field(None, description="Latitude of a location citizens can view on map")
-    location_lng: Optional[float] = Field(None, description="Longitude of a location citizens can view on map")
+    location_lat: Optional[float] = Field(
+        None, description="Latitude of a location citizens can view on map"
+    )
+    location_lng: Optional[float] = Field(
+        None, description="Longitude of a location citizens can view on map"
+    )
 
 
 @router.post("/announcements", status_code=status.HTTP_201_CREATED)
@@ -2818,9 +3075,13 @@ def create_announcement(
     """
     valid_scopes = {"ward", "taluka", "district", "state"}
     if body.scope not in valid_scopes:
-        raise HTTPException(status_code=400, detail=f"scope must be one of: {', '.join(valid_scopes)}")
+        raise HTTPException(
+            status_code=400, detail=f"scope must be one of: {', '.join(valid_scopes)}"
+        )
     if body.scope == "state" and current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Only super-admin can broadcast state-wide announcements")
+        raise HTTPException(
+            status_code=403, detail="Only super-admin can broadcast state-wide announcements"
+        )
 
     try:
         ann = Announcement(
@@ -2865,21 +3126,21 @@ def list_announcements(
         query = db.query(Announcement)
         if current_user.role == "ward_admin" and current_user.ward_id:
             query = query.filter(
-                (Announcement.ward_id == current_user.ward_id) |
-                (Announcement.taluka_id == current_user.taluka_id) |
-                (Announcement.district_id == current_user.district_id) |
-                (Announcement.scope == "state")
+                (Announcement.ward_id == current_user.ward_id)
+                | (Announcement.taluka_id == current_user.taluka_id)
+                | (Announcement.district_id == current_user.district_id)
+                | (Announcement.scope == "state")
             )
         elif current_user.role == "taluka_admin" and current_user.taluka_id:
             query = query.filter(
-                (Announcement.taluka_id == current_user.taluka_id) |
-                (Announcement.district_id == current_user.district_id) |
-                (Announcement.scope == "state")
+                (Announcement.taluka_id == current_user.taluka_id)
+                | (Announcement.district_id == current_user.district_id)
+                | (Announcement.scope == "state")
             )
         elif current_user.role == "district_admin" and current_user.district_id:
             query = query.filter(
-                (Announcement.district_id == current_user.district_id) |
-                (Announcement.scope == "state")
+                (Announcement.district_id == current_user.district_id)
+                | (Announcement.scope == "state")
             )
 
         if active_only:
@@ -2888,12 +3149,22 @@ def list_announcements(
             )
 
         total = query.count()
-        items = query.order_by(Announcement.created_at.desc()).offset((page - 1) * size).limit(size).all()
+        items = (
+            query.order_by(Announcement.created_at.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+            .all()
+        )
     except Exception as e:
         logger.error(f"Error listing announcements: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch announcements.")
 
-    return {"items": [_announcement_out(a) for a in items], "total": total, "page": page, "size": size}
+    return {
+        "items": [_announcement_out(a) for a in items],
+        "total": total,
+        "page": page,
+        "size": size,
+    }
 
 
 class UpdateAnnouncementRequest(BaseModel):
@@ -2982,9 +3253,12 @@ def delete_announcement(
 
 # ── Flags / moderation ────────────────────────────────────────────────────────
 
+
 @router.get("/flags")
 def list_flags(
-    status_filter: Optional[str] = Query(None, alias="status", description="pending|reviewed|dismissed"),
+    status_filter: Optional[str] = Query(
+        None, alias="status", description="pending|reviewed|dismissed"
+    ),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
     current_user: User = Depends(require_any_admin),
@@ -3004,13 +3278,17 @@ def list_flags(
         if status_filter:
             query = query.filter(IssueFlag.status == status_filter)
         total = query.count()
-        flags = query.order_by(IssueFlag.created_at.desc()).offset((page - 1) * size).limit(size).all()
+        flags = (
+            query.order_by(IssueFlag.created_at.desc()).offset((page - 1) * size).limit(size).all()
+        )
     except Exception as e:
         logger.error(f"Error listing flags: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch flags.")
     return {
         "items": [_flag_out(f) for f in flags],
-        "total": total, "page": page, "size": size,
+        "total": total,
+        "page": page,
+        "size": size,
     }
 
 
@@ -3041,6 +3319,7 @@ def update_flag(
 
 # ── Heatmap ───────────────────────────────────────────────────────────────────
 
+
 @router.get("/heatmap", response_model=List[Dict])
 def get_heatmap(
     issue_type: Optional[str] = Query(None),
@@ -3057,11 +3336,16 @@ def get_heatmap(
         weight_map = {"high": 3, "medium": 2, "low": 1}
         result = [
             {
-                "lat": i.latitude, "lng": i.longitude,
+                "lat": i.latitude,
+                "lng": i.longitude,
                 "weight": weight_map.get(i.severity, 1),
-                "issue_type": i.issue_type, "id": str(i.id),
-                "is_sos": i.is_sos, "address": i.address, "ward_name": i.ward,
-                "status": i.status, "description": i.description,
+                "issue_type": i.issue_type,
+                "id": str(i.id),
+                "is_sos": i.is_sos,
+                "address": i.address,
+                "ward_name": i.ward,
+                "status": i.status,
+                "description": i.description,
             }
             for i in query.all()
         ]
@@ -3072,6 +3356,7 @@ def get_heatmap(
 
 
 # ── Heatmap Time Machine ─────────────────────────────────────────────────────
+
 
 @router.get("/heatmap/timemachine", response_model=List[Dict])
 def heatmap_time_machine(
@@ -3105,11 +3390,8 @@ def heatmap_time_machine(
             raise HTTPException(status_code=400, detail="Maximum range is 90 days.")
 
         # Fetch all issues created in the range
-        issues = (
-            apply_admin_scope(db.query(Issue), current_user, Issue)
-            .filter(
-                Issue.created_at <= end + timedelta(days=1),
-            )
+        issues = apply_admin_scope(db.query(Issue), current_user, Issue).filter(
+            Issue.created_at <= end + timedelta(days=1),
         )
         issues = apply_not_deleted_filter(issues)
         if issue_type:
@@ -3129,23 +3411,29 @@ def heatmap_time_machine(
 
                 if created and created <= current:
                     if resolved is None or resolved > current:
-                        active.append({
-                            "lat": i.latitude,
-                            "lng": i.longitude,
-                            "weight": weight_map.get(i.severity, 1),
-                            "issue_type": i.issue_type,
-                            "id": str(i.id),
-                            "status": i.status,
-                        })
+                        active.append(
+                            {
+                                "lat": i.latitude,
+                                "lng": i.longitude,
+                                "weight": weight_map.get(i.severity, 1),
+                                "issue_type": i.issue_type,
+                                "id": str(i.id),
+                                "status": i.status,
+                            }
+                        )
 
-            snapshots.append({
-                "date": current.strftime("%Y-%m-%d"),
-                "active_count": len(active),
-                "points": active,
-            })
+            snapshots.append(
+                {
+                    "date": current.strftime("%Y-%m-%d"),
+                    "active_count": len(active),
+                    "points": active,
+                }
+            )
             current += timedelta(days=interval_days)
 
-        logger.info(f"Heatmap time machine: {len(snapshots)} snapshots from {start_date} to {end_date}")
+        logger.info(
+            f"Heatmap time machine: {len(snapshots)} snapshots from {start_date} to {end_date}"
+        )
         return snapshots
     except HTTPException:
         raise
@@ -3155,6 +3443,7 @@ def heatmap_time_machine(
 
 
 # ── SOS Active Issues ─────────────────────────────────────────────────────────
+
 
 @router.get("/sos/active", response_model=List[Dict])
 def get_active_sos(
@@ -3183,18 +3472,20 @@ def get_active_sos(
         result = []
         for i in sos_issues:
             elapsed = now - i.created_at.replace(tzinfo=None)
-            result.append({
-                "id": str(i.id),
-                "id_short": str(i.id)[:8],
-                "issue_type": i.issue_type,
-                "status": i.status,
-                "address": i.address,
-                "ward": i.ward,
-                "latitude": i.latitude,
-                "longitude": i.longitude,
-                "created_at": i.created_at.isoformat(),
-                "minutes_ago": round(elapsed.total_seconds() / 60),
-            })
+            result.append(
+                {
+                    "id": str(i.id),
+                    "id_short": str(i.id)[:8],
+                    "issue_type": i.issue_type,
+                    "status": i.status,
+                    "address": i.address,
+                    "ward": i.ward,
+                    "latitude": i.latitude,
+                    "longitude": i.longitude,
+                    "created_at": i.created_at.isoformat(),
+                    "minutes_ago": round(elapsed.total_seconds() / 60),
+                }
+            )
 
         logger.debug(f"Active SOS issues: {len(result)}")
         return result
@@ -3204,6 +3495,7 @@ def get_active_sos(
 
 
 # ── Squads (Multi-Worker) ────────────────────────────────────────────────────
+
 
 @router.post("/squads", response_model=Dict, status_code=status.HTTP_201_CREATED)
 def create_squad(
@@ -3265,12 +3557,14 @@ def create_squad(
 
         # Notify all squad members
         from app.services.notification_service import notify
+
         all_worker_ids = [str(lead_worker_id)] + parsed_assistants
         for wid in all_worker_ids:
             worker = db.query(User).filter(User.id == wid).first()
             if worker:
                 notify(
-                    db=db, user_id=wid,
+                    db=db,
+                    user_id=wid,
                     title="Squad Assignment",
                     body=f"You've been assigned to a squad for {issue.issue_type} issue in {issue.ward or 'your area'}.",
                     notification_type="assignment",
@@ -3278,7 +3572,9 @@ def create_squad(
                     fcm_token=worker.fcm_token,
                 )
 
-        logger.info(f"Squad created for issue {issue_id}: lead={lead_worker_id}, assistants={parsed_assistants}")
+        logger.info(
+            f"Squad created for issue {issue_id}: lead={lead_worker_id}, assistants={parsed_assistants}"
+        )
 
         return {
             "id": str(squad.id),
@@ -3321,7 +3617,9 @@ def get_squad(
         return {
             "id": str(squad.id),
             "issue_id": str(squad.issue_id),
-            "lead_worker": {"id": str(lead.id), "name": lead.name, "phone": lead.phone} if lead else None,
+            "lead_worker": {"id": str(lead.id), "name": lead.name, "phone": lead.phone}
+            if lead
+            else None,
             "assistants": assistants,
             "status": squad.status,
             "notes": squad.notes,
@@ -3361,6 +3659,7 @@ def _jurisdiction_chain(
             caller-supplied ids; a stale id on an admin's own record should
             narrow their reach, not fail their request.
     """
+
     def _missing(what: str):
         if strict:
             raise HTTPException(status_code=400, detail=f"{what} does not exist")
@@ -3422,9 +3721,7 @@ def _resolve_geofence_scope(current_user: User, body, db: Session) -> dict:
             strict=False,
         )
 
-    return _jurisdiction_chain(
-        db, body.ward_id, body.taluka_id, body.district_id, strict=True
-    )
+    return _jurisdiction_chain(db, body.ward_id, body.taluka_id, body.district_id, strict=True)
 
 
 def _geofence_out(gf: Geofence, created_by_name: Optional[str] = None) -> GeofenceResponse:
@@ -3436,7 +3733,8 @@ def _geofence_out(gf: Geofence, created_by_name: Optional[str] = None) -> Geofen
         longitude=gf.longitude,
         radius_km=gf.radius_km,
         created_by_name=(
-            created_by_name if created_by_name is not None
+            created_by_name
+            if created_by_name is not None
             else (gf.created_by.name if gf.created_by else None)
         ),
         created_at=gf.created_at,
@@ -3499,8 +3797,7 @@ def list_geofences(
         total = query.count()
 
         geofences = (
-            query
-            .order_by(Geofence.created_at.desc(), Geofence.id.desc())
+            query.order_by(Geofence.created_at.desc(), Geofence.id.desc())
             .offset((page - 1) * size)
             .limit(size)
             .all()
@@ -3543,16 +3840,16 @@ def create_geofence(
         # Validate input
         if not body.name or not body.name.strip():
             raise HTTPException(status_code=400, detail="Zone name is required")
-        
+
         if body.latitude < -90 or body.latitude > 90:
             raise HTTPException(status_code=400, detail="Latitude must be between -90 and 90")
-        
+
         if body.longitude < -180 or body.longitude > 180:
             raise HTTPException(status_code=400, detail="Longitude must be between -180 and 180")
-        
+
         if body.radius_km <= 0:
             raise HTTPException(status_code=400, detail="Radius must be greater than 0")
-        
+
         # FIX: HIGH PRIORITY BUG #12 - Geofence validation incomplete
         # Validate geofence radius is within reasonable bounds
         try:
@@ -3562,7 +3859,7 @@ def create_geofence(
             # ValueError from the geofence validators — those messages are
             # written for operators and are safe, but bound the length.
             raise HTTPException(status_code=400, detail=str(e)[:200])
-        
+
         # Where this zone belongs. Resolved before the overlap check so the
         # comparison is against zones the caller can actually see.
         scope = _resolve_geofence_scope(current_user, body, db)
@@ -3575,25 +3872,27 @@ def create_geofence(
         # cannot otherwise see. The trade-off is that overlaps across a
         # jurisdiction boundary are no longer reported, which is the right way
         # round: a neighbouring district's zone is not this admin's to move.
-        existing_geofences = apply_admin_scope(
-            db.query(Geofence), current_user, Geofence
-        ).all()
+        existing_geofences = apply_admin_scope(db.query(Geofence), current_user, Geofence).all()
         overlapping = []
         for existing in existing_geofences:
             if check_geofences_intersect(
-                body.latitude, body.longitude, body.radius_km,
-                existing.latitude, existing.longitude, existing.radius_km
+                body.latitude,
+                body.longitude,
+                body.radius_km,
+                existing.latitude,
+                existing.longitude,
+                existing.radius_km,
             ):
                 overlapping.append(existing.name)
-        
+
         if overlapping:
             raise HTTPException(
                 status_code=409,
                 detail=f"Geofence overlaps with existing zones: {', '.join(overlapping)}. "
-                       f"Please adjust the location or radius to avoid overlap with: {', '.join(overlapping[:3])}"
-                       + (" and more" if len(overlapping) > 3 else "")
+                f"Please adjust the location or radius to avoid overlap with: {', '.join(overlapping[:3])}"
+                + (" and more" if len(overlapping) > 3 else ""),
             )
-        
+
         # Create geofence
         geofence = Geofence(
             id=uuid.uuid4(),
@@ -3657,22 +3956,24 @@ def update_geofence(
             if not body.name or not body.name.strip():
                 raise HTTPException(status_code=400, detail="Zone name cannot be empty")
             geofence.name = body.name.strip()
-        
+
         if body.latitude is not None:
             if body.latitude < -90 or body.latitude > 90:
                 raise HTTPException(status_code=400, detail="Latitude must be between -90 and 90")
             geofence.latitude = body.latitude
-        
+
         if body.longitude is not None:
             if body.longitude < -180 or body.longitude > 180:
-                raise HTTPException(status_code=400, detail="Longitude must be between -180 and 180")
+                raise HTTPException(
+                    status_code=400, detail="Longitude must be between -180 and 180"
+                )
             geofence.longitude = body.longitude
-        
+
         if body.radius_km is not None:
             if body.radius_km <= 0:
                 raise HTTPException(status_code=400, detail="Radius must be greater than 0")
             geofence.radius_km = body.radius_km
-        
+
         db.commit()
         db.refresh(geofence)
 
@@ -3742,39 +4043,45 @@ def geofence_workers(
         workers = []
         for worker in query.limit(500).all():
             if not point_in_geofence(
-                worker.latitude, worker.longitude,
-                geofence.latitude, geofence.longitude, geofence.radius_km,
+                worker.latitude,
+                worker.longitude,
+                geofence.latitude,
+                geofence.longitude,
+                geofence.radius_km,
             ):
                 continue
 
             age_minutes = None
             if worker.location_updated_at:
-                age_minutes = round(
-                    (now - worker.location_updated_at).total_seconds() / 60, 1
-                )
+                age_minutes = round((now - worker.location_updated_at).total_seconds() / 60, 1)
 
-            workers.append({
-                "id": str(worker.id),
-                "name": worker.name,
-                "is_online": bool(worker.is_online),
-                "latitude": worker.latitude,
-                "longitude": worker.longitude,
-                "distance_km": round(
-                    haversine_distance(
-                        worker.latitude, worker.longitude,
-                        geofence.latitude, geofence.longitude,
+            workers.append(
+                {
+                    "id": str(worker.id),
+                    "name": worker.name,
+                    "is_online": bool(worker.is_online),
+                    "latitude": worker.latitude,
+                    "longitude": worker.longitude,
+                    "distance_km": round(
+                        haversine_distance(
+                            worker.latitude,
+                            worker.longitude,
+                            geofence.latitude,
+                            geofence.longitude,
+                        ),
+                        2,
                     ),
-                    2,
-                ),
-                "location_updated_at": (
-                    worker.location_updated_at.isoformat()
-                    if worker.location_updated_at else None
-                ),
-                "location_age_minutes": age_minutes,
-                # No fix timestamp at all is treated as stale — an unknown age
-                # is not evidence of freshness.
-                "stale": age_minutes is None or age_minutes > STALE_AFTER_MINUTES,
-            })
+                    "location_updated_at": (
+                        worker.location_updated_at.isoformat()
+                        if worker.location_updated_at
+                        else None
+                    ),
+                    "location_age_minutes": age_minutes,
+                    # No fix timestamp at all is treated as stale — an unknown age
+                    # is not evidence of freshness.
+                    "stale": age_minutes is None or age_minutes > STALE_AFTER_MINUTES,
+                }
+            )
 
         workers.sort(key=lambda w: w["distance_km"])
     except Exception as e:
@@ -3874,7 +4181,7 @@ def delete_geofence(
 
         db.delete(geofence)
         db.commit()
-        
+
         logger.info(f"Admin {current_user.id} deleted geofence {geofence.id}")
     except HTTPException:
         raise
@@ -3886,6 +4193,7 @@ def delete_geofence(
 
 # ── Analytics ─────────────────────────────────────────────────────────────────
 
+
 @router.get("/analytics", response_model=Dict)
 def get_analytics(
     days: int = Query(30, ge=7, le=90),
@@ -3895,9 +4203,8 @@ def get_analytics(
     """Trend data for dashboard charts (scoped). **Roles**: any admin."""
     try:
         since = now_utc() - timedelta(days=days)
-        issues = (
-            apply_admin_scope(db.query(Issue), current_user, Issue)
-            .filter(Issue.created_at >= since)
+        issues = apply_admin_scope(db.query(Issue), current_user, Issue).filter(
+            Issue.created_at >= since
         )
         issues = apply_not_deleted_filter(issues).all()
 
@@ -3971,7 +4278,9 @@ def _scope_cache_key(user: User) -> str:
 @router.get("/insights", response_model=dict)
 def get_insights(
     days: int = Query(30, ge=7, le=90, description="Length of the current period"),
-    narrative: bool = Query(True, description="Include a written summary if a provider is configured"),
+    narrative: bool = Query(
+        True, description="Include a written summary if a provider is configured"
+    ),
     current_user: User = Depends(require_any_admin),
     db: Session = Depends(get_db),
 ):
@@ -4005,23 +4314,25 @@ def get_insights(
         previous_start = current_start - timedelta(days=days)
 
         def scoped():
-            return apply_not_deleted_filter(
-                apply_admin_scope(db.query(Issue), current_user, Issue)
-            )
+            return apply_not_deleted_filter(apply_admin_scope(db.query(Issue), current_user, Issue))
 
         # ── AI quality, in SQL rather than 2,000 rows over the wire ──────────
         has_ai = (Issue.ai_confidence.isnot(None)) | (Issue.ai_resolution_quality.isnot(None))
-        ai_row = scoped().with_entities(
-            func.count(Issue.id).filter(has_ai).label("analysed"),
-            func.count(Issue.id)
-            .filter(Issue.ai_confidence.isnot(None), Issue.ai_confidence < AI_LOW_CONFIDENCE)
-            .label("low_confidence"),
-            func.count(Issue.id)
-            .filter(Issue.ai_resolution_quality == "poor")
-            .label("poor_resolutions"),
-            func.avg(Issue.ai_confidence).label("avg_confidence"),
-            func.count(Issue.id).label("total"),
-        ).one()
+        ai_row = (
+            scoped()
+            .with_entities(
+                func.count(Issue.id).filter(has_ai).label("analysed"),
+                func.count(Issue.id)
+                .filter(Issue.ai_confidence.isnot(None), Issue.ai_confidence < AI_LOW_CONFIDENCE)
+                .label("low_confidence"),
+                func.count(Issue.id)
+                .filter(Issue.ai_resolution_quality == "poor")
+                .label("poor_resolutions"),
+                func.avg(Issue.ai_confidence).label("avg_confidence"),
+                func.count(Issue.id).label("total"),
+            )
+            .one()
+        )
 
         # ── Category movement, period over period ────────────────────────────
         def counts_by_type(start, end):
@@ -4047,18 +4358,20 @@ def get_insights(
             change_pct = (
                 round((now_count - then_count) / then_count * 100, 1) if then_count else None
             )
-            movement.append({
-                "issue_type": issue_type,
-                "current": now_count,
-                "previous": then_count,
-                "delta": now_count - then_count,
-                "change_pct": change_pct,
-                "notable": (
-                    then_count >= _MOVEMENT_MIN_BASE
-                    and change_pct is not None
-                    and abs(change_pct) >= _MOVEMENT_THRESHOLD * 100
-                ),
-            })
+            movement.append(
+                {
+                    "issue_type": issue_type,
+                    "current": now_count,
+                    "previous": then_count,
+                    "delta": now_count - then_count,
+                    "change_pct": change_pct,
+                    "notable": (
+                        then_count >= _MOVEMENT_MIN_BASE
+                        and change_pct is not None
+                        and abs(change_pct) >= _MOVEMENT_THRESHOLD * 100
+                    ),
+                }
+            )
         movement.sort(key=lambda m: abs(m["delta"]), reverse=True)
 
         # ── Ward anomalies, same double guard ────────────────────────────────
@@ -4082,21 +4395,21 @@ def get_insights(
                 continue
             change = (now_count - then_count) / then_count
             if abs(change) >= _MOVEMENT_THRESHOLD:
-                anomalies.append({
-                    "ward": ward,
-                    "current": now_count,
-                    "previous": then_count,
-                    "change_pct": round(change * 100, 1),
-                    "direction": "up" if change > 0 else "down",
-                })
+                anomalies.append(
+                    {
+                        "ward": ward,
+                        "current": now_count,
+                        "previous": then_count,
+                        "change_pct": round(change * 100, 1),
+                        "direction": "up" if change > 0 else "down",
+                    }
+                )
         anomalies.sort(key=lambda a: abs(a["change_pct"]), reverse=True)
         anomalies = anomalies[:10]
 
         # ── Resolution throughput ────────────────────────────────────────────
         resolved_now = (
-            scoped()
-            .filter(Issue.resolved_at >= current_start, Issue.resolved_at < now)
-            .count()
+            scoped().filter(Issue.resolved_at >= current_start, Issue.resolved_at < now).count()
         )
         resolved_then = (
             scoped()
@@ -4124,9 +4437,7 @@ def get_insights(
                 "resolved": resolved_now,
                 "resolved_previous": resolved_then,
                 # >1 means the backlog grew over the period.
-                "backlog_ratio": (
-                    round(opened_now / resolved_now, 2) if resolved_now else None
-                ),
+                "backlog_ratio": (round(opened_now / resolved_now, 2) if resolved_now else None),
             },
             "movement": movement,
             "anomalies": anomalies,
@@ -4206,9 +4517,15 @@ def send_geofence_notification(
     # le: unbounded, radius_km=99999 push-notified every user in the country
     # with an attacker-controlled title and body, from any admin role.
     radius_km: Optional[float] = Query(None, gt=0, le=50, description="Radius in km (max 50)"),
-    location_lat: Optional[float] = Query(None, description="Clickable map location latitude (defaults to center)"),
-    location_lng: Optional[float] = Query(None, description="Clickable map location longitude (defaults to center)"),
-    current_user: User = Depends(require_role("admin", "district_admin", "taluka_admin", "ward_admin")),
+    location_lat: Optional[float] = Query(
+        None, description="Clickable map location latitude (defaults to center)"
+    ),
+    location_lng: Optional[float] = Query(
+        None, description="Clickable map location longitude (defaults to center)"
+    ),
+    current_user: User = Depends(
+        require_role("admin", "district_admin", "taluka_admin", "ward_admin")
+    ),
     db: Session = Depends(get_db),
 ):
     """
@@ -4272,14 +4589,12 @@ def send_geofence_notification(
         def haversine_distance(user_lat, user_lon):
             """Calculate distance in km using Haversine formula"""
             if user_lat is None or user_lon is None:
-                return float('inf')
+                return float("inf")
             user_lat_rad = user_lat * pi / 180.0
             user_lon_rad = user_lon * pi / 180.0
-            
-            cos_angle = (
-                sin(lat_rad) * sin(user_lat_rad) +
-                cos(lat_rad) * cos(user_lat_rad) *
-                cos(user_lon_rad - lon_rad)
+
+            cos_angle = sin(lat_rad) * sin(user_lat_rad) + cos(lat_rad) * cos(user_lat_rad) * cos(
+                user_lon_rad - lon_rad
             )
             cos_angle = max(-1, min(1, cos_angle))
             return R * acos(cos_angle)
@@ -4317,7 +4632,7 @@ def send_geofence_notification(
         for user in users:
             try:
                 distance_km = haversine_distance(user.latitude, user.longitude)
-                
+
                 if distance_km <= radius_km:
                     # User is within geofence — save to DB and send FCM push
                     # If no explicit location provided, default to the geofence center
@@ -4390,6 +4705,7 @@ def send_geofence_notification(
 
 # ── Private helpers ───────────────────────────────────────────────────────────
 
+
 def scoped_issue_ids(current_user: User, db: Session):
     """Subquery of the issue IDs this admin may act on.
 
@@ -4445,7 +4761,9 @@ def _assert_scope_within_caller(
                 raise HTTPException(status_code=403, detail="That taluka is outside your district")
         elif caller.role == "taluka_admin":
             if taluka_id != caller.taluka_id:
-                raise HTTPException(status_code=403, detail="That taluka is outside your jurisdiction")
+                raise HTTPException(
+                    status_code=403, detail="That taluka is outside your jurisdiction"
+                )
         else:
             raise HTTPException(status_code=403, detail="You cannot assign a taluka")
 
@@ -4456,7 +4774,9 @@ def _assert_scope_within_caller(
         taluka = db.query(Taluka).filter(Taluka.id == ward.taluka_id).first()
         if caller.role == "ward_admin":
             if ward_id != caller.ward_id:
-                raise HTTPException(status_code=403, detail="That ward is outside your jurisdiction")
+                raise HTTPException(
+                    status_code=403, detail="That ward is outside your jurisdiction"
+                )
         elif caller.role == "taluka_admin":
             if not taluka or taluka.id != caller.taluka_id:
                 raise HTTPException(status_code=403, detail="That ward is outside your taluka")

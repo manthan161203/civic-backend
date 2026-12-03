@@ -110,7 +110,9 @@ def db(engine):
     """
     connection = engine.connect()
     transaction = connection.begin()
-    Session = sessionmaker(bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint")
+    Session = sessionmaker(
+        bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+    )
     session = Session()
 
     yield session

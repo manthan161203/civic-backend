@@ -43,9 +43,7 @@ def _make_announcement(db, author, **kwargs):
 
 
 def _patch(client, user, ann_id, body):
-    return client.patch(
-        f"/admin/announcements/{ann_id}", json=body, headers=auth_header(user)
-    )
+    return client.patch(f"/admin/announcements/{ann_id}", json=body, headers=auth_header(user))
 
 
 # ── the edit works ────────────────────────────────────────────────────────────

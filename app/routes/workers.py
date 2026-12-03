@@ -27,7 +27,11 @@ from app.models.user import User
 from app.schemas.issue import IssueResponse
 from app.schemas.worker import TaskAcceptReject, WorkerStats, WorkerStatusUpdate, LocationUpdate
 from app.services.ai_service import verify_resolution
-from app.services.notification_service import notify_bookmarkers, notify_localized, send_sms_status_update
+from app.services.notification_service import (
+    notify_bookmarkers,
+    notify_localized,
+    send_sms_status_update,
+)
 from app.core.exceptions import CivicException
 from app.services.storage import upload_image_or_raise
 from app.services.utils import get_users_by_role
@@ -68,7 +72,9 @@ def update_worker_status(
             detail="Failed to update status. Please try again.",
         )
 
-    logger.info(f"Worker {current_user.id} status changed to {'online' if body.is_online else 'offline'}")
+    logger.info(
+        f"Worker {current_user.id} status changed to {'online' if body.is_online else 'offline'}"
+    )
     return {"is_online": current_user.is_online}
 
 
@@ -140,17 +146,19 @@ def worker_leaderboard(
             else:
                 level, level_name = 1, "Newcomer"
 
-            board.append({
-                "worker_id": str(w.id),
-                "name": w.name or w.phone,
-                "ward": w.ward,
-                "tasks_completed": resolved,
-                "avg_rating": avg_r,
-                "total_points": total_points,
-                "level": level,
-                "level_name": level_name,
-                "is_me": w.id == current_user.id,
-            })
+            board.append(
+                {
+                    "worker_id": str(w.id),
+                    "name": w.name or w.phone,
+                    "ward": w.ward,
+                    "tasks_completed": resolved,
+                    "avg_rating": avg_r,
+                    "total_points": total_points,
+                    "level": level,
+                    "level_name": level_name,
+                    "is_me": w.id == current_user.id,
+                }
+            )
 
         board.sort(key=lambda x: x["total_points"], reverse=True)
         for i, entry in enumerate(board):
@@ -169,7 +177,11 @@ def worker_leaderboard(
 def get_task_history(
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     size: int = Query(20, ge=1, le=100, description="Items per page"),
-    status_filter: Optional[str] = Query(None, alias="status", description="Filter by status: assigned | in_progress | resolved | closed"),
+    status_filter: Optional[str] = Query(
+        None,
+        alias="status",
+        description="Filter by status: assigned | in_progress | resolved | closed",
+    ),
     current_user: User = Depends(require_role("worker")),
     db: Session = Depends(get_db),
 ):
@@ -195,14 +207,15 @@ def get_task_history(
             # Default: history = completed tasks only (resolved or closed)
             q = q.filter(Issue.status.in_(["resolved", "closed"]))
         tasks = (
-            q
-            .order_by(Issue.resolved_at.desc().nullslast(), Issue.updated_at.desc())
+            q.order_by(Issue.resolved_at.desc().nullslast(), Issue.updated_at.desc())
             .offset((page - 1) * size)
             .limit(size)
             .all()
         )
     except Exception as e:
-        logger.error(f"Error fetching task history for worker {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error fetching task history for worker {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to fetch task history.",
@@ -269,16 +282,27 @@ def accept_task(
         400: Task is not in ``assigned`` or ``in_progress`` status.
         404: Task not found or not assigned to this worker.
     """
-    issue = db.query(Issue).filter(
-        Issue.id == issue_id,
-        Issue.assigned_worker_id == current_user.id,
-    ).first()
+    issue = (
+        db.query(Issue)
+        .filter(
+            Issue.id == issue_id,
+            Issue.assigned_worker_id == current_user.id,
+        )
+        .first()
+    )
     if not issue:
-        logger.warning(f"Worker {current_user.id} tried to accept non-existent/unassigned task {issue_id}")
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you")
+        logger.warning(
+            f"Worker {current_user.id} tried to accept non-existent/unassigned task {issue_id}"
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you"
+        )
 
     if issue.status not in ("assigned", "in_progress"):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task cannot be accepted in its current state")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Task cannot be accepted in its current state",
+        )
 
     try:
         issue.status = "in_progress"
@@ -310,7 +334,9 @@ def accept_task(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error accepting task {issue_id} by worker {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error accepting task {issue_id} by worker {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to accept task. Please try again.",
@@ -343,19 +369,31 @@ def reject_task(
         404: Task not found or not assigned to this worker.
     """
     if body.action != "reject":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="action must be 'reject'")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="action must be 'reject'"
+        )
 
     # Use FOR UPDATE lock to prevent concurrent rejections (race condition fix)
-    issue = db.query(Issue).filter(
-        Issue.id == issue_id,
-        Issue.assigned_worker_id == current_user.id,
-    ).with_for_update().first()
+    issue = (
+        db.query(Issue)
+        .filter(
+            Issue.id == issue_id,
+            Issue.assigned_worker_id == current_user.id,
+        )
+        .with_for_update()
+        .first()
+    )
     if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you"
+        )
 
     # Verify status hasn't changed during lock acquisition
     if issue.status not in ["assigned", "in_progress"]:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task cannot be rejected in current state")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Task cannot be rejected in current state",
+        )
 
     REJECTION_ESCALATION_THRESHOLD = 3  # auto-escalate after this many rejections
 
@@ -399,14 +437,20 @@ def reject_task(
                     issue_type=issue.issue_type,
                     ward=issue.ward or "unknown",
                 )
-            logger.warning(f"Issue {issue_id} auto-escalated after {issue.reassignment_count} rejections")
+            logger.warning(
+                f"Issue {issue_id} auto-escalated after {issue.reassignment_count} rejections"
+            )
 
         # Try to re-assign — exclude ALL workers who have previously rejected this issue
         from app.services.geo_service import find_nearest_worker
         import uuid as _uuid
+
         excluded_ids = [_uuid.UUID(wid) for wid in prior_rejected_ids if _is_valid_uuid(wid)]
         next_worker = find_nearest_worker(
-            issue.latitude, issue.longitude, issue.ward, db,
+            issue.latitude,
+            issue.longitude,
+            issue.ward,
+            db,
             exclude_worker_ids=excluded_ids,
         )
         if next_worker:
@@ -466,7 +510,9 @@ def reject_task(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error rejecting task {issue_id} by worker {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error rejecting task {issue_id} by worker {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to reject task. Please try again.",
@@ -479,6 +525,7 @@ def reject_task(
 def _is_valid_uuid(val: str) -> bool:
     try:
         import uuid as _u
+
         _u.UUID(val)
         return True
     except (ValueError, AttributeError):
@@ -517,14 +564,22 @@ async def resolve_task(
 
     # Unlocked pre-check, so an obviously invalid request fails fast without
     # ever taking a row lock or uploading anything.
-    issue = db.query(Issue).filter(
-        Issue.id == issue_id,
-        Issue.assigned_worker_id == current_user.id,
-    ).first()
+    issue = (
+        db.query(Issue)
+        .filter(
+            Issue.id == issue_id,
+            Issue.assigned_worker_id == current_user.id,
+        )
+        .first()
+    )
     if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you"
+        )
     if issue.status != "in_progress":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task must be in_progress to resolve")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Task must be in_progress to resolve"
+        )
 
     try:
         # ── Slow work first, outside the lock and outside any transaction ────
@@ -560,18 +615,25 @@ async def resolve_task(
         # blocks the event loop for every other request in this worker.
         url = await run_in_threadpool(
             upload_image_or_raise,
-            file_bytes, filename,
-            user_id=str(current_user.id), issue_id=str(issue_id),
+            file_bytes,
+            filename,
+            user_id=str(current_user.id),
+            issue_id=str(issue_id),
         )
         ai_result = await verify_resolution(file_bytes, mime_type)
 
         # ── Now take the lock and apply the state change ──────────────────────
         # Re-read under FOR UPDATE and re-check the status: the slow work above
         # gave a concurrent request time to reassign or resolve this task.
-        issue = db.query(Issue).filter(
-            Issue.id == issue_id,
-            Issue.assigned_worker_id == current_user.id,
-        ).with_for_update().first()
+        issue = (
+            db.query(Issue)
+            .filter(
+                Issue.id == issue_id,
+                Issue.assigned_worker_id == current_user.id,
+            )
+            .with_for_update()
+            .first()
+        )
         if not issue:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -599,6 +661,7 @@ async def resolve_task(
         # Award points BEFORE notifying admins to prevent data inconsistency
         try:
             from app.services.rewards_service import award_event
+
             award_event(db, current_user.id, "resolve_issue", reference_id=issue.id)
             # Fast resolve bonus: resolved within 24h of assignment.
             #
@@ -611,8 +674,13 @@ async def resolve_task(
             if issue.resolved_at and issue.assigned_at:
                 hours_taken = (issue.resolved_at - issue.assigned_at).total_seconds() / 3600
                 if hours_taken <= 24:
-                    award_event(db, current_user.id, "fast_resolve", reference_id=issue.id,
-                                note=f"Resolved in {round(hours_taken, 1)}h (< 24h)")
+                    award_event(
+                        db,
+                        current_user.id,
+                        "fast_resolve",
+                        reference_id=issue.id,
+                        note=f"Resolved in {round(hours_taken, 1)}h (< 24h)",
+                    )
             # Citizen earns points when their issue is resolved
             if issue.reporter_id:
                 award_event(db, issue.reporter_id, "issue_resolved", reference_id=issue.id)
@@ -668,13 +736,17 @@ async def resolve_task(
         # did not, so a failure here left the session dirty and holding the
         # FOR UPDATE lock until get_db's teardown ran.
         db.rollback()
-        logger.error(f"Error resolving task {issue_id} by worker {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error resolving task {issue_id} by worker {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to resolve task. Please try again.",
         )
 
-    logger.info(f"Worker {current_user.id} resolved task {issue_id} (AI quality: {ai_result.get('resolution_quality')})")
+    logger.info(
+        f"Worker {current_user.id} resolved task {issue_id} (AI quality: {ai_result.get('resolution_quality')})"
+    )
 
     return IssueResponse.model_validate(issue)
 
@@ -702,34 +774,53 @@ def get_worker_stats(
         from datetime import timezone as _tz
 
         now_local_dt = now_local()
-        today_start = now_local_dt.replace(
-            hour=0, minute=0, second=0, microsecond=0
-        ).astimezone(_tz.utc)
+        today_start = now_local_dt.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(
+            _tz.utc
+        )
 
         # Assigned today. `today_start` is computed above and was then never
         # used, so both of these counted the worker's entire history: a
         # three-year veteran's dashboard reported "412 tasks completed today".
-        assigned_today = db.query(func.count(Issue.id)).filter(
-            Issue.assigned_worker_id == current_user.id,
-            Issue.assigned_at >= today_start,
-        ).scalar() or 0
+        assigned_today = (
+            db.query(func.count(Issue.id))
+            .filter(
+                Issue.assigned_worker_id == current_user.id,
+                Issue.assigned_at >= today_start,
+            )
+            .scalar()
+            or 0
+        )
 
         # Completed today (resolved or closed — closed is the final state after resolution)
-        completed_today = db.query(func.count(Issue.id)).filter(
-            Issue.assigned_worker_id == current_user.id,
-            Issue.status.in_(["resolved", "closed"]),
-            Issue.resolved_at >= today_start,
-        ).scalar() or 0
+        completed_today = (
+            db.query(func.count(Issue.id))
+            .filter(
+                Issue.assigned_worker_id == current_user.id,
+                Issue.status.in_(["resolved", "closed"]),
+                Issue.resolved_at >= today_start,
+            )
+            .scalar()
+            or 0
+        )
 
-        pending = db.query(func.count(Issue.id)).filter(
-            Issue.assigned_worker_id == current_user.id,
-            Issue.status.in_(["assigned", "in_progress"]),
-        ).scalar() or 0
+        pending = (
+            db.query(func.count(Issue.id))
+            .filter(
+                Issue.assigned_worker_id == current_user.id,
+                Issue.status.in_(["assigned", "in_progress"]),
+            )
+            .scalar()
+            or 0
+        )
 
-        avg_rating_row = db.query(func.avg(Issue.citizen_rating)).filter(
-            Issue.assigned_worker_id == current_user.id,
-            Issue.citizen_rating.isnot(None),
-        ).scalar()
+        avg_rating_row = (
+            db.query(func.avg(Issue.citizen_rating))
+            .filter(
+                Issue.assigned_worker_id == current_user.id,
+                Issue.citizen_rating.isnot(None),
+            )
+            .scalar()
+        )
     except Exception as e:
         logger.error(f"Error fetching stats for worker {current_user.id}: {e}", exc_info=True)
         raise HTTPException(
@@ -777,7 +868,11 @@ def update_location(
             detail="Failed to update location.",
         )
 
-    return {"latitude": body.latitude, "longitude": body.longitude, "updated_at": current_user.location_updated_at}
+    return {
+        "latitude": body.latitude,
+        "longitude": body.longitude,
+        "updated_at": current_user.location_updated_at,
+    }
 
 
 @router.post("/tasks/{issue_id}/block", response_model=IssueResponse)
@@ -802,15 +897,24 @@ def block_task(
         400: Task is not in ``assigned`` or ``in_progress`` status.
         404: Task not found or not assigned to this worker.
     """
-    issue = db.query(Issue).filter(
-        Issue.id == issue_id,
-        Issue.assigned_worker_id == current_user.id,
-    ).first()
+    issue = (
+        db.query(Issue)
+        .filter(
+            Issue.id == issue_id,
+            Issue.assigned_worker_id == current_user.id,
+        )
+        .first()
+    )
     if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Task not found or not assigned to you"
+        )
 
     if issue.status not in ("assigned", "in_progress"):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Task must be assigned or in_progress to block")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Task must be assigned or in_progress to block",
+        )
 
     try:
         issue.is_blocked = True
@@ -837,7 +941,9 @@ def block_task(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error blocking task {issue_id} by worker {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error blocking task {issue_id} by worker {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to block task. Please try again.",

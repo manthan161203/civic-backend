@@ -10,6 +10,7 @@ Auto-reloads on:
   - Any .py file change
   - .env file change (config values update without restart)
 """
+
 import socket
 import subprocess
 import sys
@@ -30,15 +31,23 @@ if __name__ == "__main__":
     print("  Auto-reload: .py + .env\n")
 
     try:
-        subprocess.run([
-            sys.executable, "-m", "uvicorn",
-            "app.main:app",
-            "--host", "0.0.0.0",
-            "--port", str(port),
-            "--reload",
-            "--reload-include", "*.env",
-            "--reload-include", ".env",
-        ])
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "app.main:app",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                str(port),
+                "--reload",
+                "--reload-include",
+                "*.env",
+                "--reload-include",
+                ".env",
+            ]
+        )
     except KeyboardInterrupt:
         print("\n✓ API stopped cleanly")
         sys.exit(0)

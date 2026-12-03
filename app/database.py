@@ -24,6 +24,7 @@ logger = get_logger("database")
 
 class PoolStats:
     """Track connection pool statistics for monitoring."""
+
     def __init__(self):
         self.lock = threading.Lock()
         self.total_connections_created = 0
@@ -48,11 +49,11 @@ class PoolStats:
     def to_dict(self):
         with self.lock:
             return {
-                'total_connections_created': self.total_connections_created,
-                'total_checkins': self.total_checkins,
-                'total_checkouts': self.total_checkouts,
-                'checkin_failures': self.checkin_failures,
-                'checkout_failures': self.checkout_failures,
+                "total_connections_created": self.total_connections_created,
+                "total_checkins": self.total_checkins,
+                "total_checkouts": self.total_checkouts,
+                "checkin_failures": self.checkin_failures,
+                "checkout_failures": self.checkout_failures,
             }
 
 
@@ -61,21 +62,22 @@ pool_stats = PoolStats()
 engine = create_engine(
     settings.DATABASE_URL,
     poolclass=QueuePool,
-    pool_size=5,                # Increased from 2 to 5 for better concurrency
-    max_overflow=2,             # Allow 2 temporary connections during spikes
-    pool_pre_ping=True,         # Test connections before use (critical for stability)
-    pool_recycle=300,           # Recycle connections every 5 minutes
-    pool_timeout=15,            # Increased from 10 to 15 seconds timeout
+    pool_size=5,  # Increased from 2 to 5 for better concurrency
+    max_overflow=2,  # Allow 2 temporary connections during spikes
+    pool_pre_ping=True,  # Test connections before use (critical for stability)
+    pool_recycle=300,  # Recycle connections every 5 minutes
+    pool_timeout=15,  # Increased from 10 to 15 seconds timeout
     echo=False,
     connect_args={
         "application_name": "civic_app",
-        "connect_timeout": 10,      # Increased connection timeout
+        "connect_timeout": 10,  # Increased connection timeout
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,  # Send keepalive every 10 seconds
-        "keepalives_count": 3,      # Retry 3 times before giving up
+        "keepalives_count": 3,  # Retry 3 times before giving up
     },
 )
+
 
 # Attach pool event listeners for monitoring
 @event.listens_for(engine, "connect")
@@ -84,15 +86,18 @@ def receive_connect(dbapi_conn, connection_record):
     pool_stats.record_connect(dbapi_conn, connection_record)
     logger.debug("Database connection created")
 
+
 @event.listens_for(engine, "checkin")
 def receive_checkin(dbapi_conn, connection_record):
     """Log and track connection checkins."""
     pool_stats.record_checkin(dbapi_conn, connection_record)
 
+
 @event.listens_for(engine, "checkout")
 def receive_checkout(dbapi_conn, connection_record, connection_proxy):
     """Log and track connection checkouts."""
     pool_stats.record_checkout(dbapi_conn, connection_record, connection_proxy)
+
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
@@ -101,6 +106,7 @@ Base = declarative_base()
 def get_db():
     """Dependency that provides a DB session per request with error handling."""
     from fastapi import HTTPException
+
     db = SessionLocal()
     try:
         yield db
@@ -123,18 +129,19 @@ def get_pool_stats() -> dict:
     """Return current connection pool statistics."""
     pool = engine.pool
     return {
-        'pool_size': pool.size() if hasattr(pool, 'size') else 'N/A',
-        'checked_out': pool.checkedout() if hasattr(pool, 'checkedout') else 'N/A',
-        'overflow': pool.overflow() if hasattr(pool, 'overflow') else 'N/A',
-        'total_connections_created': pool_stats.total_connections_created,
-        'total_checkins': pool_stats.total_checkins,
-        'total_checkouts': pool_stats.total_checkouts,
+        "pool_size": pool.size() if hasattr(pool, "size") else "N/A",
+        "checked_out": pool.checkedout() if hasattr(pool, "checkedout") else "N/A",
+        "overflow": pool.overflow() if hasattr(pool, "overflow") else "N/A",
+        "total_connections_created": pool_stats.total_connections_created,
+        "total_checkins": pool_stats.total_checkins,
+        "total_checkouts": pool_stats.total_checkouts,
     }
 
 
 def check_db_connection() -> bool:
     """Run once at startup to verify DB is reachable with retry logic."""
     import time
+
     max_retries = 3
     retry_delay = 2
 
@@ -153,7 +160,9 @@ def check_db_connection() -> bool:
             logger.info(f"Connection pool stats: {stats}")
             return True
         except Exception as e:
-            logger.warning(f"Database connection attempt {attempt + 1}/{max_retries} failed: {str(e)}")
+            logger.warning(
+                f"Database connection attempt {attempt + 1}/{max_retries} failed: {str(e)}"
+            )
             if attempt < max_retries - 1:
                 time.sleep(retry_delay)
         finally:

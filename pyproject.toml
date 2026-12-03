@@ -1,14 +1,66 @@
-# Tooling configuration.
-#
-# black, ruff and mypy have been pinned in requirements.txt since the project
-# started and were never configured or run by anything. This file gives them
-# settings that match the code as it actually is, so `ruff check .` is a signal
-# rather than thousands of lines of noise nobody will read.
+# Dependencies are listed by NAME ONLY. `uv lock` picks one conflict-free set of versions and
+# records it in uv.lock, which is the only place versions live. Add or upgrade packages with
+# `make add pkg=<name>` and `make upgrade`; never type a version here by hand.
 
-[tool.black]
-line-length = 100
-target-version = ["py313"]
-extend-exclude = "alembic/versions"
+[project]
+name = "civic-backend"
+version = "1.0.0"
+description = "API for the Civic issue reporting platform."
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "aiosmtplib",
+    "alembic",
+    # passlib's argon2 hasher needs this backend; nothing imports it by name.
+    "argon2-cffi",
+    "bleach",
+    "cloudinary",
+    "fastapi",
+    "firebase-admin",
+    "google-auth",
+    "google-genai",
+    "httpx",
+    # Sentry's Starlette integration imports starlette.templating at startup, which needs jinja2.
+    "jinja2",
+    "langchain",
+    "langchain-core",
+    "langchain-groq",
+    "passlib",
+    # The Postgres driver SQLAlchemy loads from the database URL; nothing imports it by name.
+    "psycopg2-binary",
+    "pydantic",
+    "pydantic-settings",
+    "python-jose",
+    # FastAPI needs this to parse uploads and form fields; nothing imports it by name.
+    "python-multipart",
+    "requests",
+    "sentry-sdk",
+    "slowapi",
+    "sqlalchemy",
+    "starlette",
+    "uvicorn",
+]
+
+[dependency-groups]
+dev = [
+    "detect-secrets",
+    "factory-boy",
+    "faker",
+    "mypy",
+    "pip-audit",
+    "pre-commit",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-cov",
+    "pytest-env",
+    "pytest-mock",
+    "ruff",
+]
+
+[tool.uv]
+# This is an application, not a library, so uv installs its dependencies but never builds it.
+package = false
+default-groups = ["dev"]
 
 [tool.ruff]
 line-length = 100
@@ -59,10 +111,66 @@ warn_redundant_casts = true
 warn_unused_ignores = true
 no_implicit_optional = true
 check_untyped_defs = false
+files = ["app"]
 exclude = ["alembic/", "tests/"]
+
+# Legacy modules that still fail type checking, mostly because their models use untyped
+# `Column(...)` instead of `Mapped[...]`. This list may only shrink: a module leaves it when its
+# domain moves to the target layout (docs/production-readiness.md, P3-P4). Every module not
+# listed here, and all new code, must pass mypy.
+[[tool.mypy.overrides]]
+module = [
+    "app.core.config",
+    "app.core.deps",
+    "app.core.logger",
+    "app.models.admin_override",
+    "app.models.announcement",
+    "app.models.dispute",
+    "app.models.issue_flag",
+    "app.models.issue",
+    "app.models.issue_squad",
+    "app.models.notification",
+    "app.models.user",
+    "app.models.worker_complaint",
+    "app.routes.admin",
+    "app.routes.auth",
+    "app.routes.citizen_features",
+    "app.routes.complaints",
+    "app.routes.features",
+    "app.routes.health",
+    "app.routes.issues",
+    "app.routes.locations",
+    "app.routes.notifications",
+    "app.routes.public",
+    "app.routes.rewards",
+    "app.routes.sync",
+    "app.routes.workers",
+    "app.schemas.issue",
+    "app.services.admin_messaging",
+    "app.services.admin_override",
+    "app.services.ai_service",
+    "app.services.email_service",
+    "app.services.geo_service",
+    "app.services.rewards_service",
+    "app.services.utils",
+]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 # pytest.ini remains the source of truth — see the note there about
 # PytestReturnNotNoneWarning. This section exists only so `pytest --co` from a
 # tool that reads pyproject still finds the right rootdir.
 minversion = "8.0"
+
+[tool.coverage.run]
+source = ["app"]
+branch = false
+
+[tool.coverage.report]
+# Floor set just under the 46% measured on 2026-12-03. Raise it as domains gain tests; never lower it.
+fail_under = 45
+skip_covered = true
+show_missing = true
+
+[tool.coverage.xml]
+output = "coverage.xml"

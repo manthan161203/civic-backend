@@ -131,9 +131,7 @@ def test_ward_admin_cannot_delete_another_wards_zone(
     """The headline hole: this used to succeed, and a delete is irreversible."""
     theirs = _in_ward(db, other_ward_admin, hierarchy, "other_ward")
 
-    response = client.delete(
-        f"/admin/geofences/{theirs.id}", headers=auth_header(ward_admin)
-    )
+    response = client.delete(f"/admin/geofences/{theirs.id}", headers=auth_header(ward_admin))
     assert response.status_code == 404, response.text
     assert db.query(Geofence).filter(Geofence.id == theirs.id).first() is not None
 
@@ -184,9 +182,10 @@ def test_ward_admin_can_manage_their_own_zone(client, db, ward_admin, hierarchy)
 def test_ward_admin_cannot_touch_a_state_level_zone(client, db, ward_admin, super_admin):
     legacy = _make_geofence(db, super_admin)
 
-    assert client.delete(
-        f"/admin/geofences/{legacy.id}", headers=auth_header(ward_admin)
-    ).status_code == 404
+    assert (
+        client.delete(f"/admin/geofences/{legacy.id}", headers=auth_header(ward_admin)).status_code
+        == 404
+    )
 
 
 # ── creation stamps the caller's own scope ────────────────────────────────────
@@ -205,9 +204,7 @@ def test_created_zone_inherits_the_creators_scope(client, db, ward_admin, hierar
     assert body["district_id"] is not None, "the chain must be denormalised"
 
 
-def test_scoped_admin_cannot_choose_a_different_jurisdiction(
-    client, db, ward_admin, hierarchy
-):
+def test_scoped_admin_cannot_choose_a_different_jurisdiction(client, db, ward_admin, hierarchy):
     """Otherwise any admin could create, and then manage, a zone anywhere."""
     response = client.post(
         "/admin/geofences",
@@ -226,9 +223,7 @@ def test_scoped_admin_cannot_choose_a_different_jurisdiction(
     )
 
 
-def test_super_admin_can_target_a_ward_and_gets_the_full_chain(
-    client, db, super_admin, hierarchy
-):
+def test_super_admin_can_target_a_ward_and_gets_the_full_chain(client, db, super_admin, hierarchy):
     response = client.post(
         "/admin/geofences",
         json={
@@ -247,9 +242,7 @@ def test_super_admin_can_target_a_ward_and_gets_the_full_chain(
     assert body["district_id"] is not None
 
 
-def test_super_admin_creating_without_a_target_gets_a_state_level_zone(
-    client, super_admin
-):
+def test_super_admin_creating_without_a_target_gets_a_state_level_zone(client, super_admin):
     response = client.post(
         "/admin/geofences",
         json={"name": "Statewide", "latitude": 21.4, "longitude": 70.4, "radius_km": 1.0},
@@ -287,9 +280,14 @@ def test_overlap_check_does_not_name_zones_the_caller_cannot_see(
     have no access to. Overlaps are now compared only within scope.
     """
     _in_ward(
-        db, other_ward_admin, hierarchy, "other_ward",
+        db,
+        other_ward_admin,
+        hierarchy,
+        "other_ward",
         name="Secret Zone In Another District",
-        latitude=25.0, longitude=75.0, radius_km=5.0,
+        latitude=25.0,
+        longitude=75.0,
+        radius_km=5.0,
     )
 
     response = client.post(
@@ -304,8 +302,14 @@ def test_overlap_check_does_not_name_zones_the_caller_cannot_see(
 def test_overlap_is_still_caught_within_a_jurisdiction(client, db, ward_admin, hierarchy):
     """Scoping the check must not disable it."""
     _in_ward(
-        db, ward_admin, hierarchy, "ward",
-        name="Existing", latitude=25.0, longitude=75.0, radius_km=5.0,
+        db,
+        ward_admin,
+        hierarchy,
+        "ward",
+        name="Existing",
+        latitude=25.0,
+        longitude=75.0,
+        radius_km=5.0,
     )
 
     response = client.post(

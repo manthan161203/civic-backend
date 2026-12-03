@@ -39,12 +39,18 @@ def _report(client, user, client_id, **payload_overrides):
         "description": "Written while underground",
         **payload_overrides,
     }
-    return _sync(client, user, [{
-        "action": "create_issue",
-        "payload": payload,
-        "timestamp": "2026-07-29T08:15:00Z",
-        "client_id": client_id,
-    }])
+    return _sync(
+        client,
+        user,
+        [
+            {
+                "action": "create_issue",
+                "payload": payload,
+                "timestamp": "2026-07-29T08:15:00Z",
+                "client_id": client_id,
+            }
+        ],
+    )
 
 
 # ── create_issue ──────────────────────────────────────────────────────────────
@@ -120,20 +126,24 @@ def test_offline_report_reward_runs_outside_the_savepoint(client, citizen, db):
     instance unreadable — reading `issue.id` afterwards raised "Can't operate on
     closed transaction". Two actions in one batch is what exercises that.
     """
-    response = _sync(client, citizen, [
-        {
-            "action": "create_issue",
-            "payload": {"issue_type": "pothole", "latitude": 23.0, "longitude": 72.5},
-            "timestamp": "2026-07-29T08:15:00Z",
-            "client_id": "multi-1",
-        },
-        {
-            "action": "create_issue",
-            "payload": {"issue_type": "garbage", "latitude": 23.1, "longitude": 72.6},
-            "timestamp": "2026-07-29T08:20:00Z",
-            "client_id": "multi-2",
-        },
-    ])
+    response = _sync(
+        client,
+        citizen,
+        [
+            {
+                "action": "create_issue",
+                "payload": {"issue_type": "pothole", "latitude": 23.0, "longitude": 72.5},
+                "timestamp": "2026-07-29T08:15:00Z",
+                "client_id": "multi-1",
+            },
+            {
+                "action": "create_issue",
+                "payload": {"issue_type": "garbage", "latitude": 23.1, "longitude": 72.6},
+                "timestamp": "2026-07-29T08:20:00Z",
+                "client_id": "multi-2",
+            },
+        ],
+    )
     assert response.status_code == 200, response.text
     results = response.json()["results"]
     assert all(r["success"] for r in results), results
@@ -168,13 +178,19 @@ def test_offline_note_creates_an_internal_comment(client, citizen, worker, db):
     """The online path posts a comment. The offline replay must do the same."""
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
 
-    response = _sync(client, worker, [{
-        "action": "add_note",
-        "issue_id": str(issue.id),
-        "payload": {"notes": "needed a jackhammer"},
-        "timestamp": "2026-07-29T09:05:00Z",
-        "client_id": "note-comment",
-    }])
+    response = _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "add_note",
+                "issue_id": str(issue.id),
+                "payload": {"notes": "needed a jackhammer"},
+                "timestamp": "2026-07-29T09:05:00Z",
+                "client_id": "note-comment",
+            }
+        ],
+    )
     assert response.json()["results"][0]["success"] is True
 
     comment = db.query(IssueComment).filter(IssueComment.issue_id == issue.id).one()
@@ -191,13 +207,19 @@ def test_offline_note_creates_an_internal_comment(client, citizen, worker, db):
 
 def test_offline_note_keeps_the_time_it_was_written(client, citizen, worker, db):
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    _sync(client, worker, [{
-        "action": "add_note",
-        "issue_id": str(issue.id),
-        "payload": {"notes": "queued at 09:05"},
-        "timestamp": "2026-07-29T09:05:00Z",
-        "client_id": "note-time",
-    }])
+    _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "add_note",
+                "issue_id": str(issue.id),
+                "payload": {"notes": "queued at 09:05"},
+                "timestamp": "2026-07-29T09:05:00Z",
+                "client_id": "note-time",
+            }
+        ],
+    )
 
     comment = db.query(IssueComment).filter(IssueComment.issue_id == issue.id).one()
     assert comment.created_at.isoformat().startswith("2026-07-29T09:05")
@@ -210,25 +232,37 @@ def test_offline_note_accepts_either_spelling(client, citizen, worker, db):
     and the mobile client shipped with the wrong one.
     """
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    response = _sync(client, worker, [{
-        "action": "add_note",
-        "issue_id": str(issue.id),
-        "payload": {"note": "singular spelling"},
-        "timestamp": "2026-07-29T09:10:00Z",
-        "client_id": "note-singular",
-    }])
+    response = _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "add_note",
+                "issue_id": str(issue.id),
+                "payload": {"note": "singular spelling"},
+                "timestamp": "2026-07-29T09:10:00Z",
+                "client_id": "note-singular",
+            }
+        ],
+    )
     assert response.json()["results"][0]["success"] is True
 
 
 def test_offline_note_on_someone_elses_task_is_refused(client, citizen, worker, db):
     issue = _make_issue(db, citizen, status="open")  # not assigned to this worker
-    response = _sync(client, worker, [{
-        "action": "add_note",
-        "issue_id": str(issue.id),
-        "payload": {"notes": "not mine"},
-        "timestamp": "2026-07-29T09:15:00Z",
-        "client_id": "note-foreign",
-    }])
+    response = _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "add_note",
+                "issue_id": str(issue.id),
+                "payload": {"notes": "not mine"},
+                "timestamp": "2026-07-29T09:15:00Z",
+                "client_id": "note-foreign",
+            }
+        ],
+    )
     assert response.json()["results"][0]["success"] is False
     assert db.query(IssueComment).filter(IssueComment.issue_id == issue.id).count() == 0
 
@@ -238,12 +272,18 @@ def test_offline_note_on_someone_elses_task_is_refused(client, citizen, worker, 
 
 def test_start_task_moves_an_assigned_task_into_progress(client, citizen, worker, db):
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    response = _sync(client, worker, [{
-        "action": "start_task",
-        "issue_id": str(issue.id),
-        "timestamp": "2026-07-29T09:00:00Z",
-        "client_id": "start-1",
-    }])
+    response = _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "start_task",
+                "issue_id": str(issue.id),
+                "timestamp": "2026-07-29T09:00:00Z",
+                "client_id": "start-1",
+            }
+        ],
+    )
     assert response.json()["results"][0]["success"] is True
     db.refresh(issue)
     assert issue.status == "in_progress"

@@ -14,7 +14,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
-from app.core.deps import ADMIN_ROLES, apply_admin_scope, get_current_user, require_any_admin, require_role
+from app.core.deps import (
+    ADMIN_ROLES,
+    apply_admin_scope,
+    get_current_user,
+    require_any_admin,
+    require_role,
+)
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.dispute import Dispute
@@ -34,8 +40,14 @@ router = APIRouter(tags=["Citizen Features"])
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
 
+
 class DisputeCreate(BaseModel):
-    reason: str = Field(..., min_length=10, max_length=2000, description="Why you believe the issue was not properly resolved")
+    reason: str = Field(
+        ...,
+        min_length=10,
+        max_length=2000,
+        description="Why you believe the issue was not properly resolved",
+    )
 
 
 class DisputeResponse(BaseModel):
@@ -61,7 +73,9 @@ class SurveyCreate(BaseModel):
     fully_resolved: bool = Field(..., description="Was the issue fully resolved?")
     speed_rating: int = Field(..., ge=1, le=3, description="1=too_slow, 2=acceptable, 3=fast")
     would_report_again: bool = Field(..., description="Would you report again?")
-    feedback: Optional[str] = Field(None, max_length=2000, description="Optional free-text feedback")
+    feedback: Optional[str] = Field(
+        None, max_length=2000, description="Optional free-text feedback"
+    )
 
 
 class SurveyResponse(BaseModel):
@@ -112,6 +126,7 @@ def _scoped_issue_ids(current_user: User, db: Session):
 
 # ── Disputes (#1) ────────────────────────────────────────────────────────────
 
+
 @router.post("/issues/{issue_id}/dispute", response_model=DisputeResponse, status_code=201)
 def create_dispute(
     issue_id: uuid.UUID,
@@ -134,12 +149,18 @@ def create_dispute(
     if issue.status not in ("resolved", "closed"):
         raise HTTPException(status_code=400, detail="Can only dispute resolved or closed issues")
 
-    existing = db.query(Dispute).filter(
-        Dispute.issue_id == issue_id,
-        Dispute.status.in_(["open", "under_review"]),
-    ).first()
+    existing = (
+        db.query(Dispute)
+        .filter(
+            Dispute.issue_id == issue_id,
+            Dispute.status.in_(["open", "under_review"]),
+        )
+        .first()
+    )
     if existing:
-        raise HTTPException(status_code=409, detail="An active dispute already exists for this issue")
+        raise HTTPException(
+            status_code=409, detail="An active dispute already exists for this issue"
+        )
 
     try:
         dispute = Dispute(
@@ -156,11 +177,15 @@ def create_dispute(
         db.refresh(dispute)
 
         # Notify admins (batch notifications instead of per-admin loop)
-        admins = db.query(User).filter(
-            User.role.in_(["admin", "ward_admin", "taluka_admin", "district_admin"]),
-            User.is_active == True,
-        ).all()
-        
+        admins = (
+            db.query(User)
+            .filter(
+                User.role.in_(["admin", "ward_admin", "taluka_admin", "district_admin"]),
+                User.is_active == True,
+            )
+            .all()
+        )
+
         # Build notification payload once, send to all admins
         notification_payload = {
             "key": "dispute_opened",
@@ -172,17 +197,16 @@ def create_dispute(
             "ward": issue.ward or "unknown",
         }
         admin_ids = [admin.id for admin in admins]
-        
+
         # Send notification to all admins in one operation
         try:
             from app.services.notification_service import notify_localized_batch
+
             notify_localized_batch(db=db, user_ids=admin_ids, **notification_payload)
         except ImportError:
             # Fallback: notify_localized_batch not available, use per-admin approach
             for admin_user in admins:
-                notify_localized(
-                    db=db, user=admin_user, **notification_payload
-                )
+                notify_localized(db=db, user=admin_user, **notification_payload)
     except HTTPException:
         raise
     except Exception as e:
@@ -202,11 +226,15 @@ async def upload_dispute_photos(
     db: Session = Depends(get_db),
 ):
     """Upload evidence photos for an active dispute."""
-    dispute = db.query(Dispute).filter(
-        Dispute.issue_id == issue_id,
-        Dispute.citizen_id == current_user.id,
-        Dispute.status.in_(["open", "under_review"]),
-    ).first()
+    dispute = (
+        db.query(Dispute)
+        .filter(
+            Dispute.issue_id == issue_id,
+            Dispute.citizen_id == current_user.id,
+            Dispute.status.in_(["open", "under_review"]),
+        )
+        .first()
+    )
     if not dispute:
         raise HTTPException(status_code=404, detail="No active dispute found for this issue")
 
@@ -248,9 +276,16 @@ def get_issue_disputes(
     issue = get_issue_or_404(issue_id, db)
 
     if current_user.role == "citizen" and str(issue.reporter_id) != str(current_user.id):
-        raise HTTPException(status_code=403, detail="You can only view disputes for your own issues")
+        raise HTTPException(
+            status_code=403, detail="You can only view disputes for your own issues"
+        )
 
-    disputes = db.query(Dispute).filter(Dispute.issue_id == issue_id).order_by(Dispute.created_at.desc()).all()
+    disputes = (
+        db.query(Dispute)
+        .filter(Dispute.issue_id == issue_id)
+        .order_by(Dispute.created_at.desc())
+        .all()
+    )
     return [DisputeResponse.model_validate(d) for d in disputes]
 
 
@@ -299,7 +334,9 @@ def resolve_dispute(
         citizen = db.query(User).filter(User.id == dispute.citizen_id).first()
         if citizen:
             notify_localized(
-                db=db, user=citizen, key="dispute_resolved",
+                db=db,
+                user=citizen,
+                key="dispute_resolved",
                 notification_type="system",
                 issue_id=str(dispute.issue_id),
                 action_type="open_issue",
@@ -319,7 +356,9 @@ def resolve_dispute(
 
 @router.get("/admin/disputes", response_model=dict)
 def list_disputes(
-    status_filter: Optional[str] = Query(None, alias="status", description="open | under_review | accepted | rejected"),
+    status_filter: Optional[str] = Query(
+        None, alias="status", description="open | under_review | accepted | rejected"
+    ),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     current_user: User = Depends(require_any_admin),
@@ -332,23 +371,24 @@ def list_disputes(
         query = query.filter(Dispute.issue_id.in_(allowed))
     if status_filter:
         query = query.filter(Dispute.status == status_filter)
-    
+
     # Get total count
     total = query.count()
-    
+
     # Get paginated items
     items = query.order_by(Dispute.created_at.desc()).offset((page - 1) * size).limit(size).all()
-    
+
     return {
         "items": [DisputeResponse.model_validate(d) for d in items],
         "total": total,
         "page": page,
         "size": size,
-        "pages": (total + size - 1) // size
+        "pages": (total + size - 1) // size,
     }
 
 
 # ── Satisfaction Survey (#3) ─────────────────────────────────────────────────
+
 
 @router.post("/issues/{issue_id}/survey", response_model=SurveyResponse, status_code=201)
 def submit_survey(
@@ -369,7 +409,9 @@ def submit_survey(
         raise HTTPException(status_code=403, detail="Only the reporter can submit a survey")
 
     if issue.status not in ("resolved", "closed"):
-        raise HTTPException(status_code=400, detail="Survey can only be submitted for resolved/closed issues")
+        raise HTTPException(
+            status_code=400, detail="Survey can only be submitted for resolved/closed issues"
+        )
 
     existing = db.query(SatisfactionSurvey).filter(SatisfactionSurvey.issue_id == issue_id).first()
     if existing:
@@ -471,12 +513,11 @@ def survey_stats(
     **Roles**: any admin.
     """
     from datetime import timedelta
+
     cutoff = now_utc() - timedelta(days=days)
 
     try:
-        survey_q = db.query(SatisfactionSurvey).filter(
-            SatisfactionSurvey.created_at >= cutoff
-        )
+        survey_q = db.query(SatisfactionSurvey).filter(SatisfactionSurvey.created_at >= cutoff)
         # Surveys carry free-text feedback and the reporting citizen's id. This
         # returned every one in the system to any admin role.
         allowed = _scoped_issue_ids(current_user, db)
@@ -547,6 +588,7 @@ def survey_stats(
 
 # ── Bookmarks (#8) ───────────────────────────────────────────────────────────
 
+
 @router.post("/issues/{issue_id}/bookmark", response_model=BookmarkResponse, status_code=201)
 def bookmark_issue(
     issue_id: uuid.UUID,
@@ -557,10 +599,14 @@ def bookmark_issue(
     # Called for the 404 it raises, not for the object.
     get_issue_or_404(issue_id, db)
 
-    existing = db.query(IssueBookmark).filter(
-        IssueBookmark.issue_id == issue_id,
-        IssueBookmark.user_id == current_user.id,
-    ).first()
+    existing = (
+        db.query(IssueBookmark)
+        .filter(
+            IssueBookmark.issue_id == issue_id,
+            IssueBookmark.user_id == current_user.id,
+        )
+        .first()
+    )
     if existing:
         raise HTTPException(status_code=409, detail="Issue already bookmarked")
 
@@ -584,10 +630,14 @@ def remove_bookmark(
     db: Session = Depends(get_db),
 ):
     """Remove a bookmark from an issue."""
-    deleted = db.query(IssueBookmark).filter(
-        IssueBookmark.issue_id == issue_id,
-        IssueBookmark.user_id == current_user.id,
-    ).delete()
+    deleted = (
+        db.query(IssueBookmark)
+        .filter(
+            IssueBookmark.issue_id == issue_id,
+            IssueBookmark.user_id == current_user.id,
+        )
+        .delete()
+    )
     db.commit()
 
     if not deleted:
@@ -616,6 +666,7 @@ def get_bookmarks(
 
 # ── Custom Issue Types (admin management) ────────────────────────────────────
 
+
 @router.get("/admin/custom-issue-types", response_model=List[CustomIssueTypeResponse])
 def list_custom_issue_types(
     # Named status_filter, not status: a parameter called `status` shadows the
@@ -635,8 +686,9 @@ def list_custom_issue_types(
     **Roles**: any admin.
     """
     from app.models.custom_issue_type import CustomIssueType
+
     query = db.query(CustomIssueType)
-    
+
     # Handle status filter.
     #
     # 'rejected' is refused rather than silently answered. The model has only
@@ -645,26 +697,25 @@ def list_custom_issue_types(
     # predicate as 'pending' and return a list of pending types labelled as
     # rejections. Returning the wrong data is worse than saying no.
     if status_filter:
-        if status_filter == 'approved':
+        if status_filter == "approved":
             query = query.filter(CustomIssueType.is_approved == True)  # noqa: E712
-        elif status_filter == 'pending':
+        elif status_filter == "pending":
             query = query.filter(CustomIssueType.is_approved == False)  # noqa: E712
-        elif status_filter == 'rejected':
+        elif status_filter == "rejected":
             raise HTTPException(
                 status_code=400,
-                detail="Rejection is not tracked separately from pending. "
-                       "Use status=pending.",
+                detail="Rejection is not tracked separately from pending. Use status=pending.",
             )
         else:
             raise HTTPException(
                 status_code=400,
                 detail="status must be one of: approved, pending",
             )
-    
+
     # Legacy support
     if approved_only:
         query = query.filter(CustomIssueType.is_approved == True)
-    
+
     items = query.order_by(CustomIssueType.usage_count.desc()).all()
     return [CustomIssueTypeResponse.model_validate(i) for i in items]
 
@@ -680,6 +731,7 @@ def approve_custom_issue_type(
     **Roles**: any admin.
     """
     from app.models.custom_issue_type import CustomIssueType
+
     cit = db.query(CustomIssueType).filter(CustomIssueType.id == type_id).first()
     if not cit:
         raise HTTPException(status_code=404, detail="Custom issue type not found")
@@ -697,6 +749,7 @@ def get_approved_custom_types(
 ):
     """Get all approved custom issue types for citizens to choose from."""
     from app.models.custom_issue_type import CustomIssueType
+
     items = (
         db.query(CustomIssueType)
         .filter(CustomIssueType.is_approved == True)

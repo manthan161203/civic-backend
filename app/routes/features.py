@@ -52,10 +52,13 @@ router = APIRouter(tags=["Features"])
 
 # ── Issue upvotes ─────────────────────────────────────────────────────────────
 
+
 @router.post("/issues/{issue_id}/upvote", status_code=status.HTTP_201_CREATED)
 def upvote_issue(
     issue_id: uuid.UUID,
-    current_user: User = Depends(require_role("citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin")),
+    current_user: User = Depends(
+        require_role("citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin")
+    ),
     db: Session = Depends(get_db),
 ):
     """Upvote/endorse an issue.
@@ -102,8 +105,14 @@ def upvote_issue(
     # hard cap of 5 points per issue needs 50 separate issues, not 50 votes.
     try:
         from app.services.rewards_service import award_event
-        award_event(db, issue.reporter_id, "vote_received", reference_id=vote.id,
-                    note=f"Issue received an upvote (total={issue.upvote_count})")
+
+        award_event(
+            db,
+            issue.reporter_id,
+            "vote_received",
+            reference_id=vote.id,
+            note=f"Issue received an upvote (total={issue.upvote_count})",
+        )
     except Exception as e:
         logger.error(f"Failed to reward vote: {e}")
 
@@ -116,11 +125,12 @@ def upvote_issue(
     ):
         try:
             from app.services.notification_service import notify_localized
+
             issue.is_escalated = True
             issue.escalated_at = now_utc()
             db.commit()
             admins = db.query(User).filter(User.role == "admin", User.is_active == True).all()
-            
+
             # Build notification payload once, send to all admins
             notification_payload = {
                 "key": "escalation",
@@ -131,17 +141,16 @@ def upvote_issue(
                 "ward": issue.ward or "unknown",
             }
             admin_ids = [admin.id for admin in admins]
-            
+
             # Send notification to all admins in one operation
             try:
                 from app.services.notification_service import notify_localized_batch
+
                 notify_localized_batch(db=db, user_ids=admin_ids, **notification_payload)
             except ImportError:
                 # Fallback: notify_localized_batch not available, use per-admin approach
                 for admin_user in admins:
-                    notify_localized(
-                        db=db, user=admin_user, **notification_payload
-                    )
+                    notify_localized(db=db, user=admin_user, **notification_payload)
             logger.info(
                 f"Issue {issue_id} auto-escalated via upvote threshold "
                 f"({issue.upvote_count} votes ≥ {UPVOTE_ESCALATION_THRESHOLD})"
@@ -165,10 +174,14 @@ def remove_upvote(
     Raises:
         404: Issue not found or not voted.
     """
-    vote = db.query(IssueVote).filter(
-        IssueVote.issue_id == issue_id,
-        IssueVote.user_id == current_user.id,
-    ).first()
+    vote = (
+        db.query(IssueVote)
+        .filter(
+            IssueVote.issue_id == issue_id,
+            IssueVote.user_id == current_user.id,
+        )
+        .first()
+    )
     if not vote:
         raise HTTPException(status_code=404, detail="Vote not found")
 
@@ -194,18 +207,24 @@ def remove_upvote(
 
 # ── Issue flags / reports ─────────────────────────────────────────────────────
 
+
 class FlagRequest(BaseModel):
     """Request body for flagging an issue or comment."""
+
     reason: str = Field(..., description="spam | inappropriate | duplicate | false_report | other")
     details: Optional[str] = Field(None, max_length=1000, description="Optional additional details")
-    comment_id: Optional[uuid.UUID] = Field(None, description="Set to flag a comment instead of the issue")
+    comment_id: Optional[uuid.UUID] = Field(
+        None, description="Set to flag a comment instead of the issue"
+    )
 
 
 @router.post("/issues/{issue_id}/flag", status_code=status.HTTP_201_CREATED)
 def flag_issue(
     issue_id: uuid.UUID,
     body: FlagRequest,
-    current_user: User = Depends(require_role("citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin")),
+    current_user: User = Depends(
+        require_role("citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin")
+    ),
     db: Session = Depends(get_db),
 ):
     """Flag an issue or one of its comments for admin review.
@@ -218,7 +237,9 @@ def flag_issue(
     """
     valid_reasons = {"spam", "inappropriate", "duplicate", "false_report", "other"}
     if body.reason not in valid_reasons:
-        raise HTTPException(status_code=400, detail=f"reason must be one of: {', '.join(valid_reasons)}")
+        raise HTTPException(
+            status_code=400, detail=f"reason must be one of: {', '.join(valid_reasons)}"
+        )
 
     issue = db.query(Issue).filter(Issue.id == issue_id).first()
     if not issue:
@@ -243,10 +264,15 @@ def flag_issue(
         raise HTTPException(status_code=500, detail="Failed to submit flag.")
 
     logger.info(f"User {current_user.id} flagged issue {issue_id} (reason={body.reason})")
-    return {"id": str(flag.id), "status": flag.status, "message": "Report submitted. Our team will review it."}
+    return {
+        "id": str(flag.id),
+        "status": flag.status,
+        "message": "Report submitted. Our team will review it.",
+    }
 
 
 # ── Issue search ──────────────────────────────────────────────────────────────
+
 
 @router.get("/issues/search")
 def search_issues(
@@ -296,16 +322,14 @@ def search_issues(
             query = query.filter(Issue.priority == priority)
 
         total = query.count()
-        items = (
-            query
-            .order_by(Issue.upvote_count.desc(), Issue.created_at.desc())
-        )
+        items = query.order_by(Issue.upvote_count.desc(), Issue.created_at.desc())
         items = apply_pagination(items, page, size).all()
     except Exception as e:
         logger.error(f"Error searching issues: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Search failed.")
 
     from app.schemas.issue import IssueResponse
+
     return {
         "query": q,
         "total": total,
@@ -317,8 +341,11 @@ def search_issues(
 
 # ── Worker availability toggle ────────────────────────────────────────────────
 
+
 class AvailabilityUpdate(BaseModel):
-    is_available: bool = Field(..., description="True = accepting new assignments, False = unavailable")
+    is_available: bool = Field(
+        ..., description="True = accepting new assignments, False = unavailable"
+    )
 
 
 @router.put("/workers/availability")
@@ -339,7 +366,9 @@ def update_availability(
         current_user.is_available = body.is_available
         db.commit()
     except Exception as e:
-        logger.error(f"Error updating availability for worker {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error updating availability for worker {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(status_code=500, detail="Failed to update availability.")
 
     logger.info(f"Worker {current_user.id} availability → {body.is_available}")
@@ -352,8 +381,10 @@ def update_availability(
 
 # ── Worker shifts ─────────────────────────────────────────────────────────────
 
+
 class ShiftUpsert(BaseModel):
     """Create or update a shift for a specific day."""
+
     day_of_week: int = Field(..., ge=0, le=6, description="0=Monday … 6=Sunday")
     start_time: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="HH:MM in 24h format")
     end_time: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="HH:MM in 24h format")
@@ -396,7 +427,7 @@ def upsert_shift(
     """Create or update the shift for a given day.
 
     If a shift already exists for that day, it is updated (upsert).
-    
+
     Validates:
     - start_time < end_time
     - shift duration ≤ 12 hours (maximum)
@@ -406,34 +437,38 @@ def upsert_shift(
     # STEP 1: Validate start_time < end_time
     if body.start_time >= body.end_time:
         raise HTTPException(status_code=400, detail="start_time must be before end_time")
-    
+
     # STEP 2: Validate maximum 12-hour shift duration
     try:
         start_h, start_m = map(int, body.start_time.split(":"))
         end_h, end_m = map(int, body.end_time.split(":"))
-        
+
         start_minutes = start_h * 60 + start_m
         end_minutes = end_h * 60 + end_m
-        
+
         # Handle shift that crosses midnight (e.g., 22:00 to 06:00 next day)
         if end_minutes <= start_minutes:
             end_minutes += 24 * 60  # Add 24 hours
-        
+
         duration_hours = (end_minutes - start_minutes) / 60
-        
+
         if duration_hours > 12:
             raise HTTPException(
                 status_code=400,
-                detail=f"Shift duration ({duration_hours:.1f} hours) exceeds maximum of 12 hours"
+                detail=f"Shift duration ({duration_hours:.1f} hours) exceeds maximum of 12 hours",
             )
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid time format (expected HH:MM)")
 
     try:
-        existing = db.query(WorkerShift).filter(
-            WorkerShift.worker_id == current_user.id,
-            WorkerShift.day_of_week == body.day_of_week,
-        ).first()
+        existing = (
+            db.query(WorkerShift)
+            .filter(
+                WorkerShift.worker_id == current_user.id,
+                WorkerShift.day_of_week == body.day_of_week,
+            )
+            .first()
+        )
 
         if existing:
             existing.start_time = body.start_time
@@ -481,10 +516,14 @@ def delete_shift(
     """
     if day_of_week < 0 or day_of_week > 6:
         raise HTTPException(status_code=400, detail="day_of_week must be 0-6")
-    shift = db.query(WorkerShift).filter(
-        WorkerShift.worker_id == current_user.id,
-        WorkerShift.day_of_week == day_of_week,
-    ).first()
+    shift = (
+        db.query(WorkerShift)
+        .filter(
+            WorkerShift.worker_id == current_user.id,
+            WorkerShift.day_of_week == day_of_week,
+        )
+        .first()
+    )
     if not shift:
         raise HTTPException(status_code=404, detail="Shift not found for that day")
     db.delete(shift)
@@ -492,6 +531,7 @@ def delete_shift(
 
 
 # ── Ward subscriptions ────────────────────────────────────────────────────────
+
 
 @router.get("/me/subscriptions")
 def list_subscriptions(
@@ -501,28 +541,30 @@ def list_subscriptions(
     """List all wards I am subscribed to for issue notifications.
 
     **Roles**: citizen only.
-    
+
     **Optimization**: Batch-load all wards in one query (not N+1).
     """
     subs = db.query(WardSubscription).filter(WardSubscription.user_id == current_user.id).all()
-    
+
     if not subs:
         return []
-    
+
     # Batch-load all wards at once instead of querying per subscription
     ward_ids = [s.ward_id for s in subs]
     wards = db.query(Ward).filter(Ward.id.in_(ward_ids)).all()
     ward_map = {w.id: w for w in wards}
-    
+
     result = []
     for s in subs:
         ward = ward_map.get(s.ward_id)
-        result.append({
-            "ward_id": str(s.ward_id),
-            "ward_name": ward.name if ward else None,
-            "ward_number": ward.ward_number if ward else None,
-            "subscribed_at": s.created_at.isoformat() if s.created_at else None,
-        })
+        result.append(
+            {
+                "ward_id": str(s.ward_id),
+                "ward_name": ward.name if ward else None,
+                "ward_number": ward.ward_number if ward else None,
+                "subscribed_at": s.created_at.isoformat() if s.created_at else None,
+            }
+        )
     return result
 
 
@@ -569,7 +611,11 @@ def subscribe_to_ward(
         raise HTTPException(status_code=500, detail="Failed to subscribe.")
 
     logger.info(f"Citizen {current_user.id} subscribed to ward {body.ward_id}")
-    return {"ward_id": str(body.ward_id), "ward_name": ward.name, "message": "Subscribed successfully"}
+    return {
+        "ward_id": str(body.ward_id),
+        "ward_name": ward.name,
+        "message": "Subscribed successfully",
+    }
 
 
 @router.delete("/me/subscriptions/{ward_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -582,10 +628,14 @@ def unsubscribe_from_ward(
 
     **Roles**: citizen only.
     """
-    sub = db.query(WardSubscription).filter(
-        WardSubscription.user_id == current_user.id,
-        WardSubscription.ward_id == ward_id,
-    ).first()
+    sub = (
+        db.query(WardSubscription)
+        .filter(
+            WardSubscription.user_id == current_user.id,
+            WardSubscription.ward_id == ward_id,
+        )
+        .first()
+    )
     if not sub:
         raise HTTPException(status_code=404, detail="Subscription not found")
     db.delete(sub)
@@ -594,6 +644,7 @@ def unsubscribe_from_ward(
 
 
 # ── Public announcements ──────────────────────────────────────────────────────
+
 
 @router.get("/announcements")
 def list_public_announcements(
@@ -610,7 +661,7 @@ def list_public_announcements(
     Returns announcements matching the provided location parameters
     plus all state-wide (scope=state) announcements.
     Expired announcements are excluded automatically.
-    
+
     FIX: HIGH PRIORITY BUG #7 - Missing jurisdiction checks
     Citizens can only see announcements for their own ward or subscribed wards.
 
@@ -621,7 +672,7 @@ def list_public_announcements(
         if current_user.role == "citizen" and (ward_id or taluka_id or district_id):
             # Citizens can only see announcements for their own ward
             citizen_ward_id = current_user.ward_id
-            
+
             if ward_id and ward_id != citizen_ward_id:
                 # Check if citizen is subscribed to this ward
                 # WardSubscription's column is user_id. `citizen_id` does not
@@ -629,28 +680,32 @@ def list_public_announcements(
                 # `except Exception` below turned into a 500. The access control
                 # "worked" only by accident, with the wrong status code and an
                 # ERROR-level log line for every legitimate denial.
-                is_subscribed = db.query(WardSubscription).filter(
-                    WardSubscription.user_id == current_user.id,
-                    WardSubscription.ward_id == ward_id
-                ).first()
+                is_subscribed = (
+                    db.query(WardSubscription)
+                    .filter(
+                        WardSubscription.user_id == current_user.id,
+                        WardSubscription.ward_id == ward_id,
+                    )
+                    .first()
+                )
                 if not is_subscribed:
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="You can only view announcements for your own ward or subscribed wards"
+                        detail="You can only view announcements for your own ward or subscribed wards",
                     )
-            
+
             # Citizens cannot access taluka or district level announcements
             if taluka_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Citizens can only view ward-level announcements"
+                    detail="Citizens can only view ward-level announcements",
                 )
             if district_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Citizens can only view ward-level announcements"
+                    detail="Citizens can only view ward-level announcements",
                 )
-        
+
         now = now_utc()
         base = db.query(Announcement).filter(
             (Announcement.expires_at.is_(None)) | (Announcement.expires_at > now)
@@ -666,6 +721,7 @@ def list_public_announcements(
 
         # Combine with OR so state-wide always appears
         from sqlalchemy import or_ as _or
+
         query = base.filter(_or(*filters))
 
         total = query.count()
@@ -682,7 +738,9 @@ def list_public_announcements(
         raise HTTPException(status_code=500, detail="Failed to fetch announcements.")
 
     return {
-        "total": total, "page": page, "size": size,
+        "total": total,
+        "page": page,
+        "size": size,
         "items": [
             {
                 "id": str(a.id),

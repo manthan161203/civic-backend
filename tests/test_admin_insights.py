@@ -202,9 +202,7 @@ def test_backlog_ratio_is_null_when_nothing_was_resolved(client, db, citizen, su
 # ── the narrative degrades, it does not break ─────────────────────────────────
 
 
-def test_no_provider_key_yields_a_null_narrative_and_full_numbers(
-    client, db, citizen, super_admin
-):
+def test_no_provider_key_yields_a_null_narrative_and_full_numbers(client, db, citizen, super_admin):
     _make_issue(db, citizen, ai_confidence=0.2)
 
     response = client.get(
@@ -220,8 +218,11 @@ def test_a_failing_provider_does_not_fail_the_request(client, db, citizen, super
     """The dashboard must degrade to numbers, not to a 500."""
     _make_issue(db, citizen, ai_confidence=0.2)
 
-    with patch("app.core.config.settings.GROQ_API_KEY", "test-key"), patch(
-        "app.services.ai_service.summarise_insights", side_effect=RuntimeError("provider down")
+    with (
+        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch(
+            "app.services.ai_service.summarise_insights", side_effect=RuntimeError("provider down")
+        ),
     ):
         response = client.get(
             "/admin/insights", params={"narrative": "true"}, headers=auth_header(super_admin)
@@ -232,13 +233,14 @@ def test_a_failing_provider_does_not_fail_the_request(client, db, citizen, super
     assert response.json()["ai_quality"]["low_confidence"] == 1
 
 
-def test_the_narrative_is_returned_when_the_provider_answers(
-    client, db, citizen, super_admin
-):
+def test_the_narrative_is_returned_when_the_provider_answers(client, db, citizen, super_admin):
     _make_issue(db, citizen, ai_confidence=0.2)
 
-    with patch("app.core.config.settings.GROQ_API_KEY", "test-key"), patch(
-        "app.services.ai_service.summarise_insights", return_value="Pothole reports doubled."
+    with (
+        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch(
+            "app.services.ai_service.summarise_insights", return_value="Pothole reports doubled."
+        ),
     ):
         response = client.get(
             "/admin/insights", params={"narrative": "true"}, headers=auth_header(super_admin)
@@ -256,8 +258,9 @@ def test_the_narrative_is_cached_between_requests(client, db, citizen, super_adm
         calls.append(payload)
         return "cached summary"
 
-    with patch("app.core.config.settings.GROQ_API_KEY", "test-key"), patch(
-        "app.services.ai_service.summarise_insights", side_effect=_count
+    with (
+        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch("app.services.ai_service.summarise_insights", side_effect=_count),
     ):
         first = client.get(
             "/admin/insights", params={"narrative": "true"}, headers=auth_header(super_admin)
@@ -279,16 +282,21 @@ def test_a_different_period_is_cached_separately(client, db, citizen, super_admi
     _make_issue(db, citizen, ai_confidence=0.2)
     calls = []
 
-    with patch("app.core.config.settings.GROQ_API_KEY", "test-key"), patch(
-        "app.services.ai_service.summarise_insights",
-        side_effect=lambda p: calls.append(p) or "summary",
+    with (
+        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch(
+            "app.services.ai_service.summarise_insights",
+            side_effect=lambda p: calls.append(p) or "summary",
+        ),
     ):
         client.get(
-            "/admin/insights", params={"narrative": "true", "days": 7},
+            "/admin/insights",
+            params={"narrative": "true", "days": 7},
             headers=auth_header(super_admin),
         )
         client.get(
-            "/admin/insights", params={"narrative": "true", "days": 30},
+            "/admin/insights",
+            params={"narrative": "true", "days": 30},
             headers=auth_header(super_admin),
         )
 
@@ -299,9 +307,12 @@ def test_narrative_false_skips_the_provider_entirely(client, db, citizen, super_
     _make_issue(db, citizen, ai_confidence=0.2)
     calls = []
 
-    with patch("app.core.config.settings.GROQ_API_KEY", "test-key"), patch(
-        "app.services.ai_service.summarise_insights",
-        side_effect=lambda p: calls.append(p) or "summary",
+    with (
+        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch(
+            "app.services.ai_service.summarise_insights",
+            side_effect=lambda p: calls.append(p) or "summary",
+        ),
     ):
         response = client.get(
             "/admin/insights", params={"narrative": "false"}, headers=auth_header(super_admin)
@@ -314,7 +325,8 @@ def test_narrative_false_skips_the_provider_entirely(client, db, citizen, super_
 def test_only_aggregates_are_sent_to_the_model(client, db, citizen, super_admin):
     """No description, address or reporter id may reach a third party."""
     _make_issue(
-        db, citizen,
+        db,
+        citizen,
         description="Ravi Patel, flat 12B, mobile 9876543210",
         address="12B Nehru Road",
         ai_confidence=0.2,
@@ -326,8 +338,9 @@ def test_only_aggregates_are_sent_to_the_model(client, db, citizen, super_admin)
         captured["payload"] = payload
         return "summary"
 
-    with patch("app.core.config.settings.GROQ_API_KEY", "test-key"), patch(
-        "app.services.ai_service.summarise_insights", side_effect=_capture
+    with (
+        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch("app.services.ai_service.summarise_insights", side_effect=_capture),
     ):
         client.get(
             "/admin/insights", params={"narrative": "true"}, headers=auth_header(super_admin)

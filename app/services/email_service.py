@@ -77,6 +77,7 @@ async def send_worker_invitation(
 
     try:
         import ssl
+
         subject = "Your Civic Worker Account Invitation"
         html_body = _build_html_email(worker_name, phone, temp_password)
         text_body = _build_text_email(worker_name, phone, temp_password)
@@ -84,33 +85,33 @@ async def send_worker_invitation(
         # Connect and send via SMTP
         # Gmail on port 587: requires STARTTLS after bare connection
         # Gmail on port 465: requires SSL/TLS from start
-        
+
         # Create SSL context for secure connection
         context = ssl.create_default_context()
-        
+
         async with aiosmtplib.SMTP(
             hostname=settings.SMTP_HOST,
             port=settings.SMTP_PORT,
         ) as smtp:
-            # For port 587: use STARTTLS 
+            # For port 587: use STARTTLS
             if settings.SMTP_PORT == 587:
                 try:
                     await smtp.starttls(ssl_context=context)
                 except Exception:
                     # If already TLS, just continue
                     pass
-            
+
             await smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             await smtp.sendmail(
                 settings.SMTP_FROM,  # sender (positional)
-                [to_email],          # recipients (positional)
+                [to_email],  # recipients (positional)
                 _build_message(
                     subject=subject,
                     from_addr=settings.SMTP_FROM,
                     to_addr=to_email,
                     text_body=text_body,
                     html_body=html_body,
-                )  # message (positional)
+                ),  # message (positional)
             )
 
         logger.info(f"Worker invitation email sent to {to_email}")
@@ -120,7 +121,7 @@ async def send_worker_invitation(
         # Detailed error logging for production troubleshooting
         error_type = type(e).__name__
         error_msg = str(e)
-        
+
         logger.error(
             f"Failed to send worker invitation email to {to_email}",
             extra={
@@ -131,19 +132,23 @@ async def send_worker_invitation(
                 "recipient_email": to_email,
                 "email_backend": settings.EMAIL_BACKEND,
             },
-            exc_info=True
+            exc_info=True,
         )
-        
+
         # Log specific error types for easier debugging
         if "Authentication" in error_type or "401" in str(e):
             logger.error("SMTP Authentication Failed - Check SMTP_USER and SMTP_PASSWORD")
         elif "Connection" in error_type or "refused" in error_msg.lower():
-            logger.error(f"SMTP Connection Failed - Cannot reach {settings.SMTP_HOST}:{settings.SMTP_PORT}")
+            logger.error(
+                f"SMTP Connection Failed - Cannot reach {settings.SMTP_HOST}:{settings.SMTP_PORT}"
+            )
         elif "timeout" in error_msg.lower():
             logger.error(f"SMTP Timeout - Connection took too long to {settings.SMTP_HOST}")
         elif "TLS" in error_type or "SSL" in error_type:
-            logger.error(f"SMTP TLS/SSL Error - Check SMTP_TLS setting (current: {settings.SMTP_TLS})")
-        
+            logger.error(
+                f"SMTP TLS/SSL Error - Check SMTP_TLS setting (current: {settings.SMTP_TLS})"
+            )
+
         return False
 
 
@@ -164,13 +169,13 @@ def _build_message(
     from email.header import Header
 
     boundary = str(uuid.uuid4())
-    
+
     # Encode subject for UTF-8
-    subject_encoded = Header(subject, 'utf-8').encode()
-    
+    subject_encoded = Header(subject, "utf-8").encode()
+
     # Base64 encode the text and HTML bodies
-    text_b64 = base64.b64encode(text_body.encode('utf-8')).decode('ascii')
-    html_b64 = base64.b64encode(html_body.encode('utf-8')).decode('ascii')
+    text_b64 = base64.b64encode(text_body.encode("utf-8")).decode("ascii")
+    html_b64 = base64.b64encode(html_body.encode("utf-8")).decode("ascii")
 
     msg = f"""From: {from_addr}
 To: {to_addr}
@@ -229,7 +234,11 @@ The Civic Team"""
 
 def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
     """Build HTML version of the invitation email."""
-    greeting = f"Hello <strong>{worker_name.title()}</strong>," if worker_name and worker_name.strip() else "Hello,"
+    greeting = (
+        f"Hello <strong>{worker_name.title()}</strong>,"
+        if worker_name and worker_name.strip()
+        else "Hello,"
+    )
     expiry_date = _format_expiry_date()
 
     return f"""<!DOCTYPE html>

@@ -30,7 +30,17 @@ Points system:
 
 import uuid
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint, func, text
+from sqlalchemy import (
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -41,17 +51,20 @@ class RewardTransaction(Base):
     __tablename__ = "reward_transactions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"),
-                     nullable=False, index=True)
-    points = Column(Integer, nullable=False)                # positive = earned, negative = spent
+    user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    points = Column(Integer, nullable=False)  # positive = earned, negative = spent
     event_type = Column(String(50), nullable=False, index=True)
     # event_type values:
     #   report_issue, issue_resolved, vote_received, rate_issue,
     #   aadhar_verified, first_report, resolve_issue, five_star_rating,
     #   fast_resolve, weekly_streak, first_resolution
-    reference_id = Column(UUID(as_uuid=True), nullable=True)   # issue/vote/etc UUID
+    reference_id = Column(UUID(as_uuid=True), nullable=True)  # issue/vote/etc UUID
     note = Column(String(200), nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
 
     __table_args__ = (
         # Backs the ON CONFLICT in rewards_service.award_event. Without a
@@ -62,7 +75,9 @@ class RewardTransaction(Base):
         # genuinely repeatable" and must not collide with itself.
         Index(
             "uq_reward_event_reference",
-            "user_id", "event_type", "reference_id",
+            "user_id",
+            "event_type",
+            "reference_id",
             unique=True,
             postgresql_where=text("reference_id IS NOT NULL"),
         ),
@@ -75,8 +90,9 @@ class UserBadge(Base):
     __tablename__ = "user_badges"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"),
-                     nullable=False, index=True)
+    user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     badge_key = Column(String(50), nullable=False, index=True)  # e.g. "first_report"
     earned_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

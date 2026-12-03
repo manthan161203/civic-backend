@@ -72,7 +72,13 @@ def test_dead_sql_helpers_are_removed():
 
     Keeping them around invites someone to believe the agent is protected.
     """
-    for name in ("sql_db_query", "sql_db_query_checker", "sql_db_schema", "sql_db_list_tables", "execute_sql_agent"):
+    for name in (
+        "sql_db_query",
+        "sql_db_query_checker",
+        "sql_db_schema",
+        "sql_db_list_tables",
+        "execute_sql_agent",
+    ):
         assert not hasattr(ai_service, name), f"{name} is still present"
 
 

@@ -66,9 +66,7 @@ def _worker_at(db, lat, lng, hierarchy, *, minutes_ago=1, **kwargs):
 
 
 def _workers_in(client, user, zone):
-    response = client.get(
-        f"/admin/geofences/{zone.id}/workers", headers=auth_header(user)
-    )
+    response = client.get(f"/admin/geofences/{zone.id}/workers", headers=auth_header(user))
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -104,8 +102,11 @@ def test_workers_without_a_location_are_not_listed(client, db, super_admin, hier
 def test_citizens_in_the_zone_are_not_listed(client, db, super_admin, hierarchy):
     zone = _zone(db, super_admin, hierarchy)
     make_user(
-        db, "citizen", name="Resident",
-        latitude=ZONE_LAT, longitude=ZONE_LNG,
+        db,
+        "citizen",
+        name="Resident",
+        latitude=ZONE_LAT,
+        longitude=ZONE_LNG,
         location_updated_at=now_utc(),
     )
 
@@ -162,9 +163,13 @@ def test_a_missing_timestamp_counts_as_stale(client, db, super_admin, hierarchy)
     """An unknown age is not evidence of freshness."""
     zone = _zone(db, super_admin, hierarchy)
     make_user(
-        db, "worker", name="No timestamp",
-        latitude=ZONE_LAT, longitude=ZONE_LNG,
-        location_updated_at=None, ward_id=hierarchy["ward"].id,
+        db,
+        "worker",
+        name="No timestamp",
+        latitude=ZONE_LAT,
+        longitude=ZONE_LNG,
+        location_updated_at=None,
+        ward_id=hierarchy["ward"].id,
     )
 
     worker = _workers_in(client, super_admin, zone)["workers"][0]
@@ -193,9 +198,13 @@ def test_workers_outside_your_jurisdiction_are_not_returned(
     zone = _zone(db, super_admin, hierarchy)
     _worker_at(db, ZONE_LAT, ZONE_LNG, hierarchy, name="Mine")
     make_user(
-        db, "worker", name="Another ward",
-        latitude=ZONE_LAT, longitude=ZONE_LNG,
-        location_updated_at=now_utc(), ward_id=hierarchy["other_ward"].id,
+        db,
+        "worker",
+        name="Another ward",
+        latitude=ZONE_LAT,
+        longitude=ZONE_LNG,
+        location_updated_at=now_utc(),
+        ward_id=hierarchy["other_ward"].id,
     )
 
     names = [w["name"] for w in _workers_in(client, ward_admin, zone)["workers"]]
@@ -206,9 +215,7 @@ def test_workers_outside_your_jurisdiction_are_not_returned(
 
 
 def _alerts(client, user, zone):
-    response = client.get(
-        f"/admin/geofences/{zone.id}/alerts", headers=auth_header(user)
-    )
+    response = client.get(f"/admin/geofences/{zone.id}/alerts", headers=auth_header(user))
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -220,14 +227,11 @@ def test_a_zone_with_no_recorded_alerts_returns_empty(client, db, super_admin, h
     assert body["items"] == []
     assert body["total"] == 0
     assert "not recorded" in body["history_since"], (
-        "empty must not be presented as 'never alerted' — pre-migration "
-        "broadcasts left no trace"
+        "empty must not be presented as 'never alerted' — pre-migration broadcasts left no trace"
     )
 
 
-def test_broadcasting_to_a_zone_records_a_linked_alert(
-    client, db, super_admin, hierarchy
-):
+def test_broadcasting_to_a_zone_records_a_linked_alert(client, db, super_admin, hierarchy):
     """The link is what makes per-zone history possible at all."""
     zone = _zone(db, super_admin, hierarchy)
 
@@ -254,8 +258,11 @@ def test_an_adhoc_broadcast_is_recorded_but_not_attributed_to_a_zone(
     response = client.post(
         "/admin/notifications/geofence",
         params={
-            "latitude": ZONE_LAT, "longitude": ZONE_LNG, "radius_km": ZONE_RADIUS,
-            "title": "One-off", "body": "Ad-hoc circle",
+            "latitude": ZONE_LAT,
+            "longitude": ZONE_LNG,
+            "radius_km": ZONE_RADIUS,
+            "title": "One-off",
+            "body": "Ad-hoc circle",
         },
         headers=auth_header(super_admin),
     )
@@ -273,9 +280,13 @@ def test_delivery_counts_are_persisted(client, db, super_admin, hierarchy):
     """A broadcast that reached nobody used to look like one that reached all."""
     zone = _zone(db, super_admin, hierarchy)
     make_user(
-        db, "citizen", name="Reachable",
-        latitude=ZONE_LAT, longitude=ZONE_LNG,
-        location_updated_at=now_utc(), fcm_token="token-abc",
+        db,
+        "citizen",
+        name="Reachable",
+        latitude=ZONE_LAT,
+        longitude=ZONE_LNG,
+        location_updated_at=now_utc(),
+        fcm_token="token-abc",
     )
 
     client.post(
@@ -298,9 +309,10 @@ def test_deleting_a_zone_keeps_its_alert_history(client, db, super_admin, hierar
         headers=auth_header(super_admin),
     )
 
-    assert client.delete(
-        f"/admin/geofences/{zone.id}", headers=auth_header(super_admin)
-    ).status_code == 204
+    assert (
+        client.delete(f"/admin/geofences/{zone.id}", headers=auth_header(super_admin)).status_code
+        == 204
+    )
 
     row = db.query(GeofenceAlert).filter(GeofenceAlert.title == "Historic").one()
     assert row.geofence_id is None
@@ -310,16 +322,18 @@ def test_deleting_a_zone_keeps_its_alert_history(client, db, super_admin, hierar
 # ── broadcast targeting validation ────────────────────────────────────────────
 
 
-def test_supplying_both_a_zone_and_a_circle_is_rejected(
-    client, db, super_admin, hierarchy
-):
+def test_supplying_both_a_zone_and_a_circle_is_rejected(client, db, super_admin, hierarchy):
     zone = _zone(db, super_admin, hierarchy)
 
     response = client.post(
         "/admin/notifications/geofence",
         params={
-            "geofence_id": str(zone.id), "latitude": 23.0, "longitude": 72.0,
-            "radius_km": 1.0, "title": "Ambiguous", "body": "x",
+            "geofence_id": str(zone.id),
+            "latitude": 23.0,
+            "longitude": 72.0,
+            "radius_km": 1.0,
+            "title": "Ambiguous",
+            "body": "x",
         },
         headers=auth_header(super_admin),
     )

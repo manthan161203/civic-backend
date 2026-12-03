@@ -16,7 +16,20 @@ Key design decisions:
 
 import uuid
 
-from sqlalchemy import Boolean, Column, DateTime, Enum, Float, ForeignKey, Integer, String, Text, event, func, text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    event,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import relationship
 
@@ -43,7 +56,9 @@ class Issue(Base):
         nullable=False,
         index=True,
     )
-    assigned_worker_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)
+    assigned_worker_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
+    )
     parent_issue_id = Column(UUID(as_uuid=True), ForeignKey("issues.id"), nullable=True)
 
     issue_type = Column(
@@ -101,7 +116,7 @@ class Issue(Base):
 
     # AI resolution verification results (after photo)
     ai_is_resolved = Column(Boolean, nullable=True)
-    ai_resolution_quality = Column(String, nullable=True)   # good / partial / poor
+    ai_resolution_quality = Column(String, nullable=True)  # good / partial / poor
     ai_resolution_notes = Column(Text, nullable=True)
 
     resolution_notes = Column(Text, nullable=True)
@@ -114,22 +129,32 @@ class Issue(Base):
     # Escalation
     is_escalated = Column(Boolean, default=False, nullable=False)
     escalated_at = Column(DateTime(timezone=True), nullable=True)
-    escalation_level = Column(Integer, server_default="0", nullable=False)  # 0=none, 1=ward, 2=taluka, 3=district
+    escalation_level = Column(
+        Integer, server_default="0", nullable=False
+    )  # 0=none, 1=ward, 2=taluka, 3=district
     # SOS / Emergency Hazard
     is_sos = Column(Boolean, default=False, nullable=False)
-    sos_radius_notified = Column(Boolean, default=False, nullable=False)  # True once nearby citizens alerted
+    sos_radius_notified = Column(
+        Boolean, default=False, nullable=False
+    )  # True once nearby citizens alerted
 
     # Blocked by worker — with admin resolution tracking
     is_blocked = Column(Boolean, default=False, nullable=False, index=True)
     blocked_reason = Column(Text, nullable=True)
     blocked_at = Column(DateTime(timezone=True), nullable=True, index=True)  # When worker blocked
-    blocked_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)  # Worker who blocked
-    
+    blocked_by_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )  # Worker who blocked
+
     # Admin unblock tracking
     unblocked_at = Column(DateTime(timezone=True), nullable=True)  # When admin unblocked
-    unblocked_by_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)  # Admin who unblocked
+    unblocked_by_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )  # Admin who unblocked
     admin_unblock_note = Column(Text, nullable=True)  # Admin's reason for unblocking
-    block_resolved_by = Column(String(50), nullable=True)  # 'reassign' | 'unblock' | 'resolve' | 'other'
+    block_resolved_by = Column(
+        String(50), nullable=True
+    )  # 'reassign' | 'unblock' | 'resolve' | 'other'
 
     # Rejection tracking — auto-escalates after 3 rejections
     reassignment_count = Column(Integer, server_default="0", nullable=False)
@@ -153,20 +178,24 @@ class Issue(Base):
     # live table was created by a migration so the app never hit this, but it
     # made Base.metadata.create_all() fail outright, which is how the test suite
     # builds its schema. The database's actual default is `'[]'::json`.
-    rejected_by_ids = Column(
-        JSON, default=list, nullable=False, server_default=text("'[]'::json")
-    )
+    rejected_by_ids = Column(JSON, default=list, nullable=False, server_default=text("'[]'::json"))
 
     # Soft-delete — admin can remove an issue without destroying citizen records
     is_deleted = Column(Boolean, server_default="false", nullable=False)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
-    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    updated_at = Column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
     resolved_at = Column(DateTime(timezone=True), nullable=True)
 
     reporter = relationship("User", foreign_keys=[reporter_id], back_populates="reported_issues")
-    assigned_worker = relationship("User", foreign_keys=[assigned_worker_id], back_populates="assigned_issues")
+    assigned_worker = relationship(
+        "User", foreign_keys=[assigned_worker_id], back_populates="assigned_issues"
+    )
     notifications = relationship("Notification", back_populates="issue")
     comments = relationship(
         "IssueComment",

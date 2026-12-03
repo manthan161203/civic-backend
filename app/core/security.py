@@ -89,9 +89,7 @@ def decode_access_token(token: str) -> dict | None:
         # A correctly signed token of the wrong kind. Most likely a refresh
         # token sent to a resource endpoint; log it, because it is either a
         # client bug or someone probing.
-        logger.warning(
-            "Token rejected: expected type %r, got %r", ACCESS_TOKEN_TYPE, token_type
-        )
+        logger.warning("Token rejected: expected type %r, got %r", ACCESS_TOKEN_TYPE, token_type)
         return None
 
     return payload

@@ -81,7 +81,10 @@ class GeofenceAlert(Base):
         UUID(as_uuid=True), ForeignKey("talukas.id", ondelete="SET NULL"), nullable=True, index=True
     )
     district_id = Column(
-        UUID(as_uuid=True), ForeignKey("districts.id", ondelete="SET NULL"), nullable=True, index=True
+        UUID(as_uuid=True),
+        ForeignKey("districts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     created_at = Column(

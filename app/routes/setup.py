@@ -48,7 +48,9 @@ class AdminSetupRequest(BaseModel):
         language: Preferred language — ``"en"`` | ``"hi"`` | ``"gu"``. Defaults to ``"en"``.
     """
 
-    phone: str = Field(..., examples=["+919876543210"], description="Phone number with country code")
+    phone: str = Field(
+        ..., examples=["+919876543210"], description="Phone number with country code"
+    )
     name: str = Field(..., min_length=2, description="Admin's display name")
     ward: str | None = Field(None, description="Ward/area (optional)")
     language: str = Field("en", description="Preferred language: en, hi, or gu")
@@ -58,7 +60,9 @@ class AdminSetupRequest(BaseModel):
     def validate_phone(cls, v: str) -> str:
         v = v.strip()
         if not re.match(r"^\+?[1-9]\d{9,14}$", v):
-            raise ValueError("Invalid phone number. Must be 10-15 digits, optionally starting with +")
+            raise ValueError(
+                "Invalid phone number. Must be 10-15 digits, optionally starting with +"
+            )
         return v
 
     @field_validator("language")

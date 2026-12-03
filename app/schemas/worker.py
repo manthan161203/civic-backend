@@ -67,7 +67,9 @@ class ResolveIssue(BaseModel):
         resolution_notes: Optional notes about how the issue was resolved.
     """
 
-    resolution_notes: Optional[str] = Field(None, description="Notes about how the issue was resolved")
+    resolution_notes: Optional[str] = Field(
+        None, description="Notes about how the issue was resolved"
+    )
 
 
 class WorkerStats(BaseModel):
@@ -85,4 +87,6 @@ class WorkerStats(BaseModel):
     tasks_assigned_today: int
     tasks_completed_today: int
     tasks_pending: int
-    avg_rating: Optional[float] = Field(None, description="Average citizen rating (1-5), null if unrated")
+    avg_rating: Optional[float] = Field(
+        None, description="Average citizen rating (1-5), null if unrated"
+    )

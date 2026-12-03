@@ -7,9 +7,11 @@ from alembic import context
 
 import os
 import sys
+
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.core.config import settings, validate_settings
 from app.database import Base
+
 # Importing the package registers every model with Base.metadata, which is what
 # autogenerate diffs against. Import the package rather than naming individual
 # models: an explicit list silently goes stale when a model is added, and a
@@ -81,9 +83,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
             context.run_migrations()

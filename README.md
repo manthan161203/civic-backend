@@ -78,9 +78,11 @@ civic-backend/
 ├── .dockerignore
 ├── create_admin.py            # CLI script to seed the first admin
 ├── run.py                     # Dev runner (auto free-port + .env reload)
-├── requirements.txt
+├── pyproject.toml             # Dependencies (names only) and tool config
+├── uv.lock                    # Exact versions of every dependency (never edit by hand)
+├── Makefile                   # Every common task: run `make help`
 ├── .env.example
-└── test_api.py                # End-to-end integration test suite
+└── tests/                     # pytest suite, runs against a throwaway Postgres
 ```
 
 ---
@@ -172,15 +174,19 @@ Ports, credentials and the host UID are all configurable in `.env` — see
 
 ### Running without Docker
 
-Supported but not the primary path. You need Python 3.13 and a PostgreSQL 13+
-server of your own; point `DATABASE_URL` at it, then:
+This is the everyday development loop. You need [uv](https://docs.astral.sh/uv/) and Docker
+(for Postgres only); uv installs Python 3.13 itself if it is missing.
 
 ```bash
-python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-alembic upgrade head
-python run.py 8000
+make install      # .venv from uv.lock, plus the git hooks
+make migrate      # starts the dev Postgres on 127.0.0.1:5434 and applies migrations
+make seed         # districts, talukas and wards
+make run          # API with auto-reload on http://127.0.0.1:8000
+make run-jobs     # in a second terminal, if you need the background jobs
+make check        # everything CI runs: lint, types, tests, migrations, audit
 ```
+
+Run `make help` for every target.
 
 ### First-Time Setup (Bootstrap Admin)
 

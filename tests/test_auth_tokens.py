@@ -78,7 +78,12 @@ def test_password_change_revokes_all_sessions(client, db):
 
     user = make_user(db, "citizen", password_hash=hash_password("OldPassw0rd!"))
     create_refresh_token(str(user.id), db)
-    assert db.query(RefreshToken).filter(RefreshToken.user_id == user.id, RefreshToken.is_revoked == False).count() == 1  # noqa: E712
+    assert (
+        db.query(RefreshToken)
+        .filter(RefreshToken.user_id == user.id, RefreshToken.is_revoked == False)
+        .count()
+        == 1
+    )  # noqa: E712
 
     response = client.post(
         "/auth/change-password",
@@ -93,9 +98,14 @@ def test_password_change_revokes_all_sessions(client, db):
 
     db.refresh(user)
     assert user.tokens_valid_from is not None
-    live = db.query(RefreshToken).filter(
-        RefreshToken.user_id == user.id, RefreshToken.is_revoked == False  # noqa: E712
-    ).count()
+    live = (
+        db.query(RefreshToken)
+        .filter(
+            RefreshToken.user_id == user.id,
+            RefreshToken.is_revoked == False,  # noqa: E712
+        )
+        .count()
+    )
     assert live == 0, "refresh tokens survived a password change"
 
 

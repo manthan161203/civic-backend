@@ -51,9 +51,7 @@ class SyncedAction(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
 
-    __table_args__ = (
-        UniqueConstraint("user_id", "client_id", name="uq_synced_action"),
-    )
+    __table_args__ = (UniqueConstraint("user_id", "client_id", name="uq_synced_action"),)
 
     def __repr__(self):
         return f"<SyncedAction {self.user_id} {self.client_id} {self.action}>"

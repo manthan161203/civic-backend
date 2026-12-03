@@ -30,6 +30,7 @@ router = APIRouter(tags=["Worker Complaints"])
 
 # ── Schemas ──────────────────────────────────────────────────────────────────
 
+
 class ComplaintCreate(BaseModel):
     worker_id: uuid.UUID = Field(..., description="UUID of the worker being complained about")
     issue_id: Optional[uuid.UUID] = Field(None, description="Related issue UUID (optional)")
@@ -60,6 +61,7 @@ class ComplaintResolve(BaseModel):
 
 # ── Citizen Endpoints ────────────────────────────────────────────────────────
 
+
 @router.post("/workers/complaints", response_model=ComplaintResponse, status_code=201)
 def file_complaint(
     body: ComplaintCreate,
@@ -72,7 +74,9 @@ def file_complaint(
     """
     allowed_reasons = ("rude_behavior", "poor_work", "delayed", "no_show", "other")
     if body.reason not in allowed_reasons:
-        raise HTTPException(status_code=400, detail=f"reason must be one of: {', '.join(allowed_reasons)}")
+        raise HTTPException(
+            status_code=400, detail=f"reason must be one of: {', '.join(allowed_reasons)}"
+        )
 
     worker = db.query(User).filter(User.id == body.worker_id, User.role == "worker").first()
     if not worker:
@@ -96,14 +100,20 @@ def file_complaint(
         db.refresh(complaint)
 
         # Notify admins
-        admins = db.query(User).filter(
-            User.role.in_(["admin", "ward_admin", "taluka_admin", "district_admin"]),
-            User.is_active == True,
-        ).all()
+        admins = (
+            db.query(User)
+            .filter(
+                User.role.in_(["admin", "ward_admin", "taluka_admin", "district_admin"]),
+                User.is_active == True,
+            )
+            .all()
+        )
         issue_id_short = str(body.issue_id)[:8] if body.issue_id else "N/A"
         for admin_user in admins:
             notify_localized(
-                db=db, user=admin_user, key="worker_complaint",
+                db=db,
+                user=admin_user,
+                key="worker_complaint",
                 notification_type="system",
                 issue_id=str(body.issue_id) if body.issue_id else None,
                 action_type="open_complaint",
@@ -129,10 +139,14 @@ async def upload_complaint_photos(
     db: Session = Depends(get_db),
 ):
     """Upload evidence photos for a complaint."""
-    complaint = db.query(WorkerComplaint).filter(
-        WorkerComplaint.id == complaint_id,
-        WorkerComplaint.citizen_id == current_user.id,
-    ).first()
+    complaint = (
+        db.query(WorkerComplaint)
+        .filter(
+            WorkerComplaint.id == complaint_id,
+            WorkerComplaint.citizen_id == current_user.id,
+        )
+        .first()
+    )
     if not complaint:
         raise HTTPException(status_code=404, detail="Complaint not found")
 
@@ -183,6 +197,7 @@ def get_my_complaints(
 
 # ── Admin Endpoints ──────────────────────────────────────────────────────────
 
+
 @router.get("/admin/complaints", response_model=List[ComplaintResponse])
 def list_complaints(
     status_filter: Optional[str] = Query(None, alias="status"),
@@ -207,7 +222,12 @@ def list_complaints(
         query = query.filter(WorkerComplaint.status == status_filter)
     if worker_id:
         query = query.filter(WorkerComplaint.worker_id == worker_id)
-    items = query.order_by(WorkerComplaint.created_at.desc()).offset((page - 1) * size).limit(size).all()
+    items = (
+        query.order_by(WorkerComplaint.created_at.desc())
+        .offset((page - 1) * size)
+        .limit(size)
+        .all()
+    )
     return [ComplaintResponse.model_validate(c) for c in items]
 
 
@@ -261,14 +281,22 @@ def worker_complaint_summary(
     **Roles**: any admin.
     """
     total = db.query(WorkerComplaint).filter(WorkerComplaint.worker_id == worker_id).count()
-    pending = db.query(WorkerComplaint).filter(
-        WorkerComplaint.worker_id == worker_id,
-        WorkerComplaint.status == "pending",
-    ).count()
-    resolved = db.query(WorkerComplaint).filter(
-        WorkerComplaint.worker_id == worker_id,
-        WorkerComplaint.status == "resolved",
-    ).count()
+    pending = (
+        db.query(WorkerComplaint)
+        .filter(
+            WorkerComplaint.worker_id == worker_id,
+            WorkerComplaint.status == "pending",
+        )
+        .count()
+    )
+    resolved = (
+        db.query(WorkerComplaint)
+        .filter(
+            WorkerComplaint.worker_id == worker_id,
+            WorkerComplaint.status == "resolved",
+        )
+        .count()
+    )
 
     return {
         "worker_id": str(worker_id),

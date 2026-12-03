@@ -24,6 +24,7 @@ from app.core.sanitize import sanitize_comment, sanitize_description
 # MEDIUM PRIORITY BUG FIX #1: Explicit Enum Validation
 class IssueTypeEnum(str, Enum):
     """Valid built-in issue types in the system"""
+
     garbage = "garbage"
     pothole = "pothole"
     streetlight = "streetlight"
@@ -34,6 +35,7 @@ class IssueTypeEnum(str, Enum):
 
 class IssueSeverityEnum(str, Enum):
     """Issue severity levels"""
+
     low = "low"
     medium = "medium"
     high = "high"
@@ -41,6 +43,7 @@ class IssueSeverityEnum(str, Enum):
 
 class IssuePriorityEnum(str, Enum):
     """Issue priority levels"""
+
     low = "low"
     medium = "medium"
     high = "high"
@@ -49,6 +52,7 @@ class IssuePriorityEnum(str, Enum):
 
 class IssueStatusEnum(str, Enum):
     """Issue status lifecycle"""
+
     open = "open"
     assigned = "assigned"
     in_progress = "in_progress"
@@ -58,6 +62,7 @@ class IssueStatusEnum(str, Enum):
 
 class DepartmentEnum(str, Enum):
     """Government departments"""
+
     water = "water"
     roads = "roads"
     electricity = "electricity"
@@ -68,23 +73,46 @@ class DepartmentEnum(str, Enum):
 
 class IssueCreate(BaseModel):
     """Request body for ``POST /issues``.
-    
+
     FIX MEDIUM PRIORITY BUG #1: Missing enum validation on issue_type/severity/priority
     All enums are now strictly validated with explicit Enum types.
     """
 
-    issue_type: IssueTypeEnum = Field(..., description="garbage | pothole | streetlight | drain | water | other")
-    custom_issue_type_label: Optional[str] = Field(None, max_length=100, description="Custom label when issue_type is 'other'")
-    description: Optional[str] = Field(None, max_length=5000, description="Free-text description of the issue")
+    issue_type: IssueTypeEnum = Field(
+        ..., description="garbage | pothole | streetlight | drain | water | other"
+    )
+    custom_issue_type_label: Optional[str] = Field(
+        None, max_length=100, description="Custom label when issue_type is 'other'"
+    )
+    description: Optional[str] = Field(
+        None, max_length=5000, description="Free-text description of the issue"
+    )
     latitude: float = Field(..., ge=-90, le=90, description="GPS latitude of the issue location")
-    longitude: float = Field(..., ge=-180, le=180, description="GPS longitude of the issue location")
-    address: Optional[str] = Field(None, max_length=500, description="Human-readable address for display")
-    ward: Optional[str] = Field(None, max_length=200, description="Ward name/number (falls back to reporter's ward)")
-    ward_id: Optional[UUID] = Field(None, description="Structured ward UUID (from /locations/talukas/{id}/wards)")
-    severity: Optional[IssueSeverityEnum] = Field(IssueSeverityEnum.medium, description="high | medium | low")
-    priority: Optional[IssuePriorityEnum] = Field(IssuePriorityEnum.medium, description="urgent | high | medium | low")
-    department: Optional[DepartmentEnum] = Field(None, description="water | roads | electricity | sanitation | parks | other")
-    is_sos: bool = Field(False, description="Emergency SOS flag — immediately broadcasts to nearby citizens within 500m")
+    longitude: float = Field(
+        ..., ge=-180, le=180, description="GPS longitude of the issue location"
+    )
+    address: Optional[str] = Field(
+        None, max_length=500, description="Human-readable address for display"
+    )
+    ward: Optional[str] = Field(
+        None, max_length=200, description="Ward name/number (falls back to reporter's ward)"
+    )
+    ward_id: Optional[UUID] = Field(
+        None, description="Structured ward UUID (from /locations/talukas/{id}/wards)"
+    )
+    severity: Optional[IssueSeverityEnum] = Field(
+        IssueSeverityEnum.medium, description="high | medium | low"
+    )
+    priority: Optional[IssuePriorityEnum] = Field(
+        IssuePriorityEnum.medium, description="urgent | high | medium | low"
+    )
+    department: Optional[DepartmentEnum] = Field(
+        None, description="water | roads | electricity | sanitation | parks | other"
+    )
+    is_sos: bool = Field(
+        False,
+        description="Emergency SOS flag — immediately broadcasts to nearby citizens within 500m",
+    )
 
     @field_validator("description")
     @classmethod
@@ -119,12 +147,24 @@ class IssueUpdate(BaseModel):
                             reassign an already-assigned worker.
     """
 
-    status: Optional[IssueStatusEnum] = Field(None, description="open | assigned | in_progress | resolved | closed")
-    resolution_notes: Optional[str] = Field(None, max_length=5000, description="Worker's notes about the resolution")
-    assigned_worker_id: Optional[UUID] = Field(None, description="Worker UUID to assign (admin only)")
-    citizen_rating: Optional[int] = Field(None, ge=1, le=5, description="Satisfaction rating 1-5 (citizen only)")
-    priority: Optional[IssuePriorityEnum] = Field(None, description="urgent | high | medium | low (admin only)")
-    department: Optional[DepartmentEnum] = Field(None, description="water | roads | electricity | sanitation | parks | other")
+    status: Optional[IssueStatusEnum] = Field(
+        None, description="open | assigned | in_progress | resolved | closed"
+    )
+    resolution_notes: Optional[str] = Field(
+        None, max_length=5000, description="Worker's notes about the resolution"
+    )
+    assigned_worker_id: Optional[UUID] = Field(
+        None, description="Worker UUID to assign (admin only)"
+    )
+    citizen_rating: Optional[int] = Field(
+        None, ge=1, le=5, description="Satisfaction rating 1-5 (citizen only)"
+    )
+    priority: Optional[IssuePriorityEnum] = Field(
+        None, description="urgent | high | medium | low (admin only)"
+    )
+    department: Optional[DepartmentEnum] = Field(
+        None, description="water | roads | electricity | sanitation | parks | other"
+    )
 
     @field_validator("citizen_rating")
     @classmethod
@@ -194,8 +234,10 @@ class IssueCommentCreate(BaseModel):
 
     body: str = Field(..., min_length=1, max_length=5000, description="Comment text content")
     parent_id: Optional[UUID] = Field(None, description="Parent comment UUID for replies")
-    is_internal: bool = Field(False, description="Internal note — visible to workers and admins only")
-    
+    is_internal: bool = Field(
+        False, description="Internal note — visible to workers and admins only"
+    )
+
     @field_validator("body")
     @classmethod
     def sanitize_body(cls, v: str) -> str:

@@ -35,37 +35,41 @@ class PoolHealthMetrics:
     def record_error(self, error_type: str, message: str):
         """Record a connection pool error."""
         with self.lock:
-            self.errors.append({
-                'timestamp': now_utc(),
-                'type': error_type,
-                'message': message,
-            })
+            self.errors.append(
+                {
+                    "timestamp": now_utc(),
+                    "type": error_type,
+                    "message": message,
+                }
+            )
             self._cleanup_old_entries()
 
     def record_warning(self, message: str):
         """Record a connection pool warning."""
         with self.lock:
-            self.warnings.append({
-                'timestamp': now_utc(),
-                'message': message,
-            })
+            self.warnings.append(
+                {
+                    "timestamp": now_utc(),
+                    "message": message,
+                }
+            )
             self._cleanup_old_entries()
 
     def _cleanup_old_entries(self):
         """Remove entries older than the window period."""
         cutoff = now_utc() - timedelta(minutes=self.window_minutes)
-        self.errors = [e for e in self.errors if e['timestamp'] > cutoff]
-        self.warnings = [w for w in self.warnings if w['timestamp'] > cutoff]
+        self.errors = [e for e in self.errors if e["timestamp"] > cutoff]
+        self.warnings = [w for w in self.warnings if w["timestamp"] > cutoff]
 
     def get_summary(self) -> Dict:
         """Get a summary of recent errors and warnings."""
         with self.lock:
             return {
-                'window_minutes': self.window_minutes,
-                'recent_errors': len(self.errors),
-                'recent_warnings': len(self.warnings),
-                'latest_errors': self.errors[-5:],  # Last 5 errors
-                'latest_warnings': self.warnings[-5:],  # Last 5 warnings
+                "window_minutes": self.window_minutes,
+                "recent_errors": len(self.errors),
+                "recent_warnings": len(self.warnings),
+                "latest_errors": self.errors[-5:],  # Last 5 errors
+                "latest_warnings": self.warnings[-5:],  # Last 5 warnings
             }
 
 
@@ -83,21 +87,21 @@ def get_pool_health() -> Dict:
         health_status = assess_pool_health(stats)
 
         return {
-            'timestamp': now_utc().isoformat(),
-            'status': health_status['status'],
-            'message': health_status['message'],
-            'pool_stats': stats,
-            'metrics': metrics_summary,
-            'recommendations': health_status.get('recommendations', []),
+            "timestamp": now_utc().isoformat(),
+            "status": health_status["status"],
+            "message": health_status["message"],
+            "pool_stats": stats,
+            "metrics": metrics_summary,
+            "recommendations": health_status.get("recommendations", []),
         }
     except Exception as e:
         logger.error(f"Error getting pool health: {e}", exc_info=True)
         return {
-            'timestamp': now_utc().isoformat(),
-            'status': 'unknown',
-            'message': f"Could not assess pool health: {str(e)}",
-            'pool_stats': {},
-            'metrics': metrics.get_summary(),
+            "timestamp": now_utc().isoformat(),
+            "status": "unknown",
+            "message": f"Could not assess pool health: {str(e)}",
+            "pool_stats": {},
+            "metrics": metrics.get_summary(),
         }
 
 
@@ -114,54 +118,54 @@ def assess_pool_health(stats: Dict) -> Dict:
             value = stats.get(key, default)
             return value if isinstance(value, (int, float)) else default
 
-        checked_out = _num('checked_out', 0)
-        pool_size = _num('pool_size', 5)
-        overflow = _num('overflow', 0)
+        checked_out = _num("checked_out", 0)
+        pool_size = _num("pool_size", 5)
+        overflow = _num("overflow", 0)
 
         # Healthy: less than 80% utilization
         if checked_out < (pool_size * 0.8):
             return {
-                'status': 'healthy',
-                'message': f'Pool is healthy. {checked_out}/{pool_size} connections in use.',
+                "status": "healthy",
+                "message": f"Pool is healthy. {checked_out}/{pool_size} connections in use.",
             }
 
         # Warning: 80-95% utilization
         elif checked_out < (pool_size * 0.95):
             return {
-                'status': 'warning',
-                'message': f'Pool utilization is high. {checked_out}/{pool_size} connections in use.',
-                'recommendations': [
-                    'Monitor for connection leaks',
-                    'Consider increasing pool_size in database.py',
-                    'Review long-running database operations',
-                ]
+                "status": "warning",
+                "message": f"Pool utilization is high. {checked_out}/{pool_size} connections in use.",
+                "recommendations": [
+                    "Monitor for connection leaks",
+                    "Consider increasing pool_size in database.py",
+                    "Review long-running database operations",
+                ],
             }
 
         # Critical: >95% utilization or overflow connections
         else:
             recommendations = [
-                'Pool is near exhaustion!',
-                'Increase pool_size in database.py',
-                'Investigate connection leaks',
-                'Check for deadlocks or long-running queries',
-                'Consider implementing connection pooling middleware',
+                "Pool is near exhaustion!",
+                "Increase pool_size in database.py",
+                "Investigate connection leaks",
+                "Check for deadlocks or long-running queries",
+                "Consider implementing connection pooling middleware",
             ]
 
             if overflow > 0:
-                recommendations.insert(0, f'Overflow connections active: {overflow}')
+                recommendations.insert(0, f"Overflow connections active: {overflow}")
 
             return {
-                'status': 'critical',
-                'message': f'Pool exhaustion detected! {checked_out}/{pool_size} + {overflow} overflow connections.',
-                'recommendations': recommendations,
+                "status": "critical",
+                "message": f"Pool exhaustion detected! {checked_out}/{pool_size} + {overflow} overflow connections.",
+                "recommendations": recommendations,
             }
 
     except Exception as e:
         logger.warning(f"Error assessing pool health: {e}")
         return {
-            'status': 'unknown',
-            'message': 'Could not assess pool health',
-            'recommendations': ['Check pool statistics manually'],
+            "status": "unknown",
+            "message": "Could not assess pool health",
+            "recommendations": ["Check pool statistics manually"],
         }
 
 
@@ -178,19 +182,21 @@ async def monitor_pool_health(interval_seconds: int = 30):
     while True:
         try:
             health = get_pool_health()
-            status = health.get('status', 'unknown')
+            status = health.get("status", "unknown")
 
-            if status == 'healthy':
-                logger.debug(health.get('message', 'Pool is healthy'))
-            elif status == 'warning':
+            if status == "healthy":
+                logger.debug(health.get("message", "Pool is healthy"))
+            elif status == "warning":
                 logger.warning(f"Pool warning: {health.get('message', 'Unknown warning')}")
-                metrics.record_warning(health.get('message', 'High pool utilization'))
-            elif status == 'critical':
+                metrics.record_warning(health.get("message", "High pool utilization"))
+            elif status == "critical":
                 logger.error(f"Pool critical: {health.get('message', 'Pool exhaustion')}")
-                metrics.record_error('pool_exhaustion', health.get('message', 'Pool exhaustion detected'))
+                metrics.record_error(
+                    "pool_exhaustion", health.get("message", "Pool exhaustion detected")
+                )
 
                 # Log recommendations
-                for rec in health.get('recommendations', []):
+                for rec in health.get("recommendations", []):
                     logger.error(f"  - {rec}")
 
             await asyncio.sleep(interval_seconds)
@@ -234,13 +240,13 @@ class PoolHealthCheckThread(threading.Thread):
         while self.running:
             try:
                 health = get_pool_health()
-                status = health.get('status', 'unknown')
+                status = health.get("status", "unknown")
 
-                if status == 'critical':
+                if status == "critical":
                     logger.error(f"CRITICAL: {health.get('message')}")
-                    for rec in health.get('recommendations', []):
+                    for rec in health.get("recommendations", []):
                         logger.error(f"  - {rec}")
-                elif status == 'warning':
+                elif status == "warning":
                     logger.warning(f"WARNING: {health.get('message')}")
 
                 # Wait on the shared stop Event, so stop() wakes us immediately.

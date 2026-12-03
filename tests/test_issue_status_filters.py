@@ -125,7 +125,9 @@ class TestEscalatedFilter:
         """
         ward = hierarchy["ward"]
         _issue(db, ward=ward, reporter=citizen, status="in_progress", escalated=True, desc="both")
-        _issue(db, ward=ward, reporter=citizen, status="open", escalated=True, desc="escalated-open")
+        _issue(
+            db, ward=ward, reporter=citizen, status="open", escalated=True, desc="escalated-open"
+        )
         _issue(db, ward=ward, reporter=citizen, status="in_progress", desc="just-progress")
         db.commit()
 
@@ -171,7 +173,9 @@ class TestBlockedFilter:
     ):
         ward = hierarchy["ward"]
         _issue(db, ward=ward, reporter=citizen, blocked=True, escalated=False, desc="blocked-only")
-        _issue(db, ward=ward, reporter=citizen, blocked=False, escalated=True, desc="escalated-only")
+        _issue(
+            db, ward=ward, reporter=citizen, blocked=False, escalated=True, desc="escalated-only"
+        )
         _issue(db, ward=ward, reporter=citizen, blocked=True, escalated=True, desc="both")
         db.commit()
 
@@ -187,7 +191,5 @@ class TestBlockedFilter:
 
 class TestCitizensCannotUseThis:
     def test_citizen_is_refused(self, client, db, citizen):
-        r = client.get(
-            "/admin/issues", params={"is_escalated": True}, headers=auth_header(citizen)
-        )
+        r = client.get("/admin/issues", params={"is_escalated": True}, headers=auth_header(citizen))
         assert r.status_code == 403

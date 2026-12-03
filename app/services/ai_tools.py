@@ -60,9 +60,7 @@ def _scoped_issue_query(db: Session, user: User):
     if user.role == "citizen":
         return q.filter(Issue.reporter_id == user.id)
     if user.role == "worker":
-        return q.filter(
-            (Issue.assigned_worker_id == user.id) | (Issue.reporter_id == user.id)
-        )
+        return q.filter((Issue.assigned_worker_id == user.id) | (Issue.reporter_id == user.id))
     # Admin roles: same geographic scoping the REST endpoints use. For the
     # super-admin this is a no-op; for a scoped admin with no scope assigned it
     # returns nothing (deps.get_admin_scope_filter fails closed).
@@ -113,9 +111,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
     def issue_counts_by_status() -> str:
         """Count the civic issues visible to the current user, grouped by status."""
         sub = _scoped_issue_query(db, user).subquery()
-        rows = (
-            db.query(sub.c.status, func.count()).group_by(sub.c.status).all()
-        )
+        rows = db.query(sub.c.status, func.count()).group_by(sub.c.status).all()
         if not rows:
             return "No issues in scope."
         return "\n".join(f"{s}: {n}" for s, n in rows)
@@ -148,19 +144,13 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
         # in listings resolve. Still runs inside the scoped query, so this cannot
         # reach an issue the user is not allowed to see.
         issue = (
-            _scoped_issue_query(db, user)
-            .filter(cast(Issue.id, String).like(f"{prefix}%"))
-            .first()
+            _scoped_issue_query(db, user).filter(cast(Issue.id, String).like(f"{prefix}%")).first()
         )
         if not issue:
             return "No such issue, or it is outside what you can access."
 
-        resolved = (
-            f"{issue.resolved_at:%d %b %Y %H:%M}" if issue.resolved_at else "not yet"
-        )
-        escalated = (
-            f"yes, level {issue.escalation_level}" if issue.is_escalated else "no"
-        )
+        resolved = f"{issue.resolved_at:%d %b %Y %H:%M}" if issue.resolved_at else "not yet"
+        escalated = f"yes, level {issue.escalation_level}" if issue.is_escalated else "no"
         return (
             f"ID: {issue.id}\n"
             f"Type: {issue.issue_type}\n"
@@ -207,9 +197,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
         )
         if not rows:
             return "No point activity yet."
-        return "\n".join(
-            f"{t.created_at:%d %b %Y}: {t.points:+d} ({t.event_type})" for t in rows
-        )
+        return "\n".join(f"{t.created_at:%d %b %Y}: {t.points:+d} ({t.event_type})" for t in rows)
 
     @tool
     def my_announcements(limit: int = 5) -> str:
@@ -254,9 +242,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
         )
         if not rows:
             return "No shifts configured."
-        return "\n".join(
-            f"{days[s.day_of_week]}: {s.start_time}–{s.end_time}" for s in rows
-        )
+        return "\n".join(f"{days[s.day_of_week]}: {s.start_time}–{s.end_time}" for s in rows)
 
     @tool
     def team_workload() -> str:

@@ -119,7 +119,9 @@ def mark_all_read(
         )
         db.commit()
     except Exception as e:
-        logger.error(f"Error marking all notifications read for user {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error marking all notifications read for user {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to mark notifications as read.",
@@ -146,10 +148,14 @@ def mark_one_read(
         401: Not authenticated.
     """
     try:
-        notif = db.query(Notification).filter(
-            Notification.id == notification_id,
-            Notification.user_id == current_user.id,
-        ).first()
+        notif = (
+            db.query(Notification)
+            .filter(
+                Notification.id == notification_id,
+                Notification.user_id == current_user.id,
+            )
+            .first()
+        )
         if notif:
             notif.is_read = True
             db.commit()
@@ -179,10 +185,14 @@ def delete_notification(
         404: Notification not found (wrong ID or belongs to another user).
     """
     try:
-        deleted = db.query(Notification).filter(
-            Notification.id == notification_id,
-            Notification.user_id == current_user.id,
-        ).delete()
+        deleted = (
+            db.query(Notification)
+            .filter(
+                Notification.id == notification_id,
+                Notification.user_id == current_user.id,
+            )
+            .delete()
+        )
         db.commit()
     except Exception as e:
         logger.error(f"Error deleting notification {notification_id}: {e}", exc_info=True)
@@ -210,12 +220,12 @@ def delete_all_notifications(
         401: Not authenticated.
     """
     try:
-        count = db.query(Notification).filter(
-            Notification.user_id == current_user.id
-        ).delete()
+        count = db.query(Notification).filter(Notification.user_id == current_user.id).delete()
         db.commit()
     except Exception as e:
-        logger.error(f"Error deleting all notifications for user {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error deleting all notifications for user {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to delete notifications.",
@@ -242,13 +252,20 @@ def get_notification_count(
         401: Not authenticated.
     """
     from sqlalchemy import case
+
     try:
-        total, unread = db.query(
-            func.count(Notification.id),
-            func.sum(case((Notification.is_read == False, 1), else_=0)),
-        ).filter(Notification.user_id == current_user.id).first()
+        total, unread = (
+            db.query(
+                func.count(Notification.id),
+                func.sum(case((Notification.is_read == False, 1), else_=0)),
+            )
+            .filter(Notification.user_id == current_user.id)
+            .first()
+        )
     except Exception as e:
-        logger.error(f"Error fetching notification count for user {current_user.id}: {e}", exc_info=True)
+        logger.error(
+            f"Error fetching notification count for user {current_user.id}: {e}", exc_info=True
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to fetch notification count.",

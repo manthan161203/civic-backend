@@ -39,7 +39,7 @@ def send_admin_message(
 ) -> AdminMessage:
     """
     Send a message from one admin to another.
-    
+
     Args:
         sender: Admin sending the message
         receiver_id: ID of receiving admin
@@ -50,13 +50,13 @@ def send_admin_message(
         related_resource_id: ID of related resource
         is_urgent: "normal", "urgent", or "critical"
         db: Database session
-    
+
     Returns:
         Created AdminMessage
     """
     if not db:
         raise ValueError("Database session required")
-    
+
     message = AdminMessage(
         id=uuid.uuid4(),
         sender_id=sender.id,
@@ -68,17 +68,16 @@ def send_admin_message(
         related_resource_id=related_resource_id,
         is_urgent=is_urgent,
     )
-    
+
     db.add(message)
     db.commit()
     db.refresh(message)
-    
+
     logger.info(
-        f"Admin message sent: {sender.id} → {receiver_id}. "
-        f"Subject: {subject}. Urgent: {is_urgent}",
-        extra={"audit": True}
+        f"Admin message sent: {sender.id} → {receiver_id}. Subject: {subject}. Urgent: {is_urgent}",
+        extra={"audit": True},
     )
-    
+
     return message
 
 
@@ -92,7 +91,7 @@ def get_inbox(
     """Get messages for an admin (inbox)."""
     if not db:
         return []
-    
+
     # joinedload: the route renders m.sender.name for every row, which without
     # this issues one SELECT per message.
     query = (
@@ -102,7 +101,7 @@ def get_inbox(
     )
     if unread_only:
         query = query.filter(AdminMessage.is_read.is_(None))
-    
+
     query = query.order_by(AdminMessage.created_at.desc())
     # Paginate in SQL. The caller used to fetch every message the admin had ever
     # received and slice the list in Python.
@@ -122,7 +121,7 @@ def get_sent_messages(
     """Get messages sent by an admin (sent items)."""
     if not db:
         return []
-    
+
     query = (
         db.query(AdminMessage)
         .options(joinedload(AdminMessage.sender), joinedload(AdminMessage.receiver))
@@ -138,9 +137,7 @@ def get_sent_messages(
 
 def count_inbox(admin_id: uuid.UUID, db: Session, unread_only: bool = False) -> int:
     """Count an admin's received messages, for pagination totals."""
-    query = db.query(func.count(AdminMessage.id)).filter(
-        AdminMessage.receiver_id == admin_id
-    )
+    query = db.query(func.count(AdminMessage.id)).filter(AdminMessage.receiver_id == admin_id)
     if unread_only:
         query = query.filter(AdminMessage.is_read.is_(None))
     return query.scalar() or 0
@@ -149,9 +146,7 @@ def count_inbox(admin_id: uuid.UUID, db: Session, unread_only: bool = False) -> 
 def count_sent(admin_id: uuid.UUID, db: Session) -> int:
     """Count an admin's sent messages, for pagination totals."""
     return (
-        db.query(func.count(AdminMessage.id))
-        .filter(AdminMessage.sender_id == admin_id)
-        .scalar()
+        db.query(func.count(AdminMessage.id)).filter(AdminMessage.sender_id == admin_id).scalar()
         or 0
     )
 
@@ -160,13 +155,13 @@ def mark_read(message_id: uuid.UUID, db: Optional[Session] = None) -> AdminMessa
     """Mark a message as read."""
     if not db:
         raise ValueError("Database session required")
-    
+
     message = db.query(AdminMessage).filter(AdminMessage.id == message_id).first()
     if message:
         message.is_read = now_utc()
         db.commit()
         db.refresh(message)
-    
+
     return message
 
 
@@ -174,12 +169,9 @@ def get_unread_count(admin_id: uuid.UUID, db: Optional[Session] = None) -> int:
     """Get count of unread messages for an admin."""
     if not db:
         return 0
-    
+
     return (
         db.query(AdminMessage)
-        .filter(
-            AdminMessage.receiver_id == admin_id,
-            AdminMessage.is_read.is_(None)
-        )
+        .filter(AdminMessage.receiver_id == admin_id, AdminMessage.is_read.is_(None))
         .count()
     )

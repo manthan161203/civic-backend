@@ -39,13 +39,17 @@ class CreateWorker(BaseModel):
     """
 
     phone: str = Field(..., description="Worker's phone number (must be unique)")
-    email: str = Field(..., description="Worker's email address (must be unique, used for invitation)")
+    email: str = Field(
+        ..., description="Worker's email address (must be unique, used for invitation)"
+    )
     name: Optional[str] = Field(None, description="Worker's display name")
     ward: Optional[str] = Field(None, description="Ward name string (legacy, for display)")
     ward_id: Optional[UUID] = Field(None, description="Structured ward UUID (from /locations)")
     taluka_id: Optional[UUID] = Field(None, description="Taluka UUID (auto-set for ward_admin)")
     district_id: Optional[UUID] = Field(None, description="District UUID")
-    department: Optional[str] = Field(None, description="water | roads | electricity | sanitation | parks | other")
+    department: Optional[str] = Field(
+        None, description="water | roads | electricity | sanitation | parks | other"
+    )
 
 
 class WorkerInvitationResult(BaseModel):
@@ -87,7 +91,9 @@ class UpdateWorker(BaseModel):
     phone: Optional[str] = Field(None, description="New phone number (must be unique if changed)")
     ward: Optional[str] = Field(None, description="New ward assignment (legacy)")
     ward_id: Optional[UUID] = Field(None, description="New ward UUID")
-    department: Optional[str] = Field(None, description="water | roads | electricity | sanitation | parks | other")
+    department: Optional[str] = Field(
+        None, description="water | roads | electricity | sanitation | parks | other"
+    )
     is_active: Optional[bool] = Field(None, description="true = active, false = deactivated")
 
 
@@ -103,7 +109,6 @@ class UpdateSubAdmin(BaseModel):
     ward_id: Optional[UUID] = Field(None, description="New ward UUID")
     taluka_id: Optional[UUID] = Field(None, description="New taluka UUID")
     district_id: Optional[UUID] = Field(None, description="New district UUID")
-
 
 
 class DashboardStats(BaseModel):
@@ -124,15 +129,18 @@ class DashboardStats(BaseModel):
     total_in_progress: int
     total_resolved_today: int
     total_issues: int
-    avg_resolution_hours: Optional[float] = Field(None, description="Average resolution time in hours")
+    avg_resolution_hours: Optional[float] = Field(
+        None, description="Average resolution time in hours"
+    )
     total_workers_online: int
 
 
 # ── Geofence Schemas ──────────────────────────────────────────────────────────
 
+
 class CreateGeofenceRequest(BaseModel):
     """Request body for ``POST /admin/geofences``.
-    
+
     FIX HIGH PRIORITY BUG #12 & MEDIUM PRIORITY BUG #4: Comprehensive geofence validation
     - Validates coordinate ranges
     - Enforces radius limits (0.1 km to 100 km)
@@ -142,7 +150,12 @@ class CreateGeofenceRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=255, description="Zone name")
     latitude: float = Field(..., ge=-90, le=90, description="Latitude (-90 to 90)")
     longitude: float = Field(..., ge=-180, le=180, description="Longitude (-180 to 180)")
-    radius_km: float = Field(..., gt=0, le=MAX_GEOFENCE_RADIUS_KM, description=f"Radius in km (0.1 to {MAX_GEOFENCE_RADIUS_KM:g})")
+    radius_km: float = Field(
+        ...,
+        gt=0,
+        le=MAX_GEOFENCE_RADIUS_KM,
+        description=f"Radius in km (0.1 to {MAX_GEOFENCE_RADIUS_KM:g})",
+    )
 
     # Jurisdiction. Honoured only for a super-admin: a scoped admin always gets
     # their own scope, whatever they send here, so the field cannot be used to
@@ -152,46 +165,51 @@ class CreateGeofenceRequest(BaseModel):
     taluka_id: Optional[UUID] = Field(None, description="Owning taluka (super-admin only)")
     district_id: Optional[UUID] = Field(None, description="Owning district (super-admin only)")
 
-    @validator('name')
+    @validator("name")
     def name_not_blank(cls, v):
         if not v or not v.strip():
-            raise ValueError('name cannot be empty or whitespace')
+            raise ValueError("name cannot be empty or whitespace")
         return v.strip()
-    
-    @validator('radius_km')
+
+    @validator("radius_km")
     def radius_valid(cls, v):
         # Enforce practical limits (100m minimum, 100km maximum)
         if v < 0.1:
-            raise ValueError('radius_km must be at least 0.1 km (100 meters)')
+            raise ValueError("radius_km must be at least 0.1 km (100 meters)")
         if v > MAX_GEOFENCE_RADIUS_KM:
-            raise ValueError(f'radius_km must not exceed {MAX_GEOFENCE_RADIUS_KM:g} km')
+            raise ValueError(f"radius_km must not exceed {MAX_GEOFENCE_RADIUS_KM:g} km")
         return v
 
 
 class UpdateGeofenceRequest(BaseModel):
     """Request body for ``PATCH /admin/geofences/{id}`` (all fields optional).
-    
+
     FIX HIGH PRIORITY BUG #12: Geofence validation with radius limits
     """
 
     name: Optional[str] = Field(None, min_length=1, max_length=255, description="Zone name")
     latitude: Optional[float] = Field(None, ge=-90, le=90, description="Latitude (-90 to 90)")
     longitude: Optional[float] = Field(None, ge=-180, le=180, description="Longitude (-180 to 180)")
-    radius_km: Optional[float] = Field(None, gt=0, le=MAX_GEOFENCE_RADIUS_KM, description=f"Radius in km (0.1 to {MAX_GEOFENCE_RADIUS_KM:g})")
+    radius_km: Optional[float] = Field(
+        None,
+        gt=0,
+        le=MAX_GEOFENCE_RADIUS_KM,
+        description=f"Radius in km (0.1 to {MAX_GEOFENCE_RADIUS_KM:g})",
+    )
 
-    @validator('name')
+    @validator("name")
     def name_not_blank(cls, v):
         if v is not None and (not v or not v.strip()):
-            raise ValueError('name cannot be empty or whitespace')
+            raise ValueError("name cannot be empty or whitespace")
         return v.strip() if v else None
-    
-    @validator('radius_km')
+
+    @validator("radius_km")
     def radius_valid(cls, v):
         if v is not None:
             if v < 0.1:
-                raise ValueError('radius_km must be at least 0.1 km (100 meters)')
+                raise ValueError("radius_km must be at least 0.1 km (100 meters)")
             if v > MAX_GEOFENCE_RADIUS_KM:
-                raise ValueError(f'radius_km must not exceed {MAX_GEOFENCE_RADIUS_KM:g} km')
+                raise ValueError(f"radius_km must not exceed {MAX_GEOFENCE_RADIUS_KM:g} km")
         return v
 
 
@@ -203,7 +221,9 @@ class GeofenceResponse(BaseModel):
     latitude: float = Field(..., description="Latitude")
     longitude: float = Field(..., description="Longitude")
     radius_km: float = Field(..., description="Radius in kilometers")
-    created_by_name: Optional[str] = Field(None, description="Name of admin who created this geofence")
+    created_by_name: Optional[str] = Field(
+        None, description="Name of admin who created this geofence"
+    )
     created_at: datetime = Field(..., description="Creation timestamp")
     # All three null means state-level — manageable only by a super-admin. The
     # console needs these to show which zones a scoped admin can actually edit.

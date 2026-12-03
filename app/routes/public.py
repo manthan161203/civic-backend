@@ -51,8 +51,8 @@ def ward_health_leaderboard(
                 func.count(Issue.id).label("total"),
                 func.count(Issue.resolved_at).label("resolved"),
                 func.avg(
-                    func.extract("epoch", Issue.resolved_at) -
-                    func.extract("epoch", Issue.created_at)
+                    func.extract("epoch", Issue.resolved_at)
+                    - func.extract("epoch", Issue.created_at)
                 ).label("avg_resolve_secs"),
                 func.avg(Issue.citizen_rating).label("avg_rating"),
             )
@@ -75,30 +75,32 @@ def ward_health_leaderboard(
 
             # Speed score: <24 h = 100, >168 h = 0, linear between
             avg_hrs = (row.avg_resolve_secs or 0) / 3600
-            speed_score = max(0, min(100, 100 - ((avg_hrs - 24) / (168 - 24)) * 100)) if avg_hrs > 0 else 50
+            speed_score = (
+                max(0, min(100, 100 - ((avg_hrs - 24) / (168 - 24)) * 100)) if avg_hrs > 0 else 50
+            )
 
             # Rating score: maps 1-5 stars → 0-100
             avg_rating = row.avg_rating or 3.0
             rating_score = ((avg_rating - 1) / 4) * 100
 
             composite = round(
-                resolution_rate * 0.40 +
-                speed_score * 0.30 +
-                rating_score * 0.30,
+                resolution_rate * 0.40 + speed_score * 0.30 + rating_score * 0.30,
                 1,
             )
 
-            entries.append({
-                "ward": row.ward,
-                "score": composite,
-                "total_issues": total,
-                "resolved_issues": resolved,
-                "resolution_rate": round(resolution_rate, 1),
-                "avg_resolve_hours": round(avg_hrs, 1),
-                "speed_score": round(speed_score, 1),
-                "avg_rating": round(float(avg_rating), 2),
-                "rating_score": round(rating_score, 1),
-            })
+            entries.append(
+                {
+                    "ward": row.ward,
+                    "score": composite,
+                    "total_issues": total,
+                    "resolved_issues": resolved,
+                    "resolution_rate": round(resolution_rate, 1),
+                    "avg_resolve_hours": round(avg_hrs, 1),
+                    "speed_score": round(speed_score, 1),
+                    "avg_rating": round(float(avg_rating), 2),
+                    "rating_score": round(rating_score, 1),
+                }
+            )
 
         # Sort by composite score descending
         entries.sort(key=lambda x: x["score"], reverse=True)
@@ -120,6 +122,7 @@ def ward_health_leaderboard(
 
 class PublicIssueMarker(BaseModel):
     """Anonymized issue marker for the public map."""
+
     id: str
     issue_type: str
     custom_issue_type_label: Optional[str] = None
@@ -175,18 +178,20 @@ def public_issue_map(
 
         markers = []
         for issue in issues:
-            markers.append(PublicIssueMarker(
-                id=str(issue.id)[:8],  # short ID only — no full UUID exposed
-                issue_type=issue.issue_type,
-                custom_issue_type_label=issue.custom_issue_type_label,
-                severity=issue.severity,
-                status=issue.status,
-                latitude=issue.latitude,
-                longitude=issue.longitude,
-                ward=issue.ward,
-                upvote_count=issue.upvote_count,
-                created_at=issue.created_at,
-            ))
+            markers.append(
+                PublicIssueMarker(
+                    id=str(issue.id)[:8],  # short ID only — no full UUID exposed
+                    issue_type=issue.issue_type,
+                    custom_issue_type_label=issue.custom_issue_type_label,
+                    severity=issue.severity,
+                    status=issue.status,
+                    latitude=issue.latitude,
+                    longitude=issue.longitude,
+                    ward=issue.ward,
+                    upvote_count=issue.upvote_count,
+                    created_at=issue.created_at,
+                )
+            )
 
         logger.info(f"Public map served: {len(markers)} markers")
         return markers

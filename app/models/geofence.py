@@ -23,11 +23,11 @@ class Geofence(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(String(255), nullable=False)
-    
+
     # Center coordinates
     latitude = Column(Float, nullable=False)  # Range: -90 to 90
     longitude = Column(Float, nullable=False)  # Range: -180 to 180
-    
+
     # Radius in kilometers
     radius_km = Column(Float, nullable=False)  # Must be > 0
 
@@ -54,7 +54,10 @@ class Geofence(Base):
         UUID(as_uuid=True), ForeignKey("talukas.id", ondelete="SET NULL"), nullable=True, index=True
     )
     district_id = Column(
-        UUID(as_uuid=True), ForeignKey("districts.id", ondelete="SET NULL"), nullable=True, index=True
+        UUID(as_uuid=True),
+        ForeignKey("districts.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
     )
 
     # Audit fields
@@ -66,8 +69,12 @@ class Geofence(Base):
         nullable=True,
         index=True,
     )
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
-    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
-    
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    updated_at = Column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
     # Relationships
     created_by = relationship("User")
