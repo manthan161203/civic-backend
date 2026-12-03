@@ -34,7 +34,6 @@ their shift for today. Workers outside their shift window are deprioritized
 (still used as final fallback if no one else available).
 """
 
-import math
 import uuid
 from datetime import datetime
 from typing import Optional, List
@@ -44,6 +43,7 @@ from sqlalchemy import func
 
 from app.core.time import now_local
 from app.core.logger import get_logger
+from app.utils.geo_math import haversine_km
 
 logger = get_logger("geo")
 
@@ -278,11 +278,11 @@ def _select_best(
         best = min(
             with_gps,
             key=lambda w: _composite_score(
-                _haversine_km(lat, lng, w.latitude, w.longitude),
+                haversine_km(lat, lng, w.latitude, w.longitude),
                 task_counts.get(str(w.id), 0),
             ),
         )
-        dist = round(_haversine_km(lat, lng, best.latitude, best.longitude), 2)
+        dist = round(haversine_km(lat, lng, best.latitude, best.longitude), 2)
         tasks = task_counts.get(str(best.id), 0)
         score = round(_composite_score(dist, tasks), 2)
         logger.info(
@@ -339,13 +339,3 @@ def _split_by_shift(candidates: list, now: datetime, db: Session):
             out_of_shift.append(worker)
 
     return in_shift, out_of_shift
-
-
-def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Calculate the great-circle distance between two GPS points in kilometers."""
-    R = 6371.0
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlam = math.radians(lng2 - lng1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))

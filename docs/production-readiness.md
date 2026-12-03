@@ -98,7 +98,7 @@ Each fix ships with a test that fails before it and passes after it.
       `app/api/v1/router.py` skeleton.
 - [ ] Move the jobs from `app/main.py` into `app/jobs/` (one file per job plus `job_runner.py`).
       Update the Dockerfile, compose, `run.py` and the tests that import `app.main.run_*`.
-- [ ] `app/utils/geo_math.py` replaces the 7 haversine copies and 3 bounding-box approximations.
+- [x] `app/utils/geo_math.py` replaces the 7 haversine copies and 3 bounding-box approximations.
 - [ ] Async test infrastructure in `tests/support/`: pytest-asyncio, `httpx.AsyncClient`, SAVEPOINT
       isolation.
 
@@ -132,6 +132,7 @@ Each PR contains:
       `X-Request-ID`, add CORS headers to 413 and 429 responses.
 - [ ] Indexes on `issues(latitude, longitude)` and `parent_issue_id`; SOS broadcast as a bounded
       SQL query; advisory lock on `/setup/admin`.
+      The SOS part is done (bounding box in SQL, `refactor/geo-math`); the indexes are not.
 - [ ] Cookie-based tokens for the admin console (designed together with the frontend).
 - [ ] Remove unused dependencies after checking imports (`langchain-community`,
       `langchain-classic`, `tenacity`, `orjson`, ...).

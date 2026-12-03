@@ -23,7 +23,6 @@ queries under the caller's own scope — see :mod:`app.services.ai_tools`.
 """
 
 import json
-import math
 from datetime import timedelta
 from typing import Optional
 
@@ -38,6 +37,7 @@ from app.core.config import settings
 from app.core.logger import get_logger
 from app.core.prompts import CHATBOT_SYSTEM_PROMPT, CLASSIFY_ISSUE_PROMPT, VERIFY_RESOLUTION_PROMPT
 from app.services.ai_tools import build_tools
+from app.utils.geo_math import haversine_meters
 
 logger = get_logger("ai")
 
@@ -311,7 +311,7 @@ def check_duplicate(issue_type: str, lat: float, lng: float, db) -> Optional[obj
         )
 
         for issue in candidates:
-            if _haversine_meters(lat, lng, issue.latitude, issue.longitude) <= 50:
+            if haversine_meters(lat, lng, issue.latitude, issue.longitude) <= 50:
                 logger.info(f"Duplicate detected: new issue near existing issue {issue.id}")
                 return issue
     except Exception as e:
@@ -483,21 +483,3 @@ def chat_response(user_message: str, issue_context: str = "", db=None) -> str:
     except Exception as e:
         logger.error(f"Chatbot AI error: {e}", exc_info=True)
         return "Sorry, I could not process your request right now. Please try again."
-
-
-def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Calculate the great-circle distance between two GPS points in meters.
-
-    Args:
-        lat1, lng1: Coordinates of the first point.
-        lat2, lng2: Coordinates of the second point.
-
-    Returns:
-        Distance in meters.
-    """
-    R = 6_371_000
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlam = math.radians(lng2 - lng1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))

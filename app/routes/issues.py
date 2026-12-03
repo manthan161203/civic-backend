@@ -63,8 +63,12 @@ from app.services.utils import (
     validate_issue_status_filter,
 )
 from app.services.issue_access import get_readable_issue_or_404
+from app.utils.geo_math import bounding_box, haversine_km
 
 logger = get_logger("issues")
+
+# Citizens this close to an SOS report are alerted.
+SOS_RADIUS_KM = 0.5
 
 router = APIRouter(prefix="/issues", tags=["Issues"])
 
@@ -401,30 +405,28 @@ async def create_issue(
         # Check sos_radius_notified flag to prevent duplicate broadcasts
         if body.is_sos and not issue.sos_radius_notified:
             try:
-                # Notify citizens within 500m radius
-                from math import radians, cos, sin, asin, sqrt
-
-                def haversine(lat1, lon1, lat2, lon2):
-                    """Calculate distance between two points in km."""
-                    lon1, lat1, lon2, lat2 = map(radians, [lon1, lat1, lon2, lat2])
-                    dlon = lon2 - lon1
-                    dlat = lat2 - lat1
-                    a = sin(dlat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
-                    c = 2 * asin(sqrt(a))
-                    r = 6371  # Radius of earth in kilometers
-                    return c * r
-
+                # Notify citizens within 500m radius. The bounding box keeps the
+                # query to the neighbourhood; it used to load every citizen in
+                # the state and measure each one in Python.
+                box = bounding_box(issue.latitude, issue.longitude, SOS_RADIUS_KM)
                 nearby_citizens = (
-                    db.query(User).filter(User.role == "citizen", User.is_active == True).all()
+                    db.query(User)
+                    .filter(
+                        User.role == "citizen",
+                        User.is_active == True,
+                        User.latitude.between(box.min_latitude, box.max_latitude),
+                        User.longitude.between(box.min_longitude, box.max_longitude),
+                    )
+                    .all()
                 )
 
                 notified = 0
                 for citizen in nearby_citizens:
                     if citizen.latitude and citizen.longitude:
-                        dist = haversine(
+                        dist = haversine_km(
                             issue.latitude, issue.longitude, citizen.latitude, citizen.longitude
                         )
-                        if dist <= 0.5:  # 500m
+                        if dist <= SOS_RADIUS_KM:
                             try:
                                 notify(
                                     db=db,
@@ -844,33 +846,23 @@ def get_nearby_issues(
     Raises:
         401: Not authenticated.
     """
-    import math
-
     try:
         # Pre-filter with a bounding box in SQL to avoid full table scan in Python
-        lat_delta = radius_km / 111.0
-        lng_delta = radius_km / (111.0 * math.cos(math.radians(lat)))
-
+        box = bounding_box(lat, lng, radius_km)
         candidates = (
             db.query(Issue)
             .filter(
                 Issue.status != "closed",
                 Issue.is_deleted == False,
-                Issue.latitude.between(lat - lat_delta, lat + lat_delta),
-                Issue.longitude.between(lng - lng_delta, lng + lng_delta),
+                Issue.latitude.between(box.min_latitude, box.max_latitude),
+                Issue.longitude.between(box.min_longitude, box.max_longitude),
             )
             .all()
         )
-        R = 6371  # km
 
         nearby = []
         for issue in candidates:
-            phi1, phi2 = math.radians(lat), math.radians(issue.latitude)
-            dphi = math.radians(issue.latitude - lat)
-            dlam = math.radians(issue.longitude - lng)
-            a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
-            dist = R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-            if dist <= radius_km:
+            if haversine_km(lat, lng, issue.latitude, issue.longitude) <= radius_km:
                 if issue_type is None or issue.issue_type == issue_type:
                     nearby.append(issue)
     except Exception as e:

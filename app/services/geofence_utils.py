@@ -9,43 +9,10 @@ MEDIUM PRIORITY BUG FIX #4: Geofence intersection validation
 
 import math
 
+from app.utils.geo_math import haversine_km
+
 # The one geofence size limit. Everything else derives from it.
 MAX_GEOFENCE_RADIUS_KM = 50.0
-
-
-EARTH_RADIUS_KM = 6371  # Earth's radius in kilometers
-
-
-def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """
-    Calculate distance between two geographic points using Haversine formula.
-
-    Args:
-        lat1, lon1: First point latitude/longitude (degrees)
-        lat2, lon2: Second point latitude/longitude (degrees)
-
-    Returns:
-        Distance in kilometers
-
-    Example:
-        >>> haversine_distance(
-        ...     37.7749, -122.4194,  # San Francisco
-        ...     37.3382, -121.8863   # San Jose
-        ... )
-        56.1  # approximately 56.1 km
-    """
-    lat1_rad = math.radians(lat1)
-    lon1_rad = math.radians(lon1)
-    lat2_rad = math.radians(lat2)
-    lon2_rad = math.radians(lon2)
-
-    dlat = lat2_rad - lat1_rad
-    dlon = lon2_rad - lon1_rad
-
-    a = math.sin(dlat / 2) ** 2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlon / 2) ** 2
-    c = 2 * math.asin(math.sqrt(a))
-
-    return EARTH_RADIUS_KM * c
 
 
 def check_geofences_intersect(
@@ -73,7 +40,7 @@ def check_geofences_intersect(
         ... )
         False  # Too far apart
     """
-    distance = haversine_distance(lat1, lon1, lat2, lon2)
+    distance = haversine_km(lat1, lon1, lat2, lon2)
     return distance < (radius1_km + radius2_km)
 
 
@@ -186,7 +153,7 @@ def point_in_geofence(
         ... )
         True
     """
-    distance = haversine_distance(point_lat, point_lon, geofence_lat, geofence_lon)
+    distance = haversine_km(point_lat, point_lon, geofence_lat, geofence_lon)
     return distance <= geofence_radius_km
 
 

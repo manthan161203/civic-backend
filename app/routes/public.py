@@ -18,6 +18,7 @@ from app.core.logger import get_logger
 from app.database import get_db
 from app.models.issue import Issue
 from app.services.utils import validate_issue_status_filter
+from app.utils.geo_math import bounding_box
 
 logger = get_logger("public")
 
@@ -154,7 +155,6 @@ def public_issue_map(
     Returns:
         List of anonymized issue markers with location, type, severity, and status.
     """
-    import math
 
     # Before the try: its `except Exception` would turn the 422 into a 500.
     validate_issue_status_filter(status_filter)
@@ -166,11 +166,10 @@ def public_issue_map(
         )
 
         if lat is not None and lng is not None:
-            lat_delta = radius_km / 111.0
-            lng_delta = radius_km / (111.0 * max(math.cos(math.radians(lat)), 0.01))
+            box = bounding_box(lat, lng, radius_km)
             query = query.filter(
-                Issue.latitude.between(lat - lat_delta, lat + lat_delta),
-                Issue.longitude.between(lng - lng_delta, lng + lng_delta),
+                Issue.latitude.between(box.min_latitude, box.max_latitude),
+                Issue.longitude.between(box.min_longitude, box.max_longitude),
             )
 
         if issue_type:
