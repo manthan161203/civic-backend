@@ -78,7 +78,7 @@ Each fix ships with a test that fails before it and passes after it.
   - attempt counter with lockout
   - atomic consumption
   - rate-limit `/auth/phone/change/verify`, and revoke tokens on a phone change
-- [ ] Uploads:
+- [x] Uploads (auth on `/uploads` moved to P5, decided 2026-12-03: signed URLs):
   - check magic bytes with `filetype`
   - cap the size while streaming instead of trusting `Content-Length`
   - align the transcribe limit with `MAX_BODY_SIZE`

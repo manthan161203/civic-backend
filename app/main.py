@@ -31,36 +31,71 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.middleware.base import BaseHTTPMiddleware
 
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 
 # FIX MEDIUM PRIORITY BUG #6: Request size limit middleware
-class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
-    """Middleware to limit request body size.
+class _BodyTooLarge(Exception):
+    """Raised inside the wrapped ``receive`` once the body passes the limit."""
 
-    Prevents DoS attacks via large payloads.
-    Default limit: 10 MB
+
+class RequestSizeLimitMiddleware:
+    """Refuse request bodies larger than ``max_body_size`` with a 413.
+
+    A plain ASGI middleware rather than ``BaseHTTPMiddleware``, because the
+    limit has to hold while the body streams in. The previous version only read
+    the ``Content-Length`` header, so a chunked upload that sent no length (or a
+    false one) was read into memory in full whatever its size.
     """
 
-    def __init__(self, app, max_body_size: int = 10 * 1024 * 1024):  # 10 MB default
-        super().__init__(app)
+    def __init__(self, app, max_body_size: int = 10 * 1024 * 1024):
+        self.app = app
         self.max_body_size = max_body_size
 
-    async def dispatch(self, request: Request, call_next):
-        if request.method in ["POST", "PUT", "PATCH"]:
-            if "content-length" in request.headers:
-                content_length = int(request.headers["content-length"])
-                if content_length > self.max_body_size:
-                    return JSONResponse(
-                        status_code=413,
-                        content={
-                            "detail": f"Request body too large (max {self.max_body_size // (1024 * 1024)} MB)"
-                        },
-                    )
-        return await call_next(request)
+    def _too_large_response(self) -> JSONResponse:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "detail": f"Request body too large (max {self.max_body_size // (1024 * 1024)} MB)"
+            },
+        )
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
+            await self.app(scope, receive, send)
+            return
+
+        declared_length = dict(scope.get("headers") or []).get(b"content-length")
+        if declared_length is not None and declared_length.isdigit():
+            if int(declared_length) > self.max_body_size:
+                await self._too_large_response()(scope, receive, send)
+                return
+
+        received_bytes = 0
+        response_started = False
+
+        async def counting_receive():
+            nonlocal received_bytes
+            message = await receive()
+            if message["type"] == "http.request":
+                received_bytes += len(message.get("body", b""))
+                if received_bytes > self.max_body_size:
+                    raise _BodyTooLarge()
+            return message
+
+        async def tracking_send(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counting_receive, tracking_send)
+        except _BodyTooLarge:
+            if not response_started:
+                await self._too_large_response()(scope, receive, send)
 
 
 from app.core.time import now_utc

@@ -23,7 +23,8 @@ import cloudinary
 import cloudinary.uploader
 
 from app.core.config import settings
-from app.core.exceptions import ExternalServiceError
+from app.core.constants import MAX_PHOTO_SIZE_BYTES
+from app.core.exceptions import ExternalServiceError, ValidationError
 from app.core.logger import get_logger
 
 logger = get_logger("storage")
@@ -73,6 +74,27 @@ def upload_image(
     return _save_locally(file_bytes, filename, user_id, issue_id)
 
 
+# Leading bytes of every image format the app accepts. The declared
+# Content-Type and the file extension come from the client and prove nothing;
+# these do.
+_IMAGE_SIGNATURES = (
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+
+
+def detect_image_type(file_bytes: bytes) -> Optional[str]:
+    """Return the image MIME type the bytes really are, or None for anything else."""
+    for signature, mime_type in _IMAGE_SIGNATURES:
+        if file_bytes.startswith(signature):
+            return mime_type
+    if file_bytes[:4] == b"RIFF" and file_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 def upload_image_or_raise(
     file_bytes: bytes,
     filename: str,
@@ -98,8 +120,17 @@ def upload_image_or_raise(
         Public URL of the uploaded image.
 
     Raises:
+        ValidationError: 422, when the bytes are not a JPEG, PNG, WebP or GIF
+            image or exceed ``MAX_PHOTO_SIZE_BYTES``. Every upload path goes
+            through here, so this is the one place that check lives.
         ExternalServiceError: 503, when the storage backend returned no URL.
     """
+    if len(file_bytes) > MAX_PHOTO_SIZE_BYTES:
+        raise ValidationError(
+            "photo", f"must be at most {MAX_PHOTO_SIZE_BYTES // (1024 * 1024)} MB"
+        )
+    if detect_image_type(file_bytes) is None:
+        raise ValidationError("photo", "is not a JPEG, PNG, WebP or GIF image")
     url = upload_image(file_bytes, filename, user_id=user_id, issue_id=issue_id)
     if not url:
         raise ExternalServiceError(

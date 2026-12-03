@@ -647,8 +647,10 @@ async def upload_photos(
                         },
                     )
 
-                except ExternalServiceError:
-                    raise  # Re-raise storage errors
+                except CivicException:
+                    # Storage errors and the 422 for a file that is not an image
+                    # pass through; only unexpected failures become a 503.
+                    raise
                 except Exception as e:
                     raise ExternalServiceError(
                         "Storage",
@@ -2043,7 +2045,9 @@ async def transcribe_audio(
         "audio/aac",
     }
     ALLOWED_EXTENSIONS = {".m4a", ".mp4", ".mp3", ".wav", ".ogg", ".aac"}
-    MAX_SIZE = 25 * 1024 * 1024  # 25 MB
+    # The request body cap applies first, so a larger limit here could never be
+    # reached; the old 25 MB promised users something the server refused.
+    MAX_SIZE = settings.MAX_BODY_SIZE
 
     try:
         # Validate file type. Both the extension and the declared content type
@@ -2060,7 +2064,10 @@ async def transcribe_audio(
         # Read audio data
         audio_data = await audio.read()
         if len(audio_data) > MAX_SIZE:
-            raise HTTPException(status_code=400, detail="Audio file too large. Maximum 25 MB.")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Audio file too large. Maximum {MAX_SIZE // (1024 * 1024)} MB.",
+            )
         if len(audio_data) < 1000:
             raise HTTPException(status_code=400, detail="Audio file too small or empty.")
 
