@@ -41,6 +41,8 @@ class ComplaintCreate(BaseModel):
 class ComplaintResponse(BaseModel):
     id: uuid.UUID
     worker_id: uuid.UUID
+    # Filled in by the admin list, which the console shows; None elsewhere.
+    worker_name: Optional[str] = None
     citizen_id: uuid.UUID
     issue_id: Optional[uuid.UUID] = None
     reason: str
@@ -228,7 +230,17 @@ def list_complaints(
         .limit(size)
         .all()
     )
-    return [ComplaintResponse.model_validate(c) for c in items]
+    # One query for every worker on the page; the console showed "Unknown" for
+    # each row because the response carried only the id.
+    worker_names = dict(
+        db.query(User.id, User.name).filter(User.id.in_({c.worker_id for c in items})).all()
+    )
+    return [
+        ComplaintResponse.model_validate(c).model_copy(
+            update={"worker_name": worker_names.get(c.worker_id)}
+        )
+        for c in items
+    ]
 
 
 @router.post("/admin/complaints/{complaint_id}/resolve", response_model=ComplaintResponse)

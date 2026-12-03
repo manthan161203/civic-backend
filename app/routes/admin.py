@@ -29,7 +29,7 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from app.core.time import now_utc
 from app.services.geofence_utils import (
@@ -175,6 +175,9 @@ def list_all_issues(
         None,
         description="Drill-down for the insights screen: low_confidence | poor_resolution",
     ),
+    search: Optional[str] = Query(
+        None, max_length=200, description="Case-insensitive match on description, address, ward"
+    ),
     current_user: User = Depends(require_any_admin),
     db: Session = Depends(get_db),
 ):
@@ -217,6 +220,15 @@ def list_all_issues(
         query = apply_admin_scope(db.query(Issue), current_user, Issue)
         query = apply_not_deleted_filter(query)
 
+        if search and search.strip():
+            # The console's search box sent this all along; without the
+            # parameter FastAPI dropped it and the list never narrowed.
+            like = f"%{search.strip()}%"
+            query = query.filter(
+                or_(
+                    Issue.description.ilike(like), Issue.address.ilike(like), Issue.ward.ilike(like)
+                )
+            )
         if status_filter:
             query = query.filter(Issue.status == status_filter)
         if issue_type:

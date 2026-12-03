@@ -62,16 +62,16 @@ Each fix ships with a test that fails before it and passes after it.
 - [x] The AI `team_workload` tool lists workers from the whole state (`app/services/ai_tools.py:270`).
 - [x] An invalid status filter returns 500 at `issues.py:907`, `features.py:292`, `admin.py:1095` and
       the unauthenticated `public.py:172`. Reuse the validation at `admin.py:197`.
-- [ ] Default `RUN_BACKGROUND_JOBS` to `False` (`app/core/config.py:244`).
+- [x] Default `RUN_BACKGROUND_JOBS` to `False` (`app/core/config.py:244`).
 - [ ] Found in the browser check on 2026-12-03:
   - [x] `GET /announcements` and `GET /issues/search` always return 500: `features.py:326` and
     `:729` call `.all()` on `apply_pagination(...)`, which returns a tuple `(query, page, size)`.
     Fixing it exposed a scope hole: search did not scope admins. Both fixed together.
-  - `GET /admin/issues` has no `search` parameter, so the admin console's search box is ignored
-  - `GET /admin/complaints` returns `worker_id` but no `worker_name`, which the console displays
-  - `scripts/seed_demo.py`: no seeded citizen has a complete profile (email, ward, coordinates,
-    language), so every citizen lands on setup; and seeded issue dates are fixed in July 2026,
-    so every 7/30/90-day chart is empty. Seed relative to `now_utc()`.
+  - [x] `GET /admin/issues` has no `search` parameter, so the admin console's search box is ignored
+  - [x] `GET /admin/complaints` returns `worker_id` but no `worker_name`, which the console displays
+  - [x] `scripts/seed_demo.py`: no seeded citizen had an email, so every citizen landed on
+    setup. Dates were already relative to the seed run; the charts were empty because the dev
+    database was seeded in July. Re-run `uv run python scripts/seed_demo.py` to refresh them.
 - [ ] OTP hardening, as its own PR with a migration (needs approval):
   - store a hash of the code, not the code
   - add a `purpose` column so a login OTP cannot reset a password

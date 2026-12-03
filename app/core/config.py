@@ -135,6 +135,7 @@ class Settings(BaseSettings):
         RUN_BACKGROUND_JOBS:        Run the auto-escalation loop and pool monitor in
                                     this process. Must be true in exactly one
                                     process — they are not safe to run concurrently.
+                                    Off by default; ``python -m app.jobs`` sets it.
         LOG_LEVEL / LOG_TO_FILE / LOG_DIR / LOG_FORMAT: Logging configuration.
 
         DEV_MODE:                   Deprecated alias — see the module docstring.
@@ -251,7 +252,7 @@ class Settings(BaseSettings):
     MAX_BODY_SIZE: int = 10 * 1024 * 1024
 
     # ── Operations ────────────────────────────────────────────────────────────
-    RUN_BACKGROUND_JOBS: bool = True
+    RUN_BACKGROUND_JOBS: bool = False
     LOG_LEVEL: str = ""
     LOG_TO_FILE: Optional[bool] = None
     LOG_DIR: str = "logs"

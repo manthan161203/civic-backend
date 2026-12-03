@@ -573,6 +573,11 @@ def main() -> int:
                         phone=phone(),
                         name=full_name(rng),
                         role="citizen",
+                        # An email (plus the ward, coordinates and language set
+                        # here) completes the profile, so a seeded citizen can sign
+                        # in to the app instead of landing on first-time setup.
+                        email=f"citizen{len(citizens) + 1}@example.test",
+                        language="en",
                         ward_id=w.id,
                         ward=w.name,
                         taluka_id=t.id,
