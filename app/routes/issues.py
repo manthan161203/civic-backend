@@ -56,7 +56,12 @@ from app.services.ai_service import check_duplicate, classify_issue
 from app.services.geo_service import auto_assign
 from app.services.notification_service import notify, notify_localized, send_sms_status_update
 from app.services.storage import upload_image_or_raise
-from app.services.utils import validate_photo_file, get_issue_or_404, batch_commit
+from app.services.utils import (
+    validate_photo_file,
+    get_issue_or_404,
+    batch_commit,
+    validate_issue_status_filter,
+)
 
 logger = get_logger("issues")
 
@@ -909,6 +914,9 @@ def list_issues(
     Raises:
         401: Not authenticated.
     """
+    # Before the try: its `except Exception` would turn the 422 into a 500.
+    validate_issue_status_filter(status_filter)
+
     try:
         query = db.query(Issue).filter(Issue.is_deleted == False)
 

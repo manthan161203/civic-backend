@@ -34,7 +34,7 @@ from app.services.notification_service import (
 )
 from app.core.exceptions import CivicException
 from app.services.storage import upload_image_or_raise
-from app.services.utils import get_users_by_role
+from app.services.utils import get_users_by_role, validate_issue_status_filter
 
 logger = get_logger("workers")
 
@@ -199,6 +199,9 @@ def get_task_history(
         403: Not a worker.
     """
     valid_statuses = {"assigned", "in_progress", "resolved", "closed"}
+    # Before the try: its `except Exception` would turn the 422 into a 500.
+    validate_issue_status_filter(status_filter)
+
     try:
         q = db.query(Issue).filter(Issue.assigned_worker_id == current_user.id)
         if status_filter and status_filter in valid_statuses:

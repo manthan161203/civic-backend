@@ -59,12 +59,13 @@ Each fix ships with a test that fails before it and passes after it.
 - [ ] `GET /issues/{id}/disputes` only restricts citizens. Scope it for workers and admins
       (`app/routes/citizen_features.py:241`).
 - [ ] The AI `team_workload` tool lists workers from the whole state (`app/services/ai_tools.py:270`).
-- [ ] An invalid status filter returns 500 at `issues.py:907`, `features.py:292`, `admin.py:1095` and
+- [x] An invalid status filter returns 500 at `issues.py:907`, `features.py:292`, `admin.py:1095` and
       the unauthenticated `public.py:172`. Reuse the validation at `admin.py:197`.
 - [ ] Default `RUN_BACKGROUND_JOBS` to `False` (`app/core/config.py:244`).
 - [ ] Found in the browser check on 2026-12-03:
-  - `GET /announcements` and `GET /issues/search` always return 500: `features.py:326` and `:729`
-    call `.all()` on `apply_pagination(...)`, which returns a tuple `(query, page, size)`
+  - [x] `GET /announcements` and `GET /issues/search` always return 500: `features.py:326` and
+    `:729` call `.all()` on `apply_pagination(...)`, which returns a tuple `(query, page, size)`.
+    Fixing it exposed a scope hole: search did not scope admins. Both fixed together.
   - `GET /admin/issues` has no `search` parameter, so the admin console's search box is ignored
   - `GET /admin/complaints` returns `worker_id` but no `worker_name`, which the console displays
   - `scripts/seed_demo.py`: no seeded citizen has a complete profile (email, ward, coordinates,

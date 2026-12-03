@@ -17,6 +17,7 @@ from app.core.time import now_utc
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.issue import Issue
+from app.services.utils import validate_issue_status_filter
 
 logger = get_logger("public")
 
@@ -154,6 +155,9 @@ def public_issue_map(
         List of anonymized issue markers with location, type, severity, and status.
     """
     import math
+
+    # Before the try: its `except Exception` would turn the 422 into a 500.
+    validate_issue_status_filter(status_filter)
 
     try:
         query = db.query(Issue).filter(
