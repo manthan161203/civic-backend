@@ -159,38 +159,8 @@ async def lifespan(app: FastAPI):
         await _shutdown()
 
 
-app = FastAPI(
-    title="Civic Issue API",
-    version=settings.APP_VERSION,
-    docs_url="/docs" if settings.DOCS_ENABLED else None,
-    redoc_url="/redoc" if settings.DOCS_ENABLED else None,
-    # Previously left at its default, so the complete API schema stayed
-    # publicly readable even with /docs and /redoc disabled.
-    openapi_url="/openapi.json" if settings.DOCS_ENABLED else None,
-    lifespan=lifespan,
-)
-app.state.limiter = limiter
-
 _bg_task: asyncio.Task | None = None  # reference to the background escalation task
 _pool_monitor_thread: PoolHealthCheckThread | None = None  # reference to pool health check thread
-
-_origins = settings.cors_origin_list
-
-# Add CORS middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_origins,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    allow_credentials=_origins != ["*"],
-)
-
-# MEDIUM PRIORITY BUG FIX #6: Add request size limit middleware
-app.add_middleware(RequestSizeLimitMiddleware, max_body_size=settings.MAX_BODY_SIZE)
-
-# Without this, `default_limits` on the Limiter above was never enforced and
-# every route outside app/routes/auth.py was unthrottled.
-app.add_middleware(SlowAPIMiddleware)
 
 
 def _is_api_v1(request: Request) -> bool:
@@ -198,7 +168,6 @@ def _is_api_v1(request: Request) -> bool:
     return request.url.path.startswith(API_V1_PREFIX + "/")
 
 
-@app.exception_handler(RateLimitExceeded)
 async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
     message = "Too many requests. Please slow down."
     if _is_api_v1(request):
@@ -206,7 +175,6 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
     return JSONResponse(status_code=429, content={"detail": message})
 
 
-@app.middleware("http")
 async def log_requests(request: Request, call_next):
     """Attach a unique request ID, log method/path/status/duration, add security headers."""
     request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
@@ -231,7 +199,6 @@ async def log_requests(request: Request, call_next):
     return response
 
 
-@app.exception_handler(CivicException)
 async def civic_exception_handler(request: Request, exc: CivicException):
     """Map the application's exception hierarchy onto HTTP responses.
 
@@ -261,7 +228,6 @@ async def civic_exception_handler(request: Request, exc: CivicException):
     )
 
 
-@app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     if _is_api_v1(request):
         return JSONResponse(
@@ -272,7 +238,6 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
-@app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     if _is_api_v1(request):
         details = [
@@ -367,7 +332,6 @@ async def _shutdown() -> None:
     logger.info("Civic API shutdown complete")
 
 
-@app.get("/")
 @limiter.exempt
 def health_check():
     """Health check — pings the database to confirm connectivity."""
@@ -384,7 +348,6 @@ def health_check():
         db.close()
 
 
-@app.get("/health/pool")
 def pool_health_check():
     """Detailed connection pool health check — includes statistics and recommendations.
 
@@ -403,30 +366,86 @@ def pool_health_check():
     return get_pool_health()
 
 
-# Routers
-app.include_router(health.router)  # Health check endpoints (should be first)
-app.include_router(setup.router)
-app.include_router(auth.router)
-app.include_router(
-    features.router
-)  # must be before issues — /issues/search must not be shadowed by /issues/{issue_id}
-app.include_router(citizen_features.router)  # disputes, surveys, bookmarks, custom types
-app.include_router(issues.router)
-app.include_router(workers.router)
-app.include_router(admin.router)
-app.include_router(complaints.router)  # worker complaints
-app.include_router(notifications.router)
-app.include_router(chat.router)
-app.include_router(locations.router)
-app.include_router(rewards.router)
-app.include_router(sync.router)  # offline sync
-# NOTE: app/routes/optimization.py was removed. Its six endpoints were registered
-# with no prefix and no role check, so `POST /tasks/cleanup-resolved` (a hard
-# DELETE of resolved issues) and `POST /bulk/mark-resolved` were reachable by any
-# authenticated citizen. Three of the six also referenced columns that do not
-# exist (`Issue.title`, `Issue.assigned_to`, `assigned_to_id`) and had never run.
-# The working functionality is duplicated by scoped equivalents in admin.py.
-app.include_router(public.router)
-# The versioned API. Its routes answer in the ApiResponse envelope, and so do its
-# errors (see the handlers above); the unversioned routes keep their old shapes.
-app.include_router(api_v1_router)
+def create_app() -> FastAPI:
+    """Build the API: middleware, exception handlers, routes.
+
+    Module import only defines things; this assembles them, so a test or a
+    second entry point can build a fresh app. ``uvicorn app.main:app`` uses the
+    module-level ``app`` below.
+    """
+    app = FastAPI(
+        title="Civic Issue API",
+        version=settings.APP_VERSION,
+        docs_url="/docs" if settings.DOCS_ENABLED else None,
+        redoc_url="/redoc" if settings.DOCS_ENABLED else None,
+        # Previously left at its default, so the complete API schema stayed
+        # publicly readable even with /docs and /redoc disabled.
+        openapi_url="/openapi.json" if settings.DOCS_ENABLED else None,
+        lifespan=lifespan,
+    )
+    app.state.limiter = limiter
+
+    origins = settings.cors_origin_list
+
+    # Add CORS middleware
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        allow_credentials=origins != ["*"],
+    )
+
+    # MEDIUM PRIORITY BUG FIX #6: Add request size limit middleware
+    app.add_middleware(RequestSizeLimitMiddleware, max_body_size=settings.MAX_BODY_SIZE)
+
+    # Without this, `default_limits` on the Limiter above was never enforced and
+    # every route outside app/routes/auth.py was unthrottled.
+    app.add_middleware(SlowAPIMiddleware)
+
+    # Added after the three above, so it is the outermost layer: the request id
+    # and security headers apply to every response, including 413 and 429.
+    app.middleware("http")(log_requests)
+
+    # Starlette types a handler's exception parameter as the base Exception, so a
+    # handler typed for the exception it actually handles needs the ignores; the
+    # pairing below is what guarantees the type at runtime.
+    app.add_exception_handler(RateLimitExceeded, rate_limit_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(CivicException, civic_exception_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
+
+    app.add_api_route("/", health_check, methods=["GET"])
+    app.add_api_route("/health/pool", pool_health_check, methods=["GET"])
+
+    # Routers
+    app.include_router(health.router)  # Health check endpoints (should be first)
+    app.include_router(setup.router)
+    app.include_router(auth.router)
+    app.include_router(
+        features.router
+    )  # must be before issues — /issues/search must not be shadowed by /issues/{issue_id}
+    app.include_router(citizen_features.router)  # disputes, surveys, bookmarks, custom types
+    app.include_router(issues.router)
+    app.include_router(workers.router)
+    app.include_router(admin.router)
+    app.include_router(complaints.router)  # worker complaints
+    app.include_router(notifications.router)
+    app.include_router(chat.router)
+    app.include_router(locations.router)
+    app.include_router(rewards.router)
+    app.include_router(sync.router)  # offline sync
+    # NOTE: app/routes/optimization.py was removed. Its six endpoints were registered
+    # with no prefix and no role check, so `POST /tasks/cleanup-resolved` (a hard
+    # DELETE of resolved issues) and `POST /bulk/mark-resolved` were reachable by any
+    # authenticated citizen. Three of the six also referenced columns that do not
+    # exist (`Issue.title`, `Issue.assigned_to`, `assigned_to_id`) and had never run.
+    # The working functionality is duplicated by scoped equivalents in admin.py.
+    app.include_router(public.router)
+    # The versioned API. Its routes answer in the ApiResponse envelope, and so do its
+    # errors (see the handlers above); the unversioned routes keep their old shapes.
+    app.include_router(api_v1_router)
+    return app
+
+
+app = create_app()
