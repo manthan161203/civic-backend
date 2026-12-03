@@ -11,7 +11,6 @@ Hierarchy:
             └── Ward
 """
 
-import math
 import uuid
 from typing import Optional
 
@@ -24,6 +23,7 @@ from app.core.logger import get_logger
 from app.database import get_db
 from app.models.location import District, Taluka, Ward
 from app.models.user import User
+from app.utils.geo_math import haversine_km
 
 logger = get_logger("locations")
 
@@ -732,8 +732,6 @@ def get_nearby_ward(
     Returns: {"id": ward_id, "name": ward_name, "taluka_id": taluka_id, "distance_km": distance}
              or null if no ward found within radius.
     """
-    EARTH_RADIUS_KM = 6371
-
     wards = (
         db.query(Ward)
         .filter(
@@ -746,24 +744,10 @@ def get_nearby_ward(
     if not wards:
         return None
 
-    lat_r = math.radians(latitude)
-    lon_r = math.radians(longitude)
-
-    def haversine_distance_km(w: Ward) -> float:
-        """Calculate distance in km using Haversine formula."""
-        dlat = math.radians(w.centroid_lat) - lat_r
-        dlon = math.radians(w.centroid_lon) - lon_r
-        a = (
-            math.sin(dlat / 2) ** 2
-            + math.cos(lat_r) * math.cos(math.radians(w.centroid_lat)) * math.sin(dlon / 2) ** 2
-        )
-        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-        return EARTH_RADIUS_KM * c
-
     # Calculate distances for all wards and filter by radius
     wards_with_distance = []
     for w in wards:
-        dist = haversine_distance_km(w)
+        dist = haversine_km(latitude, longitude, w.centroid_lat, w.centroid_lon)
         if dist <= radius_km:
             wards_with_distance.append((w, dist))
 

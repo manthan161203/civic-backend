@@ -19,7 +19,6 @@ Frontend Integration Notes:
 - Heatmap data returns lat/lng/weight for map visualization libraries.
 """
 
-import math
 import re
 import secrets
 import uuid
@@ -34,7 +33,6 @@ from sqlalchemy import func, or_
 from app.core.time import now_utc
 from app.services.geofence_utils import (
     check_geofences_intersect,
-    haversine_distance,
     point_in_geofence,
     validate_geofence_radius,
     validate_geofence_area,
@@ -83,6 +81,7 @@ from app.services.admin_override import (
 )
 from app.services.issue_access import get_readable_issue_or_404
 from app.core.exceptions import ResourceNotFoundError, ValidationError, ProcessingError
+from app.utils.geo_math import bounding_box, haversine_km
 
 logger = get_logger("admin")
 
@@ -4032,18 +4031,15 @@ def geofence_workers(
     try:
         # Bounding box first so the exact haversine check below runs over a
         # small candidate set rather than every worker in the state.
-        lat_delta = geofence.radius_km / 111.0
-        lon_delta = geofence.radius_km / max(
-            111.0 * abs(math.cos(math.radians(geofence.latitude))), 1e-6
-        )
+        box = bounding_box(geofence.latitude, geofence.longitude, geofence.radius_km)
 
         query = db.query(User).filter(
             User.role == "worker",
             User.is_active == True,  # noqa: E712
             User.latitude.isnot(None),
             User.longitude.isnot(None),
-            User.latitude.between(geofence.latitude - lat_delta, geofence.latitude + lat_delta),
-            User.longitude.between(geofence.longitude - lon_delta, geofence.longitude + lon_delta),
+            User.latitude.between(box.min_latitude, box.max_latitude),
+            User.longitude.between(box.min_longitude, box.max_longitude),
         )
         scope_filters = user_scope_filter(current_user)
         if scope_filters:
@@ -4073,7 +4069,7 @@ def geofence_workers(
                     "latitude": worker.latitude,
                     "longitude": worker.longitude,
                     "distance_km": round(
-                        haversine_distance(
+                        haversine_km(
                             worker.latitude,
                             worker.longitude,
                             geofence.latitude,
@@ -4584,30 +4580,11 @@ def send_geofence_notification(
 
     try:
         from app.services.notification_service import notify
-        from math import pi, acos, sin, cos
 
         logger.info(
             f"Geofence notification request: center=({latitude},{longitude}), "
             f"radius={radius_km}km, title='{title}'"
         )
-
-        # Haversine calculation helper
-        lat_rad = latitude * pi / 180.0
-        lon_rad = longitude * pi / 180.0
-        R = 6371  # Earth radius in km
-
-        def haversine_distance(user_lat, user_lon):
-            """Calculate distance in km using Haversine formula"""
-            if user_lat is None or user_lon is None:
-                return float("inf")
-            user_lat_rad = user_lat * pi / 180.0
-            user_lon_rad = user_lon * pi / 180.0
-
-            cos_angle = sin(lat_rad) * sin(user_lat_rad) + cos(lat_rad) * cos(user_lat_rad) * cos(
-                user_lon_rad - lon_rad
-            )
-            cos_angle = max(-1, min(1, cos_angle))
-            return R * acos(cos_angle)
 
         # Candidates with location data and an FCM token, pre-filtered by a
         # bounding box before the exact haversine check below, and capped.
@@ -4616,8 +4593,7 @@ def send_geofence_notification(
         # and worker in the country — and then filtered in Python. With the
         # radius now bounded at 50 km the box is small, but the cap stays as a
         # backstop: a single request must not be able to fan out without limit.
-        lat_delta = radius_km / 111.0
-        lon_delta = radius_km / max(111.0 * abs(cos(lat_rad)), 1e-6)
+        box = bounding_box(latitude, longitude, radius_km)
 
         users = (
             db.query(User)
@@ -4627,8 +4603,8 @@ def send_geofence_notification(
                 User.longitude.isnot(None),
                 User.fcm_token.isnot(None),
                 User.role.in_(["citizen", "worker"]),
-                User.latitude.between(latitude - lat_delta, latitude + lat_delta),
-                User.longitude.between(longitude - lon_delta, longitude + lon_delta),
+                User.latitude.between(box.min_latitude, box.max_latitude),
+                User.longitude.between(box.min_longitude, box.max_longitude),
             )
             .limit(settings.GEOFENCE_NOTIFY_MAX_RECIPIENTS)
             .all()
@@ -4641,7 +4617,7 @@ def send_geofence_notification(
 
         for user in users:
             try:
-                distance_km = haversine_distance(user.latitude, user.longitude)
+                distance_km = haversine_km(latitude, longitude, user.latitude, user.longitude)
 
                 if distance_km <= radius_km:
                     # User is within geofence — save to DB and send FCM push

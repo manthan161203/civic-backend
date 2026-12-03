@@ -73,6 +73,7 @@ app/models/          24 SQLAlchemy models, all registered in app/models/__init__
 app/schemas/         6 modules; ~30 more Pydantic models are still defined inside route files
 app/core/            config, deps (auth + scope), security, exceptions, logger, rate_limit, time
 app/database.py      engine, SessionLocal, get_db, Base
+app/utils/geo_math.py  haversine_km / haversine_meters / bounding_box: the only distance math
 alembic/             migrations (hand-written revision ids)
 tests/               pytest on real Postgres; helpers in tests/conftest.py
 ```
