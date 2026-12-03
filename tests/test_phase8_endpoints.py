@@ -354,7 +354,7 @@ def test_stale_assignment_is_reclaimed(db, citizen, worker):
     {"processed": 0, "failed": 0} — a clean success for something that could
     never run.
     """
-    from app.main import run_assignment_reclaim_pass
+    from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
 
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
     issue.assigned_at = now_utc() - timedelta(hours=3)
@@ -368,7 +368,7 @@ def test_stale_assignment_is_reclaimed(db, citizen, worker):
 
 
 def test_fresh_assignment_is_not_reclaimed(db, citizen, worker):
-    from app.main import run_assignment_reclaim_pass
+    from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
 
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
     db.flush()
@@ -379,7 +379,7 @@ def test_fresh_assignment_is_not_reclaimed(db, citizen, worker):
 
 def test_in_progress_work_is_not_reclaimed(db, citizen, worker):
     """A worker who started the job keeps it however long it takes."""
-    from app.main import run_assignment_reclaim_pass
+    from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
 
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="in_progress")
     issue.assigned_at = now_utc() - timedelta(days=5)

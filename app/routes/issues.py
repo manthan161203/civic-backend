@@ -64,6 +64,7 @@ from app.services.utils import (
 )
 from app.services.issue_access import get_readable_issue_or_404
 from app.utils.geo_math import bounding_box, haversine_km
+from app.constants.sla import DEFAULT_SLA_HOURS, SLA_HOURS_BY_PRIORITY
 
 logger = get_logger("issues")
 
@@ -1842,14 +1843,6 @@ def sla_dashboard(
     try:
         now = datetime.now(timezone.utc)
 
-        # SLA thresholds (hours)
-        SLA_THRESHOLDS = {
-            "urgent": 24,
-            "high": 48,
-            "medium": 72,
-            "low": 168,
-        }
-
         # Fetch all open/assigned/in_progress issues
         open_issues = (
             db.query(Issue)
@@ -1863,7 +1856,7 @@ def sla_dashboard(
         at_risk_issues = []
 
         for issue in open_issues:
-            sla_hours = SLA_THRESHOLDS.get(issue.priority, 72)
+            sla_hours = SLA_HOURS_BY_PRIORITY.get(issue.priority, DEFAULT_SLA_HOURS)
             cutoff = issue.created_at + timedelta(hours=sla_hours)
             time_remaining = cutoff - now
             hours_remaining = time_remaining.total_seconds() / 3600
@@ -1892,7 +1885,7 @@ def sla_dashboard(
         for priority in ["urgent", "high", "medium", "low"]:
             priority_issues = [i for i in open_issues if i.priority == priority]
             if priority_issues:
-                sla_hours = SLA_THRESHOLDS[priority]
+                sla_hours = SLA_HOURS_BY_PRIORITY[priority]
                 compliant = sum(
                     1
                     for i in priority_issues
@@ -1958,15 +1951,8 @@ def issue_sla_status(
         if not issue:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
 
-        SLA_THRESHOLDS = {
-            "urgent": 24,
-            "high": 48,
-            "medium": 72,
-            "low": 168,
-        }
-
         now = datetime.now(timezone.utc)
-        sla_hours = SLA_THRESHOLDS.get(issue.priority, 72)
+        sla_hours = SLA_HOURS_BY_PRIORITY.get(issue.priority, DEFAULT_SLA_HOURS)
         sla_cutoff = issue.created_at + timedelta(hours=sla_hours)
         time_elapsed = (now - issue.created_at).total_seconds() / 3600
         time_remaining = (sla_cutoff - now).total_seconds() / 3600

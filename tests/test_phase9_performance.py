@@ -70,7 +70,7 @@ def test_announcement_creation_does_not_notify_inline(client, super_admin, db):
 
 
 def test_jobs_pass_delivers_queued_announcements(db, super_admin):
-    from app.main import run_announcement_push_pass
+    from app.jobs.announcement_push_job import run_announcement_push_pass
     from app.models.announcement import Announcement
     from app.models.notification import Notification
 
@@ -96,7 +96,7 @@ def test_jobs_pass_delivers_queued_announcements(db, super_admin):
 
 
 def test_dispatched_announcement_is_not_resent(db, super_admin):
-    from app.main import run_announcement_push_pass
+    from app.jobs.announcement_push_job import run_announcement_push_pass
     from app.models.announcement import Announcement
 
     make_user(db, "citizen")
