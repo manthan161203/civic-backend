@@ -99,7 +99,7 @@ Each fix ships with a test that fails before it and passes after it.
 - [ ] `app/core/pagination.py`, `app/repositories/base_repository.py`, and the
       `app/api/v1/router.py` skeleton. Pagination and the router (with `GET /api/v1/meta`) are
       in; the base repository lands with the async session.
-- [ ] Move the jobs from `app/main.py` into `app/jobs/` (one file per job plus `job_runner.py`).
+- [x] Move the jobs from `app/main.py` into `app/jobs/` (one file per job plus `job_runner.py`).
       Update the Dockerfile, compose, `run.py` and the tests that import `app.main.run_*`.
 - [x] `app/utils/geo_math.py` replaces the 7 haversine copies and 3 bounding-box approximations.
 - [x] Async test infrastructure in `tests/support/`: pytest-asyncio, `httpx.AsyncClient`, SAVEPOINT

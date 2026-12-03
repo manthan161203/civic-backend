@@ -65,8 +65,9 @@ Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
 ## 4. Architecture (current)
 
 ```
-app/main.py          app, middleware, exception handlers, router registration, AND job logic
-app/jobs.py          jobs process entry point; imports the loop from app.main
+app/main.py          app, middleware, exception handlers, router registration
+app/jobs/            one module per job + job_runner.py (the hourly loop); python -m app.jobs
+app/constants/sla.py SLA_HOURS_BY_PRIORITY: the one SLA definition
 app/routes/          15 routers (~183 endpoints); admin.py alone is 4524 lines / 63 endpoints
 app/services/        business logic mixed with integrations (sms, email, push, aadhaar, storage, AI)
 app/models/          24 SQLAlchemy models, all registered in app/models/__init__.py

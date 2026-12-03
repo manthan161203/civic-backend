@@ -8,7 +8,7 @@ psycopg2 returns **aware** datetimes for them. ``datetime.utcnow()`` returns a
 
     TypeError: can't subtract offset-naive and offset-aware datetimes
 
-That is exactly what took the background jobs service out. ``_auto_escalate_loop``
+That is exactly what took the background jobs service out. The job loop (now ``run_jobs_loop``)
 computed ``datetime.utcnow() - issue.created_at`` on the first open issue, raised,
 and was swallowed by a bare ``except Exception`` — so SLA escalation, weekly
 streak rewards, expired-OTP purging, stale-refresh-token purging and the 7-day

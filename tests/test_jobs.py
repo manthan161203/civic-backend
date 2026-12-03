@@ -16,7 +16,8 @@ import uuid
 from datetime import timedelta
 
 from app.core.time import now_utc
-from app.main import run_cleanup_pass, run_escalation_pass
+from app.jobs.cleanup_job import run_cleanup_pass
+from app.jobs.escalation_job import run_escalation_pass
 
 from tests.conftest import make_user
 
