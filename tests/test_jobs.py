@@ -108,8 +108,18 @@ def test_cleanup_purges_expired_otps(db):
     """The OTP table grew without bound because this code was never reached."""
     from app.models.otp import OTP
 
-    expired = OTP(phone="+919000000001", code="111111", expires_at=now_utc() - timedelta(hours=2))
-    live = OTP(phone="+919000000002", code="222222", expires_at=now_utc() + timedelta(minutes=5))
+    expired = OTP(
+        phone="+919000000001",
+        purpose="login",
+        code_hash="0" * 64,
+        expires_at=now_utc() - timedelta(hours=2),
+    )
+    live = OTP(
+        phone="+919000000002",
+        purpose="login",
+        code_hash="1" * 64,
+        expires_at=now_utc() + timedelta(minutes=5),
+    )
     db.add_all([expired, live])
     db.flush()
 

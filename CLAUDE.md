@@ -142,6 +142,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - `ENVIRONMENT=production` refuses unsafe config at startup (`validate_settings` in
   `app/core/config.py`). Never weaken that check to make something start.
 - Uploads go through `upload_image_or_raise` (`app/services/storage.py`).
+- One-time codes are issued and checked only through `app/services/otp_service.py`: stored as an
+  HMAC, bound to a purpose, burned after `MAX_ATTEMPTS` wrong guesses, consumed atomically.
 
 ## 7. Conventions
 

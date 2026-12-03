@@ -37,7 +37,6 @@ import re
 import uuid as _uuid
 from typing import Optional
 
-from app.core.time import now_utc
 from app.core.config import settings
 from app.core.logger import get_logger
 
@@ -102,9 +101,7 @@ async def _dev_send_otp(aadhaar_number: str, db) -> dict:
     Returns:
         Dict with ``client_id``, ``txn_id``, ``message``, and ``dev_otp``.
     """
-    from datetime import timedelta
-    from app.models.otp import OTP
-    from app.services.auth_service import generate_otp
+    from app.services.otp_service import OtpPurpose, issue_otp
 
     # Key on the hash, never the raw number: this value is written to
     # otps.phone, and the module contract is that plaintext Aadhaar is never
@@ -112,13 +109,7 @@ async def _dev_send_otp(aadhaar_number: str, db) -> dict:
     key = f"{_AADHAR_PREFIX}{hash_aadhar(aadhaar_number)}"
     client_id = str(_uuid.uuid4())
 
-    # Invalidate any previous unused OTPs for this Aadhaar
-    db.query(OTP).filter(OTP.phone == key, OTP.is_used == False).update({"is_used": True})
-    db.commit()
-
-    code = generate_otp()
-    db.add(OTP(phone=key, code=code, expires_at=now_utc() + timedelta(minutes=10)))
-    db.commit()
+    code = issue_otp(db, key, OtpPurpose.AADHAAR, enforce_cooldown=False)
 
     logger.info(f"[console] Aadhaar OTP for {_masked(aadhaar_number)}: {code}")
     return {
@@ -140,26 +131,12 @@ async def _dev_verify_otp(aadhaar_number: str, otp: str, db) -> Optional[dict]:
     Returns:
         Mock demographic dict on success, None if OTP is invalid/expired.
     """
-    from app.models.otp import OTP
+    from app.services.otp_service import OtpPurpose, consume_otp
 
     key = f"{_AADHAR_PREFIX}{hash_aadhar(aadhaar_number)}"
-    record = (
-        db.query(OTP)
-        .filter(
-            OTP.phone == key,
-            OTP.code == otp,
-            OTP.is_used == False,
-            OTP.expires_at > now_utc(),
-        )
-        .first()
-    )
-
-    if not record:
+    if not consume_otp(db, key, OtpPurpose.AADHAAR, otp):
         logger.warning(f"[console] Invalid or expired Aadhaar OTP for {_masked(aadhaar_number)}")
         return None
-
-    record.is_used = True
-    db.commit()
 
     logger.info(f"[console] Aadhaar OTP verified for {_masked(aadhaar_number)}")
     return {

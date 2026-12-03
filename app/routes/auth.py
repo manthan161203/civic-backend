@@ -8,7 +8,6 @@ Access tokens expire per ``ACCESS_TOKEN_EXPIRE_MINUTES`` (default 60).
 Use ``POST /auth/refresh`` to rotate tokens.
 """
 
-from datetime import datetime, timedelta
 import re
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
@@ -22,7 +21,6 @@ from app.core.logger import get_logger
 from app.core.security import create_access_token, hash_password, verify_password
 from app.database import get_db
 from app.models.location import Ward
-from app.models.otp import OTP
 from app.models.user import User
 from app.schemas.auth import (
     AadharSendOTPRequest,
@@ -47,7 +45,6 @@ from app.schemas.auth import (
 )
 from app.services.auth_service import (
     create_refresh_token,
-    generate_otp,
     revoke_all_user_tokens,
     revoke_refresh_token,
     validate_refresh_token,
@@ -55,13 +52,11 @@ from app.services.auth_service import (
 from app.services.sms_service import send_otp
 from app.core.exceptions import CivicException
 from app.services.storage import upload_image_or_raise
+from app.services.otp_service import OtpCooldownError, OtpPurpose, consume_otp, issue_otp
 
 logger = get_logger("auth")
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
-
-OTP_EXPIRY_MINUTES = 10
-OTP_COOLDOWN_SECONDS = 60
 
 
 # ── Phone OTP ─────────────────────────────────────────────────────────────────
@@ -92,41 +87,15 @@ async def send_otp_route(request: Request, body: SendOTPRequest, db: Session = D
         503: SMS delivery failed.
     """
     try:
-        recent = (
-            db.query(OTP)
-            .filter(
-                OTP.phone == body.phone,
-                OTP.created_at > now_utc() - timedelta(seconds=OTP_COOLDOWN_SECONDS),
-            )
-            .first()
+        code = issue_otp(db, body.phone, OtpPurpose.LOGIN)
+    except OtpCooldownError as cooldown:
+        logger.warning("OTP cooldown hit for a sign-in request")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait {cooldown.retry_after_seconds} seconds before requesting another OTP.",
         )
-        if recent:
-            logger.warning(f"OTP rate limit hit for phone {body.phone}")
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Please wait {OTP_COOLDOWN_SECONDS} seconds before requesting another OTP.",
-            )
-
-        # Invalidate any unused OTPs for this phone
-        db.query(OTP).filter(
-            OTP.phone == body.phone,
-            OTP.is_used == False,
-            OTP.expires_at > now_utc(),
-        ).update({"is_used": True})
-        db.commit()
-
-        code = generate_otp()
-        otp = OTP(
-            phone=body.phone,
-            code=code,
-            expires_at=now_utc() + timedelta(minutes=OTP_EXPIRY_MINUTES),
-        )
-        db.add(otp)
-        db.commit()
-    except HTTPException:
-        raise
     except Exception as e:
-        logger.error(f"Database error while generating OTP for {body.phone}: {e}", exc_info=True)
+        logger.error("Database error while generating a sign-in OTP: %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to generate OTP. Please try again.",
@@ -165,23 +134,12 @@ def verify_otp_route(request: Request, body: VerifyOTPRequest, db: Session = Dep
         403: Account is deactivated.
     """
     try:
-        otp = (
-            db.query(OTP)
-            .filter(
-                OTP.phone == body.phone,
-                OTP.code == body.code,
-                OTP.is_used == False,
-                OTP.expires_at > now_utc(),
-            )
-            .first()
-        )
-        if not otp:
-            logger.warning(f"Invalid or expired OTP attempt for phone {body.phone}")
+        if not consume_otp(db, body.phone, OtpPurpose.LOGIN, body.code):
+            logger.warning("Invalid or expired sign-in OTP attempt")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP"
             )
 
-        # Check if existing user is active BEFORE consuming the OTP so it can be reused if forbidden
         existing_user = db.query(User).filter(User.phone == body.phone).first()
         if existing_user and not existing_user.is_active:
             # Allow pending workers with an outstanding invitation to log in and
@@ -201,9 +159,6 @@ def verify_otp_route(request: Request, body: VerifyOTPRequest, db: Session = Dep
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated"
                 )
-
-        otp.is_used = True
-        db.commit()
 
         user = existing_user
         if not user:
@@ -719,15 +674,13 @@ async def forgot_password(
 
         # Send OTP if user exists and has a phone number
         if user and user.phone:
-            # Generate OTP (reuse existing logic)
-            code = generate_otp()
-            otp = OTP(
-                phone=user.phone,
-                code=code,
-                expires_at=now_utc() + timedelta(minutes=10),
-            )
-            db.add(otp)
-            db.commit()
+            # No cooldown error here: answering 429 for a known phone and 200
+            # for an unknown one would reveal which accounts exist. A request
+            # inside the cooldown simply sends nothing.
+            try:
+                code = issue_otp(db, user.phone, OtpPurpose.PASSWORD_RESET)
+            except OtpCooldownError:
+                return {"message": "If an account exists, a reset OTP has been sent."}
 
             # Send SMS
             sent = await send_otp(user.phone, code)
@@ -762,19 +715,10 @@ def reset_password(request: Request, body: ResetPasswordRequest, db: Session = D
         if not phone.startswith("+"):
             phone = "+91" + phone
 
-        # Verify OTP
-        otp = (
-            db.query(OTP)
-            .filter(
-                OTP.phone == phone,
-                OTP.code == body.code,
-                OTP.is_used == False,
-                OTP.expires_at > now_utc(),
-            )
-            .first()
-        )
-        if not otp:
-            logger.warning(f"Invalid or expired reset OTP for {phone}")
+        # Only a code sent by forgot-password works here; a sign-in code for the
+        # same phone used to reset the password too.
+        if not consume_otp(db, phone, OtpPurpose.PASSWORD_RESET, body.code):
+            logger.warning("Invalid or expired password-reset OTP attempt")
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid or expired OTP",
@@ -793,7 +737,6 @@ def reset_password(request: Request, body: ResetPasswordRequest, db: Session = D
         user.password_hash = hash_password(body.new_password)
         user.must_change_password = False
         user.invitation_sent_at = None
-        otp.is_used = True
 
         # Kill every existing session. A password reset is the account-recovery
         # path — the user is very likely here *because* someone else has their
@@ -1363,31 +1306,13 @@ async def phone_change_send_otp(
             detail="Phone number already registered to another account",
         )
 
-    # Cooldown: check for a recent unexpired OTP on this new phone
-    recent = (
-        db.query(OTP)
-        .filter(OTP.phone == body.new_phone, OTP.is_used == False)
-        .order_by(OTP.created_at.desc())
-        .first()
-    )
-    if recent:
-        from datetime import timezone
-
-        created = recent.created_at
-        if created.tzinfo is None:
-            created = created.replace(tzinfo=timezone.utc)
-        elapsed = (datetime.now(timezone.utc) - created).total_seconds()
-        if elapsed < OTP_COOLDOWN_SECONDS:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"Please wait {int(OTP_COOLDOWN_SECONDS - elapsed)}s before requesting another OTP",
-            )
-
-    code = generate_otp()
-    expiry = now_utc() + timedelta(minutes=OTP_EXPIRY_MINUTES)
-    otp = OTP(phone=body.new_phone, code=code, expires_at=expiry)
-    db.add(otp)
-    db.commit()
+    try:
+        code = issue_otp(db, body.new_phone, OtpPurpose.PHONE_CHANGE)
+    except OtpCooldownError as cooldown:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Please wait {cooldown.retry_after_seconds}s before requesting another OTP",
+        )
 
     sent = await send_otp(body.new_phone, code)
     if not sent:
@@ -1401,7 +1326,9 @@ async def phone_change_send_otp(
 
 
 @router.post("/phone/change/verify", response_model=UserResponse)
+@limiter.limit("10/minute")
 def phone_change_verify(
+    request: Request,
     body: ChangePhoneVerifyRequest,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1430,36 +1357,19 @@ def phone_change_verify(
             detail="Phone number already registered to another account",
         )
 
-    from datetime import timezone
-
-    now_utc = datetime.now(timezone.utc)
-    otp_record = (
-        db.query(OTP)
-        .filter(
-            OTP.phone == body.new_phone,
-            OTP.code == body.code,
-            OTP.is_used == False,
-        )
-        .order_by(OTP.created_at.desc())
-        .first()
-    )
-    expires = otp_record.expires_at if otp_record else None
-    if expires and expires.tzinfo is None:
-        expires = expires.replace(tzinfo=timezone.utc)
-
-    if not otp_record or not expires or expires < now_utc:
+    if not consume_otp(db, body.new_phone, OtpPurpose.PHONE_CHANGE, body.code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired OTP"
         )
 
     try:
-        otp_record.is_used = True
         current_user.phone = body.new_phone
+        # Every session ends, access tokens included: revoking only the refresh
+        # tokens left each device signed in until its access token expired.
+        revoke_all_user_tokens(str(current_user.id), db)
+        current_user.tokens_valid_from = now_utc()
         db.commit()
         db.refresh(current_user)
-
-        # Revoke all tokens — user must re-login on all devices
-        revoke_all_user_tokens(str(current_user.id), db)
     except Exception as e:
         logger.error(f"Error changing phone for user {current_user.id}: {e}", exc_info=True)
         raise HTTPException(
