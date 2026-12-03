@@ -1,0 +1,25 @@
+"""Mounts every ``/api/v1`` router, in the order FastAPI must match them.
+
+Static paths (``/issues/search``) must be registered before parameterised ones
+(``/issues/{issue_id}``) of the same prefix; keep that order when adding a domain.
+Domains move here one pull request at a time (roadmap P4).
+"""
+
+from fastapi import APIRouter
+
+from app.schemas.api_response import ApiResponse
+
+API_V1_PREFIX = "/api/v1"
+API_VERSION = "1"
+
+api_v1_router = APIRouter(prefix=API_V1_PREFIX)
+
+
+@api_v1_router.get(
+    "/meta",
+    response_model=ApiResponse[dict],
+    summary="API version, for clients deciding between /api/v1 and the legacy paths",
+    tags=["Meta"],
+)
+def get_api_meta() -> ApiResponse[dict]:
+    return ApiResponse[dict](data={"version": API_VERSION})

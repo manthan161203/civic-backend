@@ -124,6 +124,8 @@ from app.routes import (
 )
 from app.services.pool_monitor import PoolHealthCheckThread
 from app.services.utils import get_users_with_roles
+from app.api.v1.router import API_V1_PREFIX, api_v1_router
+from app.schemas.api_response import ErrorDetail, build_error
 
 logger = get_logger("main")
 
@@ -194,12 +196,17 @@ app.add_middleware(RequestSizeLimitMiddleware, max_body_size=settings.MAX_BODY_S
 app.add_middleware(SlowAPIMiddleware)
 
 
+def _is_api_v1(request: Request) -> bool:
+    """True for /api/v1 requests, whose errors use the ApiResponse envelope."""
+    return request.url.path.startswith(API_V1_PREFIX + "/")
+
+
 @app.exception_handler(RateLimitExceeded)
-async def rate_limit_handler(_request: Request, exc: RateLimitExceeded):
-    return JSONResponse(
-        status_code=429,
-        content={"detail": "Too many requests. Please slow down."},
-    )
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    message = "Too many requests. Please slow down."
+    if _is_api_v1(request):
+        return JSONResponse(status_code=429, content=build_error(message))
+    return JSONResponse(status_code=429, content={"detail": message})
 
 
 @app.middleware("http")
@@ -245,6 +252,12 @@ async def civic_exception_handler(request: Request, exc: CivicException):
         exc.message,
         exc_info=exc.status_code >= 500,
     )
+    if _is_api_v1(request):
+        field = exc.details.get("field") if isinstance(exc.details, dict) else None
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=build_error(exc.message, [ErrorDetail(field=field, message=exc.message)]),
+        )
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.message, **exc.to_dict()},
@@ -252,12 +265,29 @@ async def civic_exception_handler(request: Request, exc: CivicException):
 
 
 @app.exception_handler(StarletteHTTPException)
-async def http_exception_handler(_request: Request, exc: StarletteHTTPException):
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    if _is_api_v1(request):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=build_error(str(exc.detail)),
+            headers=getattr(exc, "headers", None),
+        )
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
 
 @app.exception_handler(RequestValidationError)
-async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    if _is_api_v1(request):
+        details = [
+            ErrorDetail(
+                # ("query", "page") -> "page"; the location kind is noise to a client.
+                field=".".join(str(part) for part in err["loc"][1:]) or None,
+                message=err["msg"],
+                code=err["type"],
+            )
+            for err in exc.errors()
+        ]
+        return JSONResponse(status_code=422, content=build_error("Validation error", details))
     errors = []
     for err in exc.errors():
         err_copy = {k: v for k, v in err.items() if k != "ctx"}
@@ -822,3 +852,6 @@ app.include_router(sync.router)  # offline sync
 # exist (`Issue.title`, `Issue.assigned_to`, `assigned_to_id`) and had never run.
 # The working functionality is duplicated by scoped equivalents in admin.py.
 app.include_router(public.router)
+# The versioned API. Its routes answer in the ApiResponse envelope, and so do its
+# errors (see the handlers above); the unversioned routes keep their old shapes.
+app.include_router(api_v1_router)

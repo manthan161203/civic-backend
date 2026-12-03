@@ -74,6 +74,8 @@ app/schemas/         6 modules; ~30 more Pydantic models are still defined insid
 app/core/            config, deps (auth + scope), security, exceptions, logger, rate_limit, time
 app/database.py      engine, SessionLocal, get_db, Base
 app/utils/geo_math.py  haversine_km / haversine_meters / bounding_box: the only distance math
+app/api/v1/router.py   the /api/v1 router (only /meta so far); errors under /api/v1 use the envelope
+app/constants/enums.py StrEnums for roles, statuses, priorities; new code compares against these
 alembic/             migrations (hand-written revision ids)
 tests/               pytest on real Postgres; helpers in tests/conftest.py
 ```

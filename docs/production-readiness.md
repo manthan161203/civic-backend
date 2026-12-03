@@ -92,10 +92,13 @@ Each fix ships with a test that fails before it and passes after it.
 - [ ] `app/constants/enums.py` with StrEnums (`UserRole`, `IssueStatus`, `IssuePriority`,
       `IssueSeverity`, ...). Remove the duplicate enum sets in `app/core/constants.py` and
       `app/schemas/issue.py`.
-- [ ] `app/schemas/api_response.py` with `ApiResponse[T]`, `PageResponse[T]` and `ErrorDetail`, plus
+      Added 2026-12-03 (`app/constants/enums.py`); the duplicates go domain by domain in P4,
+      because their lowercase members (`IssueStatusEnum.open`) are used across every route.
+- [x] `app/schemas/api_response.py` with `ApiResponse[T]`, `PageResponse[T]` and `ErrorDetail`, plus
       one global exception handler.
 - [ ] `app/core/pagination.py`, `app/repositories/base_repository.py`, and the
-      `app/api/v1/router.py` skeleton.
+      `app/api/v1/router.py` skeleton. Pagination and the router (with `GET /api/v1/meta`) are
+      in; the base repository lands with the async session.
 - [ ] Move the jobs from `app/main.py` into `app/jobs/` (one file per job plus `job_runner.py`).
       Update the Dockerfile, compose, `run.py` and the tests that import `app.main.run_*`.
 - [x] `app/utils/geo_math.py` replaces the 7 haversine copies and 3 bounding-box approximations.

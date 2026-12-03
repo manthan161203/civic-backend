@@ -1,0 +1,61 @@
+"""The closed sets of values the database enforces, as StrEnums.
+
+Each member's value is exactly the label stored in the matching Postgres enum,
+so these back the existing columns with no data migration. Code compares against
+these members instead of raw strings (CLAUDE.md, conventions). The older
+lowercase-member enums in ``app/schemas/issue.py`` move here domain by domain in
+roadmap P4.
+"""
+
+from enum import StrEnum
+
+
+class UserRole(StrEnum):
+    """Postgres ``user_role``, lowest to highest privilege."""
+
+    CITIZEN = "citizen"
+    WORKER = "worker"
+    WARD_ADMIN = "ward_admin"
+    TALUKA_ADMIN = "taluka_admin"
+    DISTRICT_ADMIN = "district_admin"
+    ADMIN = "admin"
+
+
+ADMIN_ROLES = frozenset(
+    {UserRole.WARD_ADMIN, UserRole.TALUKA_ADMIN, UserRole.DISTRICT_ADMIN, UserRole.ADMIN}
+)
+
+
+class IssueStatus(StrEnum):
+    """Postgres ``issue_status``. Escalated and blocked are flags, not statuses."""
+
+    OPEN = "open"
+    ASSIGNED = "assigned"
+    IN_PROGRESS = "in_progress"
+    RESOLVED = "resolved"
+    CLOSED = "closed"
+
+
+class IssuePriority(StrEnum):
+    """Postgres ``issue_priority``."""
+
+    URGENT = "urgent"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class IssueSeverity(StrEnum):
+    """Postgres ``issue_severity``."""
+
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
+class Language(StrEnum):
+    """Postgres ``user_language``."""
+
+    ENGLISH = "en"
+    HINDI = "hi"
+    GUJARATI = "gu"
