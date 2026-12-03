@@ -32,11 +32,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
-from app.core.deps import get_current_user, require_role
+from app.core.deps import apply_admin_scope, get_current_user, require_role
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.announcement import Announcement
-from app.services.utils import apply_not_deleted_filter, apply_pagination
+from app.services.utils import (
+    apply_not_deleted_filter,
+    apply_pagination,
+    validate_issue_status_filter,
+)
 from app.models.issue import Issue
 from app.models.issue_flag import IssueFlag
 from app.models.issue_vote import IssueVote
@@ -293,15 +297,22 @@ def search_issues(
 
     **Roles**: any authenticated user.
     """
+    # Before the try: its `except Exception` would turn the 422 into a 500.
+    validate_issue_status_filter(status_filter)
+
     try:
         query = db.query(Issue)
         query = apply_not_deleted_filter(query)
 
-        # Role-based visibility
+        # Role-based visibility. Admins go through the scope helper like every
+        # other issue read: a ward admin searches their ward, and an admin with
+        # no scope assigned gets nothing rather than the whole state.
         if current_user.role == "citizen":
             query = query.filter(Issue.reporter_id == current_user.id)
         elif current_user.role == "worker":
             query = query.filter(Issue.assigned_worker_id == current_user.id)
+        else:
+            query = apply_admin_scope(query, current_user, Issue)
 
         like = f"%{q}%"
         query = query.filter(
@@ -323,7 +334,8 @@ def search_issues(
 
         total = query.count()
         items = query.order_by(Issue.upvote_count.desc(), Issue.created_at.desc())
-        items = apply_pagination(items, page, size).all()
+        paginated, page, size = apply_pagination(items, page, size)
+        items = paginated.all()
     except Exception as e:
         logger.error(f"Error searching issues: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Search failed.")
@@ -726,7 +738,8 @@ def list_public_announcements(
 
         total = query.count()
         items = query.order_by(Announcement.created_at.desc())
-        items = apply_pagination(items, page, size).all()
+        paginated, page, size = apply_pagination(items, page, size)
+        items = paginated.all()
     except HTTPException:
         # Let the three deliberate 403s above through. Without this they were
         # caught by the handler below and re-raised as 500 "Failed to fetch

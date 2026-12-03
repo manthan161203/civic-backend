@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session, Query
 
 from app.models.issue import Issue
 from app.models.user import User
+from app.schemas.issue import IssueStatusEnum
 from app.core.constants import (
     MAX_PHOTO_SIZE_BYTES,
     ALLOWED_PHOTO_EXTENSIONS,
@@ -738,3 +739,27 @@ def check_resource_exists(model, filter_condition, db: Session) -> bool:
     except Exception as e:
         logger.error(f"Error checking resource existence: {str(e)}", exc_info=True)
         raise DatabaseError("query", f"Failed to check resource: {str(e)}")
+
+
+# Derived from the schema enum, not retyped, so a status added to the model cannot
+# drift out of the validator below.
+ISSUE_STATUS_VALUES = tuple(status.value for status in IssueStatusEnum)
+
+
+def validate_issue_status_filter(status_filter: Optional[str]) -> None:
+    """Reject a ``status`` query value that is not an issue status.
+
+    ``Issue.status`` is a native Postgres enum, so an unknown value does not
+    return zero rows: psycopg raises ``invalid input value for enum
+    issue_status``, and the list handlers' ``except Exception`` turned that into
+    a 500. Call this before the handler's ``try`` so the 422 reaches the client.
+
+    Raises:
+        ValidationError: ``status_filter`` is set and is not a status.
+    """
+    if status_filter is not None and status_filter not in ISSUE_STATUS_VALUES:
+        raise ValidationError(
+            "status",
+            f"must be one of {', '.join(ISSUE_STATUS_VALUES)}. Escalation and blocking "
+            "are not statuses: use is_escalated or is_blocked.",
+        )

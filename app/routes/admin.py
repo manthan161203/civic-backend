@@ -71,10 +71,11 @@ from app.schemas.auth import UserResponse
 # Admins get the variants carrying the reporter's phone number. Every other
 # router uses the plain IssueResponse, which has no phone field to emit — see
 # the docstring on IssueReporterInfo.
-from app.schemas.issue import IssueAdminListResponse, IssueAdminResponse, IssueStatusEnum
+from app.schemas.issue import IssueAdminListResponse, IssueAdminResponse
 from app.services.utils import (
     apply_not_deleted_filter,
     apply_active_filter,
+    validate_issue_status_filter,
 )
 from app.services.auth_service import revoke_all_user_tokens
 from app.services.admin_override import (
@@ -85,15 +86,6 @@ from app.core.exceptions import ResourceNotFoundError, ValidationError, Processi
 logger = get_logger("admin")
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
-
-# Derived from the schema enum, not retyped.
-#
-# `Issue.status` is a native Postgres enum, so a value outside this set does not
-# return zero rows — psycopg raises `invalid input value for enum issue_status`,
-# which the list handler's `except Exception` turns into a 500. Reading the set
-# off `IssueStatusEnum` means a status added to the model cannot drift out of
-# the validator that guards against exactly that.
-ISSUE_STATUS_VALUES = tuple(s.value for s in IssueStatusEnum)
 
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────
@@ -210,15 +202,7 @@ def list_all_issues(
     # `invalid input value for enum issue_status`, which the except below turns
     # into a 500. `escalated` and `blocked` are the two that were actually being
     # sent, which is why they are named in the message.
-    if status_filter is not None and status_filter not in ISSUE_STATUS_VALUES:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"status must be one of {', '.join(ISSUE_STATUS_VALUES)}. "
-                "Escalation and blocking are not statuses — use is_escalated "
-                "or is_blocked."
-            ),
-        )
+    validate_issue_status_filter(status_filter)
 
     if ai_flag is not None and ai_flag not in ("low_confidence", "poor_resolution"):
         # Not silently ignored — an unrecognised value returning the unfiltered
@@ -1202,6 +1186,9 @@ def export_issues(
     import csv
     import io
     from fastapi.responses import StreamingResponse
+
+    # Before the try: its `except Exception` would turn the 422 into a 500.
+    validate_issue_status_filter(status_filter)
 
     try:
         since = now_utc() - timedelta(days=days)
