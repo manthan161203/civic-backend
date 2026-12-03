@@ -36,18 +36,18 @@ logger = get_logger("rewards")
 
 POINT_VALUES: dict[str, int] = {
     # Citizen events
-    "report_issue":      10,
-    "issue_resolved":    20,
-    "vote_received":      5,
-    "rate_issue":         5,
-    "aadhar_verified":   50,
-    "first_report":      25,   # one-time bonus
+    "report_issue": 10,
+    "issue_resolved": 20,
+    "vote_received": 5,
+    "rate_issue": 5,
+    "aadhar_verified": 50,
+    "first_report": 25,  # one-time bonus
     # Worker events
-    "resolve_issue":     30,
-    "five_star_rating":  25,
-    "fast_resolve":      15,
-    "weekly_streak":     20,
-    "first_resolution":  25,   # one-time bonus
+    "resolve_issue": 30,
+    "five_star_rating": 25,
+    "fast_resolve": 15,
+    "weekly_streak": 20,
+    "first_resolution": 25,  # one-time bonus
 }
 
 # ── Badge definitions ─────────────────────────────────────────────────────────
@@ -156,6 +156,7 @@ def reference_for_period(event: str, user_id: uuid.UUID, period: str) -> uuid.UU
 
 # ── Main public API ───────────────────────────────────────────────────────────
 
+
 def award_event(
     db: Session,
     user_id: uuid.UUID,
@@ -167,7 +168,7 @@ def award_event(
 
     This function is non-fatal — any exception is logged and swallowed
     so that reward failures never block the main action.
-    
+
     FIX: HIGH PRIORITY BUG #6 - Concurrent reward isolation
     Points and badge unlocks are now in the same transaction.
 
@@ -225,14 +226,20 @@ def award_event(
         if result.rowcount == 0:
             logger.debug(
                 "Reward already awarded: user %s (%s) for reference %s",
-                user_id, event, reference_id,
+                user_id,
+                event,
+                reference_id,
             )
             return
 
         logger.info(f"Reward: user {user_id} +{points} pts ({event})")
 
     except Exception as e:
-        logger.error(f"Reward award failed for user {user_id} event {event}: {e}", exc_info=True, extra={"user_id": str(user_id), "event_type": event})
+        logger.error(
+            f"Reward award failed for user {user_id} event {event}: {e}",
+            exc_info=True,
+            extra={"user_id": str(user_id), "event_type": event},
+        )
         try:
             db.rollback()
         except Exception as rollback_err:
@@ -251,9 +258,7 @@ def award_event(
     try:
         _check_badge_unlocks(db, user_id, event)
     except Exception as e:
-        logger.error(
-            f"Badge check raised for user {user_id} event {event}: {e}", exc_info=True
-        )
+        logger.error(f"Badge check raised for user {user_id} event {event}: {e}", exc_info=True)
 
 
 def get_user_summary(db: Session, user_id: uuid.UUID) -> dict:
@@ -272,7 +277,8 @@ def get_user_summary(db: Session, user_id: uuid.UUID) -> dict:
     total_points = (
         db.query(func.sum(RewardTransaction.points))
         .filter(RewardTransaction.user_id == user_id)
-        .scalar() or 0
+        .scalar()
+        or 0
     )
 
     recent = (
@@ -291,6 +297,7 @@ def get_user_summary(db: Session, user_id: uuid.UUID) -> dict:
     )
 
     from app.models.user import User as _User
+
     user_obj = db.query(_User).filter(_User.id == user_id).first()
     user_role = user_obj.role if user_obj else "citizen"
     rank = _get_rank(db, user_id, total_points, role=user_role)
@@ -389,11 +396,15 @@ def get_leaderboard(
 
     # Batch fetch badge counts
     badge_rows = (
-        db.query(UserBadge.user_id, func.count(UserBadge.id))
-        .filter(UserBadge.user_id.in_(user_ids))
-        .group_by(UserBadge.user_id)
-        .all()
-    ) if user_ids else []
+        (
+            db.query(UserBadge.user_id, func.count(UserBadge.id))
+            .filter(UserBadge.user_id.in_(user_ids))
+            .group_by(UserBadge.user_id)
+            .all()
+        )
+        if user_ids
+        else []
+    )
     badge_map = {r[0]: r[1] for r in badge_rows}
 
     # Batch fetch tasks completed + avg rating (workers only)
@@ -401,6 +412,7 @@ def get_leaderboard(
     rating_map = {}
     if role == "worker" and user_ids:
         from app.models.issue import Issue
+
         task_q = db.query(
             Issue.assigned_worker_id,
             func.count(Issue.id),
@@ -415,7 +427,7 @@ def get_leaderboard(
             # points for the last 7 days beside a lifetime task count.
             task_q = task_q.filter(Issue.resolved_at >= cutoff)
         task_rows = task_q.group_by(Issue.assigned_worker_id).all()
-        tasks_map  = {r[0]: r[1] for r in task_rows}
+        tasks_map = {r[0]: r[1] for r in task_rows}
         rating_map = {r[0]: round(float(r[2]), 1) if r[2] else None for r in task_rows}
 
     # Batch resolve ward names for users whose ward string is null but have ward_id
@@ -423,6 +435,7 @@ def get_leaderboard(
     ward_name_map = {}
     if ward_id_users:
         from app.models.location import Ward
+
         ward_ids = [u.ward_id for u in ward_id_users]
         ward_objs = db.query(Ward).filter(Ward.id.in_(ward_ids)).all()
         ward_name_map = {w.id: w.name for w in ward_objs}
@@ -430,29 +443,34 @@ def get_leaderboard(
     for rank_idx, row in enumerate(rows, start=1):
         user = users_map.get(row.user_id)
         level, level_name = _points_to_level(row.total_points)
-        ward_name = (user.ward if user else None) or ward_name_map.get(user.ward_id) if user else None
+        ward_name = (
+            (user.ward if user else None) or ward_name_map.get(user.ward_id) if user else None
+        )
 
-        result.append({
-            "rank": rank_idx,
-            "user_id": str(row.user_id),
-            "name": (user.name if user else None) or "Unknown",
-            "ward": ward_name,
-            "total_points": row.total_points,
-            "level": level,
-            "level_name": level_name,
-            "badge_count": badge_map.get(row.user_id, 0),
-            "tasks_completed": tasks_map.get(row.user_id, 0),
-            "avg_rating": rating_map.get(row.user_id),
-        })
+        result.append(
+            {
+                "rank": rank_idx,
+                "user_id": str(row.user_id),
+                "name": (user.name if user else None) or "Unknown",
+                "ward": ward_name,
+                "total_points": row.total_points,
+                "level": level,
+                "level_name": level_name,
+                "badge_count": badge_map.get(row.user_id, 0),
+                "tasks_completed": tasks_map.get(row.user_id, 0),
+                "avg_rating": rating_map.get(row.user_id),
+            }
+        )
 
     return result
 
 
 # ── Badge unlock checks ───────────────────────────────────────────────────────
 
+
 def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: str) -> None:
     """After awarding points, check if any new badges should be unlocked.
-    
+
     **Optimization**: Single grouped query instead of N queries per badge check.
     """
     from app.models.reward import RewardTransaction, UserBadge
@@ -467,6 +485,7 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
 
     # ── OPTIMIZATION: Single query to get all event type counts ──
     from sqlalchemy import func
+
     event_counts = (
         db.query(
             RewardTransaction.event_type,
@@ -477,10 +496,10 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
         .group_by(RewardTransaction.event_type)
         .all()
     )
-    
+
     # Convert to dict for O(1) lookup
     counts = {row[0]: {"count": row[1], "points": row[2] or 0} for row in event_counts}
-    
+
     def _get_count(event_type: str) -> int:
         """Get count for an event type from pre-fetched counts."""
         return counts.get(event_type, {}).get("count", 0)
@@ -516,7 +535,7 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
         # ── Citizen badge checks ──────────────────────────────────────────────
         if user.role in ("citizen",):
             issue_count = _get_count("report_issue")
-            
+
             if issue_count >= 1:
                 _grant("first_report")
             if issue_count >= 10:
@@ -541,7 +560,7 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
         # ── Worker badge checks ───────────────────────────────────────────────
         elif user.role == "worker":
             resolve_count = _get_count("resolve_issue")
-            
+
             if resolve_count >= 1:
                 _grant("first_resolution")
             if resolve_count >= 10:
@@ -571,10 +590,15 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
         # award_event had just added — the user lost the points and the log said
         # they got them. award_event now commits points before calling this, so
         # a failure here costs a badge and nothing else.
-        logger.error(f"Badge check failed for user {user_id}: {e}", exc_info=True, extra={"user_id": str(user_id)})
+        logger.error(
+            f"Badge check failed for user {user_id}: {e}",
+            exc_info=True,
+            extra={"user_id": str(user_id)},
+        )
 
 
 # ── Weekly streak checker (called from auto-escalation loop or cron) ─────────
+
 
 def check_weekly_streaks(db: Session) -> int:
     """Award weekly_streak bonuses to workers who had zero rejections this week.
@@ -599,14 +623,13 @@ def check_weekly_streaks(db: Session) -> int:
             )
             .all()
         )
-        
+
         workers = get_users_by_role("worker", db)
         for worker in workers:
             # A rejection means the worker's ID appears in an issue's rejected_by_ids
             # updated within the past 7 days.
             rejected_this_week = any(
-                str(worker.id) in (issue.rejected_by_ids or [])
-                for issue in recent_active_issues
+                str(worker.id) in (issue.rejected_by_ids or []) for issue in recent_active_issues
             )
             if not rejected_this_week:
                 # Keyed to the ISO week so re-running the job cannot pay twice.
@@ -618,7 +641,9 @@ def check_weekly_streaks(db: Session) -> int:
                 # Sunday re-awarded every eligible worker.
                 iso = now_utc().isocalendar()
                 award_event(
-                    db, worker.id, "weekly_streak",
+                    db,
+                    worker.id,
+                    "weekly_streak",
                     reference_id=reference_for_period(
                         "weekly_streak", worker.id, f"{iso.year}-W{iso.week:02d}"
                     ),
@@ -634,10 +659,10 @@ def check_weekly_streaks(db: Session) -> int:
 # ── Level system ──────────────────────────────────────────────────────────────
 
 _LEVELS = [
-    (0,    1, "Newcomer"),
-    (100,  2, "Active"),
-    (300,  3, "Contributor"),
-    (600,  4, "Champion"),
+    (0, 1, "Newcomer"),
+    (100, 2, "Active"),
+    (300, 3, "Contributor"),
+    (600, 4, "Champion"),
     (1000, 5, "Hero"),
     (2000, 6, "Legend"),
 ]
@@ -686,6 +711,7 @@ def _notify_badge(user, badge_key: str) -> None:
         if not user.fcm_token:
             return
         from app.services.notification_service import _send_fcm
+
         badge = BADGE_DEFINITIONS.get(badge_key, {})
         icon = badge.get("icon", "badge")
         name = badge.get("name", badge_key)

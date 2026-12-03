@@ -81,9 +81,7 @@ def test_ward_admin_cannot_retriage_outside_their_ward(
 def test_priority_and_department_can_change_together(client, db, citizen, super_admin):
     issue = _make_issue(db, citizen, priority="low")
 
-    response = _patch(
-        client, super_admin, issue.id, {"priority": "high", "department": "roads"}
-    )
+    response = _patch(client, super_admin, issue.id, {"priority": "high", "department": "roads"})
     assert response.status_code == 200, response.text
 
     db.refresh(issue)
@@ -105,7 +103,9 @@ def test_citizen_cannot_set_priority_on_their_own_issue(client, db, citizen):
 
 
 def test_worker_cannot_set_priority_on_their_assigned_task(client, db, citizen, worker):
-    issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned", priority="low")
+    issue = _make_issue(
+        db, citizen, assigned_worker_id=worker.id, status="assigned", priority="low"
+    )
 
     response = _patch(client, worker, issue.id, {"priority": "urgent"})
     assert response.status_code == 200, response.text
@@ -153,9 +153,7 @@ def test_omitting_the_fields_leaves_them_alone(client, db, citizen, super_admin)
     assert (issue.priority, issue.department) == ("high", "water")
 
 
-def test_changing_department_does_not_reassign_the_worker(
-    client, db, citizen, worker, super_admin
-):
+def test_changing_department_does_not_reassign_the_worker(client, db, citizen, worker, super_admin):
     """`department` participates in auto-assignment matching, so a change leaves
     the current worker matched on the old one. Silently reassigning would pull a
     task out from under someone mid-job; the assignment is left for an admin to

@@ -35,24 +35,24 @@ def can_admin_override_access(
 ) -> bool:
     """
     Check if admin has active override permission for the target scope.
-    
+
     Args:
         admin: The admin user attempting access
         target_ward_id: Ward they're trying to access
         target_taluka_id: Taluka they're trying to access
         target_district_id: District they're trying to access
         db: Database session for checking active overrides
-    
+
     Returns:
         True if override is active and allows access, False otherwise
     """
     if not db:
         return False
-    
+
     # Super-admin never needs override
     if admin.role == "admin":
         return True
-    
+
     # Determine target scope level and ID
     if target_ward_id:
         scope_level = "ward"
@@ -65,7 +65,7 @@ def can_admin_override_access(
         target_scope_id = target_district_id
     else:
         return False
-    
+
     # Check if admin has active override for this scope
     active_override = (
         db.query(AdminOverride)
@@ -74,12 +74,12 @@ def can_admin_override_access(
             AdminOverride.scope_level == scope_level,
             AdminOverride.target_scope_id == target_scope_id,
             AdminOverride.revoked_at.is_(None),  # Not revoked
-            (AdminOverride.override_until.is_(None)) |  # Permanent or
-            (AdminOverride.override_until > now_utc())  # Not expired
+            (AdminOverride.override_until.is_(None))  # Permanent or
+            | (AdminOverride.override_until > now_utc()),  # Not expired
         )
         .first()
     )
-    
+
     return active_override is not None
 
 
@@ -94,7 +94,7 @@ def log_override_access(
 ) -> AdminOverrideLog:
     """
     Log an admin's override access for audit trail.
-    
+
     Args:
         admin: The admin performing the override access
         target_scope: What scope they're accessing outside their normal scope
@@ -103,17 +103,17 @@ def log_override_access(
         resource_id: ID of specific resource accessed
         duration_minutes: How long override is valid (None = permanent)
         db: Database session
-    
+
     Returns:
         Created AdminOverrideLog entry
     """
     if not db:
         raise ValueError("Database session required for logging override")
-    
+
     override_until = None
     if duration_minutes:
         override_until = now_utc() + timedelta(minutes=duration_minutes)
-    
+
     log = AdminOverrideLog(
         id=uuid.uuid4(),
         admin_id=admin.id,
@@ -124,24 +124,24 @@ def log_override_access(
         accessed_resource_id=resource_id,
         override_until=override_until,
     )
-    
+
     db.add(log)
     db.commit()
-    
+
     logger.info(
         f"Admin override logged: {admin.id} ({admin.role}) "
         f"accessing {target_scope} for {resource_type}. "
         f"Reason: {reason}. Until: {override_until or 'permanent'}",
-        extra={"audit": True}
+        extra={"audit": True},
     )
-    
+
     return log
 
 
 def revoke_override(override_id: uuid.UUID, db: Session) -> None:
     """
     Revoke an active override (set override_until to now).
-    
+
     Args:
         override_id: ID of override log to revoke
         db: Database session
@@ -159,8 +159,8 @@ def get_active_overrides(admin_id: uuid.UUID, db: Session) -> list:
         db.query(AdminOverrideLog)
         .filter(
             AdminOverrideLog.admin_id == admin_id,
-            (AdminOverrideLog.override_until.is_(None)) |
-            (AdminOverrideLog.override_until > now_utc())
+            (AdminOverrideLog.override_until.is_(None))
+            | (AdminOverrideLog.override_until > now_utc()),
         )
         .order_by(AdminOverrideLog.created_at.desc())
         .all()
@@ -175,22 +175,22 @@ def get_override_log(
 ) -> list:
     """
     Get override audit log for specified admin or all admins.
-    
+
     Args:
         admin_id: Specific admin to get log for (None = all admins)
         days: How many days back to retrieve
         db: Database session
-    
+
     Returns:
         List of AdminOverrideLog entries
     """
     if not db:
         return []
-    
+
     since = now_utc() - timedelta(days=days)
     query = db.query(AdminOverrideLog).filter(AdminOverrideLog.created_at >= since)
-    
+
     if admin_id:
         query = query.filter(AdminOverrideLog.admin_id == admin_id)
-    
+
     return query.order_by(AdminOverrideLog.created_at.desc()).all()

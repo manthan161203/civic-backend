@@ -24,26 +24,39 @@ from app.core.config import settings
 from app.core.deps import ADMIN_ROLES, apply_admin_scope, get_current_user, require_role
 from app.core.logger import get_logger
 from app.core.exceptions import (
-    ValidationError, ResourceNotFoundError, AuthorizationError,
-    ExternalServiceError, ProcessingError, CivicException
+    ValidationError,
+    ResourceNotFoundError,
+    AuthorizationError,
+    ExternalServiceError,
+    ProcessingError,
+    CivicException,
 )
 from app.core.constants import (
-    BUILT_IN_ISSUE_TYPES, ISSUE_SEVERITY_DEFAULT, ISSUE_PRIORITY_DEFAULT, ISSUE_PRIORITY_URGENT, ISSUE_STATUS_CLOSED,
-    DAILY_ISSUE_LIMIT_CITIZEN
+    BUILT_IN_ISSUE_TYPES,
+    ISSUE_SEVERITY_DEFAULT,
+    ISSUE_PRIORITY_DEFAULT,
+    ISSUE_PRIORITY_URGENT,
+    ISSUE_STATUS_CLOSED,
+    DAILY_ISSUE_LIMIT_CITIZEN,
 )
 from app.database import get_db
 from app.models.issue import Issue
 from app.models.issue_comment import IssueComment
 from app.models.issue_vote import IssueVote
 from app.models.user import User
-from app.schemas.issue import IssueCommentCreate, IssueCommentResponse, IssueCreate, IssueListResponse, IssueResponse, IssueUpdate
+from app.schemas.issue import (
+    IssueCommentCreate,
+    IssueCommentResponse,
+    IssueCreate,
+    IssueListResponse,
+    IssueResponse,
+    IssueUpdate,
+)
 from app.services.ai_service import check_duplicate, classify_issue
 from app.services.geo_service import auto_assign
 from app.services.notification_service import notify, notify_localized, send_sms_status_update
 from app.services.storage import upload_image_or_raise
-from app.services.utils import (
-    validate_photo_file, get_issue_or_404, batch_commit
-)
+from app.services.utils import validate_photo_file, get_issue_or_404, batch_commit
 
 logger = get_logger("issues")
 
@@ -54,11 +67,10 @@ router = APIRouter(prefix="/issues", tags=["Issues"])
 # Helper Functions
 # ───────────────────────────────────────────────────────────────────────────────
 
+
 def _get_comment_count(db: Session, issue_id: uuid.UUID) -> int:
     """Get the number of comments for a single issue."""
-    count = db.query(func.count(IssueComment.id)).filter(
-        IssueComment.issue_id == issue_id
-    ).scalar()
+    count = db.query(func.count(IssueComment.id)).filter(IssueComment.issue_id == issue_id).scalar()
     return count or 0
 
 
@@ -66,29 +78,32 @@ def _populate_comment_counts(db: Session, responses: List[IssueResponse]) -> Non
     """Populate comment_count for a list of IssueResponse objects in-place."""
     if not responses:
         return
-    
+
     issue_ids = [r.id for r in responses]
     comment_counts = {}
-    
+
     if issue_ids:
-        rows = db.query(IssueComment.issue_id, func.count(IssueComment.id)).filter(
-            IssueComment.issue_id.in_(issue_ids)
-        ).group_by(IssueComment.issue_id).all()
+        rows = (
+            db.query(IssueComment.issue_id, func.count(IssueComment.id))
+            .filter(IssueComment.issue_id.in_(issue_ids))
+            .group_by(IssueComment.issue_id)
+            .all()
+        )
         comment_counts = {row[0]: row[1] for row in rows}
-    
+
     for resp in responses:
         resp.comment_count = comment_counts.get(resp.id, 0)
 
 
 def _validate_status_transition(current_status: str, new_status: str, user_role: str) -> None:
     """Validate that a status transition is allowed for the given role.
-    
+
     Valid transitions:
     - Admin: open → assigned, assigned → in_progress, in_progress → resolved, resolved → closed
     - Worker: assigned → in_progress, in_progress → resolved
     - Citizen: resolved → closed, open → open (reopen) [when is_admin=true in body]
     - Anyone: * → open (reopen if issue was resolved/closed)
-    
+
     FIX: HIGH PRIORITY BUG #3 - Status transition validation missing
     """
     # The table below is written in terms of "admin". Every admin role carries
@@ -108,22 +123,22 @@ def _validate_status_transition(current_status: str, new_status: str, user_role:
         ("closed", "open"): {"admin"},  # Reopen
         ("open", "open"): {"citizen", "worker", "admin"},  # No-op
     }
-    
+
     transition = (current_status, new_status)
     if transition not in valid_transitions:
         raise ValidationError(
             "invalid_status_transition",
             f"Cannot transition from '{current_status}' to '{new_status}' for role '{user_role}'. "
             f"Valid next states from '{current_status}': "
-            f"{', '.join(dst for (src, dst) in valid_transitions.keys() if src == current_status)}"
+            f"{', '.join(dst for (src, dst) in valid_transitions.keys() if src == current_status)}",
         )
-    
+
     if user_role not in valid_transitions[transition]:
         allowed_roles = valid_transitions[transition]
         raise ValidationError(
             "unauthorized_status_transition",
             f"Role '{user_role}' cannot transition to '{new_status}'. "
-            f"Allowed roles: {', '.join(sorted(allowed_roles))}"
+            f"Allowed roles: {', '.join(sorted(allowed_roles))}",
         )
 
 
@@ -176,20 +191,14 @@ async def create_issue(
                 raise ValidationError(
                     "daily_limit",
                     f"Daily limit reached. You can report at most {DAILY_ISSUE_LIMIT_CITIZEN} "
-                    f"issues per day. Please try again tomorrow."
+                    f"issues per day. Please try again tomorrow.",
                 )
 
         # ──── GPS BOUNDS VALIDATION ────────────────────────────────────────────
         if not (-90 <= body.latitude <= 90):
-            raise ValidationError(
-                "latitude",
-                "Latitude must be between -90 and 90"
-            )
+            raise ValidationError("latitude", "Latitude must be between -90 and 90")
         if not (-180 <= body.longitude <= 180):
-            raise ValidationError(
-                "longitude",
-                "Longitude must be between -180 and 180"
-            )
+            raise ValidationError("longitude", "Longitude must be between -180 and 180")
 
         # ──── WARD RESOLUTION ────────────────────────────────────────────────
         resolved_ward = body.ward or current_user.ward
@@ -197,9 +206,7 @@ async def create_issue(
             ward_obj = db.query(WardModel).filter(WardModel.id == body.ward_id).first()
             if not ward_obj:
                 raise ResourceNotFoundError(
-                    "ward",
-                    f"Ward with ID {body.ward_id} not found",
-                    {"ward_id": str(body.ward_id)}
+                    "ward", f"Ward with ID {body.ward_id} not found", {"ward_id": str(body.ward_id)}
                 )
             resolved_ward = ward_obj.name
 
@@ -209,15 +216,18 @@ async def create_issue(
 
         if body.issue_type not in BUILT_IN_ISSUE_TYPES:
             # Check if it's an approved custom type
-            custom = db.query(CustomIssueType).filter(
-                CustomIssueType.slug == body.issue_type,
-                CustomIssueType.is_approved == True
-            ).first()
+            custom = (
+                db.query(CustomIssueType)
+                .filter(
+                    CustomIssueType.slug == body.issue_type, CustomIssueType.is_approved == True
+                )
+                .first()
+            )
             if not custom:
                 raise ValidationError(
                     "issue_type",
                     f"Issue type '{body.issue_type}' is not approved yet or invalid. "
-                    f"Built-in types: {', '.join(sorted(BUILT_IN_ISSUE_TYPES))}"
+                    f"Built-in types: {', '.join(sorted(BUILT_IN_ISSUE_TYPES))}",
                 )
             custom.usage_count += 1
             final_issue_type = custom.slug
@@ -227,7 +237,7 @@ async def create_issue(
                 if not body.custom_issue_type_label.strip():
                     raise ValidationError(
                         "custom_issue_type_label",
-                        "Custom type label cannot be empty when issue_type is 'other'"
+                        "Custom type label cannot be empty when issue_type is 'other'",
                     )
                 custom_label = body.custom_issue_type_label.strip()
 
@@ -237,7 +247,9 @@ async def create_issue(
             issue_type=final_issue_type,
             custom_issue_type_label=custom_label,
             severity=body.severity or ISSUE_SEVERITY_DEFAULT,
-            priority=ISSUE_PRIORITY_URGENT if body.is_sos else (body.priority or ISSUE_PRIORITY_DEFAULT),
+            priority=ISSUE_PRIORITY_URGENT
+            if body.is_sos
+            else (body.priority or ISSUE_PRIORITY_DEFAULT),
             department=body.department,
             description=body.description,
             latitude=body.latitude,
@@ -254,21 +266,21 @@ async def create_issue(
         if body.issue_type == "other" and body.custom_issue_type_label:
             try:
                 slug = re.sub(r"[^a-z0-9]+", "_", custom_label.lower()).strip("_")
-                existing = db.query(CustomIssueType).filter(
-                    CustomIssueType.slug == slug
-                ).first()
+                existing = db.query(CustomIssueType).filter(CustomIssueType.slug == slug).first()
                 if existing:
                     existing.usage_count += 1
                 else:
-                    db.add(CustomIssueType(
-                        label=custom_label,
-                        slug=slug,
-                        suggested_by=current_user.id,
-                    ))
+                    db.add(
+                        CustomIssueType(
+                            label=custom_label,
+                            slug=slug,
+                            suggested_by=current_user.id,
+                        )
+                    )
             except Exception as e:
                 logger.warning(
                     f"Failed to track custom issue type: {str(e)}",
-                    extra={"custom_label": custom_label}
+                    extra={"custom_label": custom_label},
                 )
 
         # ──── SOS ESCALATION ────────────────────────────────────────────────
@@ -280,8 +292,8 @@ async def create_issue(
                 extra={
                     "issue_id": str(issue.id),
                     "reporter_id": str(current_user.id),
-                    "location": f"({body.latitude},{body.longitude})"
-                }
+                    "location": f"({body.latitude},{body.longitude})",
+                },
             )
 
         # ──── DUPLICATE DETECTION ───────────────────────────────────────────
@@ -296,21 +308,18 @@ async def create_issue(
                     "error": str(e),
                     "issue_type": body.issue_type,
                     "lat": body.latitude,
-                    "lng": body.longitude
-                }
+                    "lng": body.longitude,
+                },
             )
 
         if not duplicate:
             # Rule-based fallback: same type + same ward within 24h
             since = now_utc() - timedelta(hours=24)
-            rule_duplicate = (
-                db.query(Issue)
-                .filter(
-                    Issue.issue_type == body.issue_type,
-                    Issue.is_deleted == False,
-                    Issue.created_at >= since,
-                    Issue.status != ISSUE_STATUS_CLOSED,
-                )
+            rule_duplicate = db.query(Issue).filter(
+                Issue.issue_type == body.issue_type,
+                Issue.is_deleted == False,
+                Issue.created_at >= since,
+                Issue.status != ISSUE_STATUS_CLOSED,
             )
             if body.ward_id:
                 rule_duplicate = rule_duplicate.filter(Issue.ward_id == body.ward_id)
@@ -323,10 +332,7 @@ async def create_issue(
             issue.parent_issue_id = duplicate.id
             logger.info(
                 "Issue marked as duplicate",
-                extra={
-                    "issue_id": str(issue.id),
-                    "parent_issue_id": str(duplicate.id)
-                }
+                extra={"issue_id": str(issue.id), "parent_issue_id": str(duplicate.id)},
             )
 
         # ──── PERSIST ISSUE ────────────────────────────────────────────────
@@ -355,7 +361,7 @@ async def create_issue(
                     except Exception as e:
                         logger.error(
                             "Failed to notify worker of assignment",
-                            extra={"worker_id": str(worker.id), "error": str(e)}
+                            extra={"worker_id": str(worker.id), "error": str(e)},
                         )
 
                     # SMS notification to reporter
@@ -370,21 +376,18 @@ async def create_issue(
                     except Exception as e:
                         logger.error(
                             "Failed to send SMS to reporter",
-                            extra={"reporter_id": str(current_user.id), "error": str(e)}
+                            extra={"reporter_id": str(current_user.id), "error": str(e)},
                         )
 
                     logger.info(
                         "Issue auto-assigned to worker",
-                        extra={
-                            "issue_id": str(issue.id),
-                            "worker_id": str(worker.id)
-                        }
+                        extra={"issue_id": str(issue.id), "worker_id": str(worker.id)},
                     )
             except ExternalServiceError as e:
                 # Auto-assignment is non-critical, log and continue
                 logger.warning(
                     "Auto-assignment service unavailable",
-                    extra={"issue_id": str(issue.id), "error": str(e)}
+                    extra={"issue_id": str(issue.id), "error": str(e)},
                 )
 
         # ──── SOS BROADCAST ─────────────────────────────────────────────────
@@ -400,22 +403,20 @@ async def create_issue(
                     lon1, lat1, lon2, lat2 = map(radians, [lon1, lat1, lon2, lat2])
                     dlon = lon2 - lon1
                     dlat = lat2 - lat1
-                    a = sin(dlat/2)**2 + cos(lat1) * cos(lat2) * sin(dlon/2)**2
+                    a = sin(dlat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
                     c = 2 * asin(sqrt(a))
                     r = 6371  # Radius of earth in kilometers
                     return c * r
 
-                nearby_citizens = db.query(User).filter(
-                    User.role == "citizen",
-                    User.is_active == True
-                ).all()
+                nearby_citizens = (
+                    db.query(User).filter(User.role == "citizen", User.is_active == True).all()
+                )
 
                 notified = 0
                 for citizen in nearby_citizens:
                     if citizen.latitude and citizen.longitude:
                         dist = haversine(
-                            issue.latitude, issue.longitude,
-                            citizen.latitude, citizen.longitude
+                            issue.latitude, issue.longitude, citizen.latitude, citizen.longitude
                         )
                         if dist <= 0.5:  # 500m
                             try:
@@ -424,7 +425,7 @@ async def create_issue(
                                     user_id=str(citizen.id),
                                     title="DANGER: Hazard Near You",
                                     body=f"Critical hazard reported near {issue.address or 'your area'}. "
-                                         f"Please avoid the area.",
+                                    f"Please avoid the area.",
                                     notification_type="system",
                                     issue_id=str(issue.id),
                                     fcm_token=citizen.fcm_token,
@@ -437,15 +438,14 @@ async def create_issue(
                 db.commit()
                 logger.warning(
                     "SOS broadcast completed",
-                    extra={"issue_id": str(issue.id), "notified_citizens": notified}
+                    extra={"issue_id": str(issue.id), "notified_citizens": notified},
                 )
 
                 # Notify all admins
                 try:
-                    admins = db.query(User).filter(
-                        User.role == "admin",
-                        User.is_active == True
-                    ).all()
+                    admins = (
+                        db.query(User).filter(User.role == "admin", User.is_active == True).all()
+                    )
                     for admin_user in admins:
                         notify_localized(
                             db=db,
@@ -460,27 +460,27 @@ async def create_issue(
                         )
                     logger.info(
                         "SOS alert sent to admins",
-                        extra={"issue_id": str(issue.id), "admin_count": len(admins)}
+                        extra={"issue_id": str(issue.id), "admin_count": len(admins)},
                     )
                 except Exception as e:
                     logger.error(
                         "Failed to notify admins of SOS",
-                        extra={"issue_id": str(issue.id), "error": str(e)}
+                        extra={"issue_id": str(issue.id), "error": str(e)},
                     )
             except Exception as e:
                 logger.error(
-                    "SOS broadcast failed",
-                    extra={"issue_id": str(issue.id), "error": str(e)}
+                    "SOS broadcast failed", extra={"issue_id": str(issue.id), "error": str(e)}
                 )
 
         # ──── REWARDS ───────────────────────────────────────────────────────
         try:
             from app.services.rewards_service import award_event
+
             award_event(db, current_user.id, "report_issue", reference_id=issue.id)
         except Exception as e:
             logger.warning(
                 "Failed to award points for issue report",
-                extra={"reporter_id": str(current_user.id), "error": str(e)}
+                extra={"reporter_id": str(current_user.id), "error": str(e)},
             )
 
         # ──── RESPONSE ──────────────────────────────────────────────────────
@@ -490,8 +490,8 @@ async def create_issue(
                 "issue_id": str(issue.id),
                 "reporter_id": str(current_user.id),
                 "is_sos": body.is_sos,
-                "is_duplicate": issue.is_duplicate
-            }
+                "is_duplicate": issue.is_duplicate,
+            },
         )
         result = IssueResponse.model_validate(issue)
         result.comment_count = _get_comment_count(db, issue.id)
@@ -504,12 +504,9 @@ async def create_issue(
         logger.error(
             "Unexpected error creating issue",
             extra={"reporter_id": str(current_user.id), "error": str(e)},
-            exc_info=True
+            exc_info=True,
         )
-        raise ProcessingError(
-            "issue_creation",
-            "Failed to create issue. Please try again later."
-        )
+        raise ProcessingError("issue_creation", "Failed to create issue. Please try again later.")
 
     # NOTE: 90 lines of unreachable code were removed here.
     #
@@ -566,8 +563,7 @@ async def upload_photos(
             # Only reporter can upload before photos
             if str(issue.reporter_id) != str(current_user.id):
                 raise AuthorizationError(
-                    "upload_before_photos",
-                    "Only the issue reporter can upload before photos"
+                    "upload_before_photos", "Only the issue reporter can upload before photos"
                 )
         else:  # after
             # Only assigned worker or admin can upload after photos
@@ -576,25 +572,26 @@ async def upload_photos(
             if not (is_assigned_worker or is_admin):
                 raise AuthorizationError(
                     "upload_after_photos",
-                    "Only the assigned worker or admin can upload after photos"
+                    "Only the assigned worker or admin can upload after photos",
                 )
 
         # ──── VALIDATE INPUTS ───────────────────────────────────────────────
         if not photos or len(photos) == 0:
-            raise ValidationError(
-                "photos",
-                "At least one photo is required"
-            )
+            raise ValidationError("photos", "At least one photo is required")
 
         # `hasattr(globals(), name)` asks whether a *dict object* has that
         # attribute, which is always False — so this was hardwired to 10 and the
         # constant it referenced was never defined anyway. Now a real setting.
         max_photos = settings.MAX_PHOTOS_PER_ISSUE
-        current_photo_count = len(issue.before_photos or []) if photo_type == "before" else len(issue.after_photos or [])
+        current_photo_count = (
+            len(issue.before_photos or [])
+            if photo_type == "before"
+            else len(issue.after_photos or [])
+        )
         if current_photo_count + len(photos) > max_photos:
             raise ValidationError(
                 "photos",
-                f"Maximum {max_photos} photos allowed per issue. Current: {current_photo_count}, requesting: {len(photos)}"
+                f"Maximum {max_photos} photos allowed per issue. Current: {current_photo_count}, requesting: {len(photos)}",
             )
 
         # ──── PROCESS UPLOADED FILES ────────────────────────────────────────
@@ -611,7 +608,7 @@ async def upload_photos(
                 validate_photo_file(
                     photo_file.filename or "unknown",
                     len(file_bytes),
-                    photo_file.content_type or "application/octet-stream"
+                    photo_file.content_type or "application/octet-stream",
                 )
 
                 # Determine MIME type
@@ -640,8 +637,8 @@ async def upload_photos(
                         extra={
                             "issue_id": str(issue_id),
                             "photo_type": photo_type,
-                            "size_bytes": len(file_bytes)
-                        }
+                            "size_bytes": len(file_bytes),
+                        },
                     )
 
                 except ExternalServiceError:
@@ -651,7 +648,7 @@ async def upload_photos(
                         "Storage",
                         f"Failed to upload photo: {str(e)}",
                         transient=False,
-                        details={"filename": photo_file.filename}
+                        details={"filename": photo_file.filename},
                     )
 
             except CivicException:
@@ -662,8 +659,8 @@ async def upload_photos(
                     extra={
                         "issue_id": str(issue_id),
                         "filename": (photo_file.filename or "unknown"),
-                        "error": str(e)
-                    }
+                        "error": str(e),
+                    },
                 )
                 raise
 
@@ -686,14 +683,14 @@ async def upload_photos(
                             "issue_id": str(issue_id),
                             "ai_type": ai_result.get("issue_type"),
                             "ai_severity": ai_result.get("severity"),
-                            "ai_confidence": ai_result.get("confidence")
-                        }
+                            "ai_confidence": ai_result.get("confidence"),
+                        },
                     )
                 except Exception as e:
                     # AI classification is non-critical
                     logger.warning(
                         "AI classification failed (non-critical)",
-                        extra={"issue_id": str(issue_id), "error": str(e)}
+                        extra={"issue_id": str(issue_id), "error": str(e)},
                     )
         else:  # after photos
             issue.after_photos = (issue.after_photos or []) + uploaded_urls
@@ -709,8 +706,8 @@ async def upload_photos(
                 "issue_id": str(issue_id),
                 "photo_type": photo_type,
                 "photo_count": len(uploaded_urls),
-                "uploader_id": str(current_user.id)
-            }
+                "uploader_id": str(current_user.id),
+            },
         )
 
         result = IssueResponse.model_validate(issue)
@@ -728,14 +725,11 @@ async def upload_photos(
                 "issue_id": str(issue_id),
                 "photo_type": photo_type,
                 "uploader_id": str(current_user.id),
-                "error": str(e)
+                "error": str(e),
             },
-            exc_info=True
+            exc_info=True,
         )
-        raise ProcessingError(
-            "photo_upload",
-            "Failed to upload photos. Please try again."
-        )
+        raise ProcessingError("photo_upload", "Failed to upload photos. Please try again.")
 
 
 @router.delete("/{issue_id}/photos", response_model=IssueResponse)
@@ -767,20 +761,36 @@ def delete_photo(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
 
     if photo_type == "before" and str(issue.reporter_id) != str(current_user.id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the reporter can remove before photos")
-    if photo_type == "after" and current_user.role != "admin" and str(issue.assigned_worker_id) != str(current_user.id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only the assigned worker or admin can remove after photos")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the reporter can remove before photos",
+        )
+    if (
+        photo_type == "after"
+        and current_user.role != "admin"
+        and str(issue.assigned_worker_id) != str(current_user.id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the assigned worker or admin can remove after photos",
+        )
 
     try:
         if photo_type == "before":
             photos = [p for p in (issue.before_photos or []) if p != url]
             if len(photos) == len(issue.before_photos or []):
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo URL not found in before_photos")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Photo URL not found in before_photos",
+                )
             issue.before_photos = photos
         else:
             photos = [p for p in (issue.after_photos or []) if p != url]
             if len(photos) == len(issue.after_photos or []):
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Photo URL not found in after_photos")
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Photo URL not found in after_photos",
+                )
             issue.after_photos = photos
 
         db.commit()
@@ -875,8 +885,12 @@ def list_issues(
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     issue_type: Optional[str] = Query(None, description="Filter by issue type"),
     ward: Optional[str] = Query(None, description="Filter by ward"),
-    priority: Optional[str] = Query(None, description="Filter by priority (critical, high, medium, low)"),
-    sort: Optional[str] = Query(None, description="Sort order: newest (default), oldest, most_upvoted"),
+    priority: Optional[str] = Query(
+        None, description="Filter by priority (critical, high, medium, low)"
+    ),
+    sort: Optional[str] = Query(
+        None, description="Sort order: newest (default), oldest, most_upvoted"
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -930,19 +944,27 @@ def list_issues(
     # Batch-check which issues the current user has upvoted
     user_voted_ids = set()
     if items:
-        voted_rows = db.query(IssueVote.issue_id).filter(
-            IssueVote.issue_id.in_([i.id for i in items]),
-            IssueVote.user_id == current_user.id,
-        ).all()
+        voted_rows = (
+            db.query(IssueVote.issue_id)
+            .filter(
+                IssueVote.issue_id.in_([i.id for i in items]),
+                IssueVote.user_id == current_user.id,
+            )
+            .all()
+        )
         user_voted_ids = {row[0] for row in voted_rows}
 
     # Batch fetch comment counts for all issues
     comment_counts = {}
     if items:
         from app.models.issue_comment import IssueComment
-        comment_rows = db.query(IssueComment.issue_id, func.count(IssueComment.id)).filter(
-            IssueComment.issue_id.in_([i.id for i in items])
-        ).group_by(IssueComment.issue_id).all()
+
+        comment_rows = (
+            db.query(IssueComment.issue_id, func.count(IssueComment.id))
+            .filter(IssueComment.issue_id.in_([i.id for i in items]))
+            .group_by(IssueComment.issue_id)
+            .all()
+        )
         comment_counts = {row[0]: row[1] for row in comment_rows}
 
     response_items = []
@@ -969,9 +991,9 @@ def list_following_issues(
 ):
     """Return issues the current user has upvoted (following)."""
     try:
-        voted_issue_ids = db.query(IssueVote.issue_id).filter(
-            IssueVote.user_id == current_user.id
-        ).subquery()
+        voted_issue_ids = (
+            db.query(IssueVote.issue_id).filter(IssueVote.user_id == current_user.id).subquery()
+        )
 
         query = db.query(Issue).filter(
             Issue.id.in_(voted_issue_ids),
@@ -979,17 +1001,31 @@ def list_following_issues(
             Issue.reporter_id != current_user.id,  # own issues are in "My Issues" tab
         )
         total = query.count()
-        items = query.order_by(Issue.created_at.desc(), Issue.id.desc()).offset((page - 1) * size).limit(size).all()
+        items = (
+            query.order_by(Issue.created_at.desc(), Issue.id.desc())
+            .offset((page - 1) * size)
+            .limit(size)
+            .all()
+        )
     except Exception as e:
-        logger.error(f"Error listing following issues for user {current_user.id}: {e}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to fetch following issues.")
+        logger.error(
+            f"Error listing following issues for user {current_user.id}: {e}", exc_info=True
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to fetch following issues.",
+        )
 
     from app.models.issue_comment import IssueComment
+
     comment_counts = {}
     if items:
-        comment_rows = db.query(IssueComment.issue_id, func.count(IssueComment.id)).filter(
-            IssueComment.issue_id.in_([i.id for i in items])
-        ).group_by(IssueComment.issue_id).all()
+        comment_rows = (
+            db.query(IssueComment.issue_id, func.count(IssueComment.id))
+            .filter(IssueComment.issue_id.in_([i.id for i in items]))
+            .group_by(IssueComment.issue_id)
+            .all()
+        )
         comment_counts = {row[0]: row[1] for row in comment_rows}
 
     response_items = []
@@ -1036,10 +1072,11 @@ def ward_health_score(
 
         # Speed factor computed in SQL
         from sqlalchemy import extract
+
         avg_resolution_secs = (
             base.filter(Issue.status.in_(["resolved", "closed"]), Issue.resolved_at.isnot(None))
             .with_entities(
-                func.avg(extract('epoch', Issue.resolved_at) - extract('epoch', Issue.created_at))
+                func.avg(extract("epoch", Issue.resolved_at) - extract("epoch", Issue.created_at))
             )
             .scalar()
         )
@@ -1099,12 +1136,16 @@ def reopen_issue(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
 
     if current_user.role == "worker":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Workers cannot reopen issues")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Workers cannot reopen issues"
+        )
     if current_user.role == "citizen" and str(issue.reporter_id) != str(current_user.id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     if issue.status != "resolved":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only resolved issues can be reopened")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Only resolved issues can be reopened"
+        )
 
     try:
         issue.status = "open"
@@ -1125,23 +1166,34 @@ def reopen_issue(
             admins = db.query(User).filter(User.role == "admin", User.is_active == True).all()
             for admin_user in admins:
                 notify_localized(
-                    db=db, user=admin_user, key="reopened",
-                    notification_type="system", issue_id=str(issue.id),
+                    db=db,
+                    user=admin_user,
+                    key="reopened",
+                    notification_type="system",
+                    issue_id=str(issue.id),
                     issue_id_short=str(issue.id)[:8],
-                    issue_type=issue.issue_type, ward=issue.ward or "unknown",
+                    issue_type=issue.issue_type,
+                    ward=issue.ward or "unknown",
                 )
         except Exception:
             pass
 
         # Try to auto-reassign
         from app.services.geo_service import auto_assign
+
         if auto_assign(issue, db):
             db.commit()
             db.refresh(issue)
             if issue.assigned_worker:
-                notify_localized(db=db, user=issue.assigned_worker, key="assignment",
-                                 notification_type="assignment", issue_id=str(issue.id),
-                                 issue_type=issue.issue_type, ward=issue.ward or "your area")
+                notify_localized(
+                    db=db,
+                    user=issue.assigned_worker,
+                    key="assignment",
+                    notification_type="assignment",
+                    issue_id=str(issue.id),
+                    issue_type=issue.issue_type,
+                    ward=issue.ward or "your area",
+                )
     except HTTPException:
         raise
     except Exception as e:
@@ -1181,16 +1233,26 @@ def get_issue_timeline(
     events = [{"event": "reported", "label": "Issue reported", "at": issue.created_at}]
 
     if issue.assigned_worker_id:
-        events.append({"event": "assigned", "label": "Assigned to a worker", "at": issue.updated_at})
+        events.append(
+            {"event": "assigned", "label": "Assigned to a worker", "at": issue.updated_at}
+        )
 
     if issue.status in ("in_progress", "resolved", "closed"):
-        events.append({"event": "in_progress", "label": "Worker started working", "at": issue.updated_at})
+        events.append(
+            {"event": "in_progress", "label": "Worker started working", "at": issue.updated_at}
+        )
 
     if issue.is_escalated and issue.escalated_at:
         events.append({"event": "escalated", "label": "Issue escalated", "at": issue.escalated_at})
 
     if issue.is_blocked:
-        events.append({"event": "blocked", "label": f"Blocked: {issue.blocked_reason}", "at": issue.updated_at})
+        events.append(
+            {
+                "event": "blocked",
+                "label": f"Blocked: {issue.blocked_reason}",
+                "at": issue.updated_at,
+            }
+        )
 
     if issue.status in ("resolved", "closed") and issue.resolved_at:
         events.append({"event": "resolved", "label": "Issue resolved", "at": issue.resolved_at})
@@ -1223,10 +1285,15 @@ def get_issue(
     if current_user.role == "worker" and str(issue.assigned_worker_id) != str(current_user.id):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
-    user_voted = db.query(IssueVote).filter(
-        IssueVote.issue_id == issue_id,
-        IssueVote.user_id == current_user.id,
-    ).first() is not None
+    user_voted = (
+        db.query(IssueVote)
+        .filter(
+            IssueVote.issue_id == issue_id,
+            IssueVote.user_id == current_user.id,
+        )
+        .first()
+        is not None
+    )
 
     result = IssueResponse.model_validate(issue)
     result.user_upvoted = user_voted
@@ -1276,11 +1343,17 @@ def update_issue(
                 if not was_rated:
                     try:
                         from app.services.rewards_service import award_event
+
                         award_event(db, current_user.id, "rate_issue", reference_id=issue.id)
                         # If 5-star, reward the worker too
                         if body.citizen_rating == 5 and issue.assigned_worker_id:
-                            award_event(db, issue.assigned_worker_id, "five_star_rating",
-                                        reference_id=issue.id, note="Citizen gave 5 stars")
+                            award_event(
+                                db,
+                                issue.assigned_worker_id,
+                                "five_star_rating",
+                                reference_id=issue.id,
+                                note="Citizen gave 5 stars",
+                            )
                     except Exception:
                         pass
             if body.status == "closed" and issue.status == "resolved":
@@ -1333,7 +1406,7 @@ def update_issue(
             if body.status is not None:
                 # FIX: HIGH PRIORITY BUG #3 - Validate status transitions
                 _validate_status_transition(issue.status, body.status, current_user.role)
-                
+
                 # Urgent/high priority issues require an after-photo before resolving
                 if (
                     body.status == "resolved"
@@ -1344,7 +1417,7 @@ def update_issue(
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"After-photo is required to resolve a {issue.priority}-priority issue. "
-                               "Upload via POST /issues/{id}/photos?photo_type=after first.",
+                        "Upload via POST /issues/{id}/photos?photo_type=after first.",
                     )
                 issue.status = body.status
             if body.resolution_notes is not None:
@@ -1373,37 +1446,53 @@ def update_issue(
         # Admin manually assigned a worker → notify the worker
         if is_scoped_admin and body.assigned_worker_id is not None and issue.assigned_worker:
             notify_localized(
-                db=db, user=issue.assigned_worker, key="assignment",
-                notification_type="assignment", issue_id=str(issue.id),
-                issue_type=issue.issue_type, ward=issue.ward or "your area",
+                db=db,
+                user=issue.assigned_worker,
+                key="assignment",
+                notification_type="assignment",
+                issue_id=str(issue.id),
+                issue_type=issue.issue_type,
+                ward=issue.ward or "your area",
             )
 
         # Admin/worker status change → notify reporter
-        if body.status is not None and (current_user.role == "worker" or is_scoped_admin) and issue.reporter:
+        if (
+            body.status is not None
+            and (current_user.role == "worker" or is_scoped_admin)
+            and issue.reporter
+        ):
             if body.status == "resolved":
                 notify_localized(
-                    db=db, user=issue.reporter, key="resolution",
-                    notification_type="resolution", issue_id=str(issue.id),
-                    issue_type=issue.issue_type, ward=issue.ward or "your area",
+                    db=db,
+                    user=issue.reporter,
+                    key="resolution",
+                    notification_type="resolution",
+                    issue_id=str(issue.id),
+                    issue_type=issue.issue_type,
+                    ward=issue.ward or "your area",
                 )
             elif body.status == "in_progress":
                 notify_localized(
-                    db=db, user=issue.reporter, key="in_progress",
-                    notification_type="status_update", issue_id=str(issue.id),
-                    issue_type=issue.issue_type, ward=issue.ward or "your area",
+                    db=db,
+                    user=issue.reporter,
+                    key="in_progress",
+                    notification_type="status_update",
+                    issue_id=str(issue.id),
+                    issue_type=issue.issue_type,
+                    ward=issue.ward or "your area",
                 )
 
         # Citizen closes the issue → notify assigned worker
-        if (
-            current_user.role == "citizen"
-            and body.status == "closed"
-            and issue.assigned_worker
-        ):
+        if current_user.role == "citizen" and body.status == "closed" and issue.assigned_worker:
             notify_localized(
-                db=db, user=issue.assigned_worker, key="closed",
-                notification_type="status_update", issue_id=str(issue.id),
+                db=db,
+                user=issue.assigned_worker,
+                key="closed",
+                notification_type="status_update",
+                issue_id=str(issue.id),
                 issue_id_short=str(issue.id)[:8],
-                issue_type=issue.issue_type, ward=issue.ward or "your area",
+                issue_type=issue.issue_type,
+                ward=issue.ward or "your area",
             )
 
         # Citizen rates the resolution → notify worker with their score
@@ -1413,9 +1502,13 @@ def update_issue(
             and issue.assigned_worker
         ):
             notify_localized(
-                db=db, user=issue.assigned_worker, key="rated",
-                notification_type="status_update", issue_id=str(issue.id),
-                issue_type=issue.issue_type, ward=issue.ward or "your area",
+                db=db,
+                user=issue.assigned_worker,
+                key="rated",
+                notification_type="status_update",
+                issue_id=str(issue.id),
+                issue_type=issue.issue_type,
+                ward=issue.ward or "your area",
                 rating=body.citizen_rating,
             )
     except Exception:
@@ -1466,7 +1559,9 @@ def _check_comment_access(issue: Issue, current_user: User, db: Session) -> None
         )
 
 
-@router.post("/{issue_id}/comments", response_model=IssueCommentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{issue_id}/comments", response_model=IssueCommentResponse, status_code=status.HTTP_201_CREATED
+)
 def add_comment(
     issue_id: uuid.UUID,
     body: IssueCommentCreate,
@@ -1496,35 +1591,45 @@ def add_comment(
 
     # MEDIUM PRIORITY BUG FIX #3: Comment nesting DoS protection
     MAX_COMMENT_DEPTH = 5
-    
+
     # Validate parent_id if provided
     if body.parent_id:
-        parent = db.query(IssueComment).filter(
-            IssueComment.id == body.parent_id,
-            IssueComment.issue_id == issue_id,
-        ).first()
+        parent = (
+            db.query(IssueComment)
+            .filter(
+                IssueComment.id == body.parent_id,
+                IssueComment.issue_id == issue_id,
+            )
+            .first()
+        )
         if not parent:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent comment not found")
-        
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Parent comment not found"
+            )
+
         # Check nesting depth to prevent DoS
         depth = 1
         current_parent = parent
         while current_parent.parent_id:
             depth += 1
-            current_parent = db.query(IssueComment).filter(
-                IssueComment.id == current_parent.parent_id
-            ).first()
+            current_parent = (
+                db.query(IssueComment).filter(IssueComment.id == current_parent.parent_id).first()
+            )
             if not current_parent:
                 break
             if depth >= MAX_COMMENT_DEPTH:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Comment nesting exceeds maximum depth of {MAX_COMMENT_DEPTH} levels"
+                    detail=f"Comment nesting exceeds maximum depth of {MAX_COMMENT_DEPTH} levels",
                 )
 
     # Only workers and admins may post internal notes; silently downgrade for citizens
     is_internal = body.is_internal and current_user.role in (
-        "worker", "admin", "district_admin", "taluka_admin", "ward_admin"
+        "worker",
+        "admin",
+        "district_admin",
+        "taluka_admin",
+        "ward_admin",
     )
 
     try:
@@ -1551,23 +1656,32 @@ def add_comment(
     try:
         if (
             not is_internal
-            and current_user.role in ("worker", "admin", "district_admin", "taluka_admin", "ward_admin")
+            and current_user.role
+            in ("worker", "admin", "district_admin", "taluka_admin", "ward_admin")
             and issue.reporter
             and str(issue.reporter_id) != str(current_user.id)
         ):
             notify_localized(
-                db=db, user=issue.reporter, key="comment",
-                notification_type="status_update", issue_id=str(issue.id),
-                issue_type=issue.issue_type, ward=issue.ward or "your area",
+                db=db,
+                user=issue.reporter,
+                key="comment",
+                notification_type="status_update",
+                issue_id=str(issue.id),
+                issue_type=issue.issue_type,
+                ward=issue.ward or "your area",
             )
         # Notify the parent comment's author when someone replies (skip self-replies)
         if body.parent_id and parent:
             parent_author = db.query(User).filter(User.id == parent.author_id).first()
             if parent_author and str(parent_author.id) != str(current_user.id):
                 notify_localized(
-                    db=db, user=parent_author, key="reply",
-                    notification_type="status_update", issue_id=str(issue.id),
-                    issue_type=issue.issue_type, ward=issue.ward or "your area",
+                    db=db,
+                    user=parent_author,
+                    key="reply",
+                    notification_type="status_update",
+                    issue_id=str(issue.id),
+                    issue_type=issue.issue_type,
+                    ward=issue.ward or "your area",
                 )
     except Exception:
         pass  # notifications are best-effort
@@ -1610,15 +1724,19 @@ def list_comments(
 
     # Citizens only see public comments; workers and admins see everything
     can_see_internal = current_user.role in (
-        "worker", "admin", "district_admin", "taluka_admin", "ward_admin"
+        "worker",
+        "admin",
+        "district_admin",
+        "taluka_admin",
+        "ward_admin",
     )
     q = db.query(IssueComment).filter(IssueComment.issue_id == issue_id)
     if not can_see_internal:
         # Citizens: hide internal notes AND comments authored by workers
         q = (
             q.join(User, User.id == IssueComment.author_id)
-             .filter(IssueComment.is_internal == False)  # noqa: E712
-             .filter(User.role.notin_(["worker"]))
+            .filter(IssueComment.is_internal == False)  # noqa: E712
+            .filter(User.role.notin_(["worker"]))
         )
     all_comments = q.order_by(IssueComment.created_at).limit(limit).all()
 
@@ -1660,10 +1778,14 @@ def delete_comment(
     if not issue:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
 
-    comment = db.query(IssueComment).filter(
-        IssueComment.id == comment_id,
-        IssueComment.issue_id == issue_id,
-    ).first()
+    comment = (
+        db.query(IssueComment)
+        .filter(
+            IssueComment.id == comment_id,
+            IssueComment.issue_id == issue_id,
+        )
+        .first()
+    )
     if not comment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Comment not found")
 
@@ -1695,20 +1817,23 @@ def delete_comment(
 # SLA & Auto-Escalation Endpoints (Admin Only)
 # ───────────────────────────────────────────────────────────────────────────────
 
+
 @router.get("/sla/dashboard", response_model=dict)
 def sla_dashboard(
-    current_user: User = Depends(require_role("admin", "district_admin", "taluka_admin", "ward_admin")),
+    current_user: User = Depends(
+        require_role("admin", "district_admin", "taluka_admin", "ward_admin")
+    ),
     db: Session = Depends(get_db),
 ):
     """SLA Dashboard: overview of issues violating or approaching SLA Thresholds.
-    
+
     Provides metrics on:
     - Escalated issues count and details
     - Issues approaching SLA breach
     - SLA compliance rate by priority
-    
+
     **Roles**: admin only.
-    
+
     Returns:
         {
             "escalated_count": int,
@@ -1721,7 +1846,7 @@ def sla_dashboard(
     """
     try:
         now = datetime.now(timezone.utc)
-        
+
         # SLA thresholds (hours)
         SLA_THRESHOLDS = {
             "urgent": 24,
@@ -1729,26 +1854,25 @@ def sla_dashboard(
             "medium": 72,
             "low": 168,
         }
-        
+
         # Fetch all open/assigned/in_progress issues
         open_issues = (
             db.query(Issue)
             .filter(
-                Issue.status.in_(["open", "assigned", "in_progress"]),
-                Issue.is_deleted == False
+                Issue.status.in_(["open", "assigned", "in_progress"]), Issue.is_deleted == False
             )
             .all()
         )
-        
+
         escalated_issues = []
         at_risk_issues = []
-        
+
         for issue in open_issues:
             sla_hours = SLA_THRESHOLDS.get(issue.priority, 72)
             cutoff = issue.created_at + timedelta(hours=sla_hours)
             time_remaining = cutoff - now
             hours_remaining = time_remaining.total_seconds() / 3600
-            
+
             issue_data = {
                 "id": str(issue.id),
                 "id_short": str(issue.id)[:8],
@@ -1762,12 +1886,12 @@ def sla_dashboard(
                 "is_escalated": issue.is_escalated,
                 "escalated_at": issue.escalated_at.isoformat() if issue.escalated_at else None,
             }
-            
+
             if issue.is_escalated:
                 escalated_issues.append(issue_data)
             elif hours_remaining < 2:  # Less than 2 hours until breach
                 at_risk_issues.append(issue_data)
-        
+
         # Compliance by priority
         compliance_by_priority = {}
         for priority in ["urgent", "high", "medium", "low"]:
@@ -1775,7 +1899,8 @@ def sla_dashboard(
             if priority_issues:
                 sla_hours = SLA_THRESHOLDS[priority]
                 compliant = sum(
-                    1 for i in priority_issues
+                    1
+                    for i in priority_issues
                     if (now - i.created_at).total_seconds() / 3600 <= sla_hours
                 )
                 compliance_by_priority[priority] = {
@@ -1784,7 +1909,7 @@ def sla_dashboard(
                     "violated": len(priority_issues) - compliant,
                     "compliance_rate": round((compliant / len(priority_issues) * 100), 1),
                 }
-        
+
         return {
             "escalated_count": len(escalated_issues),
             "escalated_issues": sorted(escalated_issues, key=lambda x: x["created_at"]),
@@ -1804,18 +1929,20 @@ def sla_dashboard(
 @router.get("/sla/{issue_id}", response_model=dict)
 def issue_sla_status(
     issue_id: uuid.UUID,
-    current_user: User = Depends(require_role("admin", "district_admin", "taluka_admin", "ward_admin")),
+    current_user: User = Depends(
+        require_role("admin", "district_admin", "taluka_admin", "ward_admin")
+    ),
     db: Session = Depends(get_db),
 ):
     """Get detailed SLA status for a specific issue.
-    
+
     Shows:
     - SLA threshold based on priority
     - Time spent vs. SLA
     - Escalation history
-    
+
     **Roles**: admin only.
-    
+
     Returns:
         {
             "issue_id": str,
@@ -1835,26 +1962,28 @@ def issue_sla_status(
         issue = db.query(Issue).filter(Issue.id == issue_id).first()
         if not issue:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
-        
+
         SLA_THRESHOLDS = {
             "urgent": 24,
             "high": 48,
             "medium": 72,
             "low": 168,
         }
-        
+
         now = datetime.now(timezone.utc)
         sla_hours = SLA_THRESHOLDS.get(issue.priority, 72)
         sla_cutoff = issue.created_at + timedelta(hours=sla_hours)
         time_elapsed = (now - issue.created_at).total_seconds() / 3600
         time_remaining = (sla_cutoff - now).total_seconds() / 3600
         sla_breach = now > sla_cutoff
-        
+
         escalation_reason = ""
         if issue.is_escalated and sla_breach:
             hours_overdue = (now - sla_cutoff).total_seconds() / 3600
-            escalation_reason = f"SLA violated by {round(hours_overdue, 1)}h ({sla_hours}h threshold)"
-        
+            escalation_reason = (
+                f"SLA violated by {round(hours_overdue, 1)}h ({sla_hours}h threshold)"
+            )
+
         return {
             "issue_id": str(issue.id),
             "priority": issue.priority,
@@ -1880,6 +2009,7 @@ def issue_sla_status(
 
 # ── Multilingual Voice Transcription ─────────────────────────────────────────
 
+
 @router.post("/transcribe", response_model=dict)
 async def transcribe_audio(
     audio: UploadFile = File(..., description="Audio file (.m4a, .wav, .mp3, .ogg)"),
@@ -1901,7 +2031,16 @@ async def transcribe_audio(
         ``{ "text": "transcribed content", "language": "hi", "duration_seconds": 12.5 }``
     """
     import os
-    ALLOWED_TYPES = {"audio/m4a", "audio/mp4", "audio/mpeg", "audio/wav", "audio/ogg", "audio/x-m4a", "audio/aac"}
+
+    ALLOWED_TYPES = {
+        "audio/m4a",
+        "audio/mp4",
+        "audio/mpeg",
+        "audio/wav",
+        "audio/ogg",
+        "audio/x-m4a",
+        "audio/aac",
+    }
     ALLOWED_EXTENSIONS = {".m4a", ".mp4", ".mp3", ".wav", ".ogg", ".aac"}
     MAX_SIZE = 25 * 1024 * 1024  # 25 MB
 
@@ -1913,7 +2052,9 @@ async def transcribe_audio(
         ext = os.path.splitext(audio.filename or "")[1].lower()
         ctype = (audio.content_type or "").split(";")[0].strip()
         if ext not in ALLOWED_EXTENSIONS or ctype not in ALLOWED_TYPES:
-            raise HTTPException(status_code=400, detail="Unsupported audio format. Use .m4a, .mp3, .wav, or .ogg.")
+            raise HTTPException(
+                status_code=400, detail="Unsupported audio format. Use .m4a, .mp3, .wav, or .ogg."
+            )
 
         # Read audio data
         audio_data = await audio.read()
@@ -1922,7 +2063,9 @@ async def transcribe_audio(
         if len(audio_data) < 1000:
             raise HTTPException(status_code=400, detail="Audio file too small or empty.")
 
-        logger.info(f"Transcription request: user={current_user.id}, lang={language}, size={len(audio_data)}")
+        logger.info(
+            f"Transcription request: user={current_user.id}, lang={language}, size={len(audio_data)}"
+        )
 
         # A feature that is switched off is a 501, not a 200 with an empty
         # string. Returning `{"text": ""}` is indistinguishable from a
@@ -1946,7 +2089,9 @@ async def transcribe_audio(
                 resp = await client.post(
                     "https://api.openai.com/v1/audio/transcriptions",
                     headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
-                    files={"file": (audio.filename or "audio.m4a", audio_data, ctype or "audio/m4a")},
+                    files={
+                        "file": (audio.filename or "audio.m4a", audio_data, ctype or "audio/m4a")
+                    },
                     data={"model": "whisper-1", "language": language},
                 )
 
@@ -1974,5 +2119,3 @@ async def transcribe_audio(
     except Exception as e:
         logger.error(f"Transcription error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Transcription failed.")
-
-

@@ -25,10 +25,21 @@ from app.models.worker_complaint import WorkerComplaint
 from app.models.worker_shift import WorkerShift
 
 __all__ = [
-    "User", "OTP", "RefreshToken",
-    "District", "Taluka", "Ward",
-    "Issue", "IssueComment", "IssueSquad", "IssueVote", "IssueFlag",
-    "IssueBookmark", "CustomIssueType", "Dispute", "SatisfactionSurvey",
+    "User",
+    "OTP",
+    "RefreshToken",
+    "District",
+    "Taluka",
+    "Ward",
+    "Issue",
+    "IssueComment",
+    "IssueSquad",
+    "IssueVote",
+    "IssueFlag",
+    "IssueBookmark",
+    "CustomIssueType",
+    "Dispute",
+    "SatisfactionSurvey",
     "WorkerComplaint",
     "SyncedAction",
     "Notification",
@@ -40,5 +51,6 @@ __all__ = [
     "GeofenceAlert",
     "WardSubscription",
     "WorkerShift",
-    "RewardTransaction", "UserBadge",
+    "RewardTransaction",
+    "UserBadge",
 ]

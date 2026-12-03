@@ -76,7 +76,10 @@ def get_current_user(
     # missing `iat` as "older than any cutoff" rather than trusting it.
     if user.tokens_valid_from is not None:
         issued_at = payload.get("iat")
-        if issued_at is None or datetime.fromtimestamp(issued_at, tz=timezone.utc) < user.tokens_valid_from:
+        if (
+            issued_at is None
+            or datetime.fromtimestamp(issued_at, tz=timezone.utc) < user.tokens_valid_from
+        ):
             logger.warning(f"Token rejected: issued before credential cutoff for user {user_id}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -235,12 +238,12 @@ def apply_admin_scope(query, admin_user: User, model):
             query = query.filter(model.district_id == scope["district_id"])
         else:
             # Model only has ward_id — resolve via Ward → Taluka subquery
-            taluka_ids = select(Taluka.id).where(
-                Taluka.district_id == scope["district_id"]
-            ).scalar_subquery()
-            ward_ids = select(Ward.id).where(
-                Ward.taluka_id.in_(taluka_ids)
-            ).scalar_subquery()
+            taluka_ids = (
+                select(Taluka.id)
+                .where(Taluka.district_id == scope["district_id"])
+                .scalar_subquery()
+            )
+            ward_ids = select(Ward.id).where(Ward.taluka_id.in_(taluka_ids)).scalar_subquery()
             query = query.filter(model.ward_id.in_(ward_ids))
     return query
 

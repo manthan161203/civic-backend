@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 class RewardTransactionOut(BaseModel):
     """A single entry in a user's point ledger."""
+
     id: str
     points: int
     event_type: str
@@ -21,6 +22,7 @@ class RewardTransactionOut(BaseModel):
 
 class BadgeOut(BaseModel):
     """A badge earned by a user (includes earn timestamp)."""
+
     key: str
     name: str
     description: str
@@ -30,6 +32,7 @@ class BadgeOut(BaseModel):
 
 class BadgeDefinitionOut(BaseModel):
     """A badge definition for the badge gallery (no earn timestamp)."""
+
     key: str
     name: str
     description: str
@@ -42,11 +45,12 @@ class UserRewardSummary(BaseModel):
 
     Returned by ``GET /me/rewards``.
     """
+
     total_points: int
     rank: int
     level: int
     level_name: str
-    next_level_points: Optional[int] = None   # None when at max level
+    next_level_points: Optional[int] = None  # None when at max level
     recent_transactions: List[RewardTransactionOut]
     badges: List[BadgeOut]
 
@@ -56,6 +60,7 @@ class LeaderboardEntry(BaseModel):
 
     Returned by ``GET /leaderboard/citizens`` and ``GET /leaderboard/workers``.
     """
+
     rank: int
     user_id: str
     name: str

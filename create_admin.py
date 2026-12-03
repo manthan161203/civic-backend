@@ -38,8 +38,11 @@ def main():
         sys.exit(1)
 
     import re
+
     if not re.match(r"^\+?[1-9]\d{9,14}$", phone):
-        print("ERROR: Invalid phone number format. Must be 10-15 digits, optionally starting with +")
+        print(
+            "ERROR: Invalid phone number format. Must be 10-15 digits, optionally starting with +"
+        )
         sys.exit(1)
 
     name = input("Admin display name (e.g. Manthan Patel): ").strip() or None
@@ -68,7 +71,9 @@ def main():
         existing = get_user_by_phone(phone, db)
         if existing:
             if existing.role == "admin":
-                print(f"\n✓ Admin with phone {phone} already exists (id={existing.id}, name={existing.name}).")
+                print(
+                    f"\n✓ Admin with phone {phone} already exists (id={existing.id}, name={existing.name})."
+                )
                 print("  No changes made. You can log in using OTP.")
             else:
                 print(f"\n  User with phone {phone} exists but has role='{existing.role}'.")
@@ -104,8 +109,8 @@ def main():
 
   ID    : {admin.id}
   Phone : {admin.phone}
-  Name  : {admin.name or '(not set)'}
-  Ward  : {admin.ward or '(not set)'}
+  Name  : {admin.name or "(not set)"}
+  Ward  : {admin.ward or "(not set)"}
   Role  : {admin.role}
 
   Next steps:

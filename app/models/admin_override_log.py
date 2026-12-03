@@ -26,16 +26,20 @@ class AdminOverrideLog(Base):
     __tablename__ = "admin_override_logs"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    admin_id = Column(
-        UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
-    )
+    admin_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True)
     admin_role = Column(String(50), nullable=False)  # The role of the admin performing override
     target_scope = Column(String(255), nullable=False)  # e.g., "ward:123", "taluka:456"
     reason = Column(String(500), nullable=False)  # Why they needed to access this data
-    accessed_resource_type = Column(String(50), nullable=False)  # "issue", "worker", "announcement", etc.
+    accessed_resource_type = Column(
+        String(50), nullable=False
+    )  # "issue", "worker", "announcement", etc.
     accessed_resource_id = Column(UUID(as_uuid=True), nullable=True)  # ID of the accessed resource
-    override_until = Column(DateTime(timezone=True), nullable=True)  # When override expires (if temporary)
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+    override_until = Column(
+        DateTime(timezone=True), nullable=True
+    )  # When override expires (if temporary)
+    created_at = Column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
 
     def __repr__(self):
         return f"<AdminOverrideLog {self.admin_id} -> {self.target_scope} at {self.created_at}>"

@@ -27,7 +27,7 @@ from app.core.logger import get_logger
 
 logger = get_logger("retry_service")
 
-T = TypeVar('T')
+T = TypeVar("T")
 
 # Transient errors that should trigger a retry.
 #
@@ -45,6 +45,7 @@ PERMANENT_ERRORS = (IntegrityError, ProgrammingError, DataError)
 
 class RetryConfig:
     """Configuration for exponential backoff retry logic."""
+
     def __init__(
         self,
         max_retries: int = 3,
@@ -61,10 +62,7 @@ class RetryConfig:
 
     def get_delay(self, attempt: int) -> float:
         """Calculate delay for the given attempt number with exponential backoff."""
-        delay = min(
-            self.initial_delay * (self.exponential_base ** attempt),
-            self.max_delay
-        )
+        delay = min(self.initial_delay * (self.exponential_base**attempt), self.max_delay)
 
         # Add jitter: random ±25% to prevent thundering herd
         if self.jitter:
@@ -75,10 +73,7 @@ class RetryConfig:
         return delay
 
 
-def retry_on_transient_error(
-    config: Optional[RetryConfig] = None,
-    logger_obj: Any = None
-):
+def retry_on_transient_error(config: Optional[RetryConfig] = None, logger_obj: Any = None):
     """Decorator for retrying functions on transient database errors.
 
     Implements exponential backoff with jitter to prevent thundering herd.
@@ -121,7 +116,7 @@ def retry_on_transient_error(
                     else:
                         log.error(
                             f"{func.__name__} failed after {config.max_retries} attempts: {str(e)}",
-                            exc_info=True
+                            exc_info=True,
                         )
 
             # All retries exhausted
@@ -139,7 +134,7 @@ def execute_with_retry(
     *args,
     config: Optional[RetryConfig] = None,
     session: Optional[Session] = None,
-    **kwargs
+    **kwargs,
 ) -> T:
     """Execute a function with exponential backoff retry logic.
 
@@ -192,10 +187,7 @@ def execute_with_retry(
                 )
                 time.sleep(delay)
             else:
-                logger.error(
-                    f"Failed after {config.max_retries} attempts: {str(e)}",
-                    exc_info=True
-                )
+                logger.error(f"Failed after {config.max_retries} attempts: {str(e)}", exc_info=True)
 
     if last_exception:
         raise last_exception

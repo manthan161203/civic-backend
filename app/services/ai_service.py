@@ -43,8 +43,19 @@ logger = get_logger("ai")
 
 _client: Optional[genai.Client] = None
 
-_EMPTY_CLASSIFICATION = {"issue_type": None, "severity": None, "confidence": None, "tags": [], "suggested_description": None}
-_EMPTY_VERIFICATION = {"is_resolved": None, "confidence": None, "resolution_quality": None, "notes": None}
+_EMPTY_CLASSIFICATION = {
+    "issue_type": None,
+    "severity": None,
+    "confidence": None,
+    "tags": [],
+    "suggested_description": None,
+}
+_EMPTY_VERIFICATION = {
+    "is_resolved": None,
+    "confidence": None,
+    "resolution_quality": None,
+    "notes": None,
+}
 
 
 def _get_client() -> Optional[genai.Client]:
@@ -67,6 +78,7 @@ def _get_client() -> Optional[genai.Client]:
 # ============================================================================
 # Scoped data-lookup agent
 # ============================================================================
+
 
 def execute_scoped_agent(user_message: str, current_user, db) -> str:
     """Answer a data question using the scoped tools in :mod:`app.services.ai_tools`.
@@ -151,7 +163,6 @@ Rules:
         return ""
 
 
-
 def _extract_json(text: str) -> dict:
     """Parse JSON from Gemini output, handling markdown code fences.
 
@@ -233,13 +244,13 @@ async def classify_issue(image_bytes: bytes, mime_type: str = "image/jpeg") -> d
     # worker — not just this one. FastAPI runs plain `def` handlers in a thread
     # pool automatically; `async def` ones it does not, so the blocking work has
     # to be handed off explicitly.
-    result = await run_in_threadpool(
-        _run_gemini, image_bytes, mime_type, CLASSIFY_ISSUE_PROMPT
-    )
+    result = await run_in_threadpool(_run_gemini, image_bytes, mime_type, CLASSIFY_ISSUE_PROMPT)
     if not result:
         logger.warning("Issue classification returned empty — AI unavailable or failed")
         return _EMPTY_CLASSIFICATION
-    logger.info(f"Issue classified: type={result.get('issue_type')} severity={result.get('severity')} confidence={result.get('confidence')}")
+    logger.info(
+        f"Issue classified: type={result.get('issue_type')} severity={result.get('severity')} confidence={result.get('confidence')}"
+    )
     return result
 
 
@@ -259,13 +270,13 @@ async def verify_resolution(image_bytes: bytes, mime_type: str = "image/jpeg") -
         Returns empty defaults if AI is unavailable.
     """
     # See the note in classify_issue — this is a multi-second blocking call.
-    result = await run_in_threadpool(
-        _run_gemini, image_bytes, mime_type, VERIFY_RESOLUTION_PROMPT
-    )
+    result = await run_in_threadpool(_run_gemini, image_bytes, mime_type, VERIFY_RESOLUTION_PROMPT)
     if not result:
         logger.warning("Resolution verification returned empty — AI unavailable or failed")
         return _EMPTY_VERIFICATION
-    logger.info(f"Resolution verified: resolved={result.get('is_resolved')} quality={result.get('resolution_quality')}")
+    logger.info(
+        f"Resolution verified: resolved={result.get('is_resolved')} quality={result.get('resolution_quality')}"
+    )
     return result
 
 
@@ -336,8 +347,7 @@ def build_dynamic_context(user_message: str, current_user, db, base_context: str
         agent_result = execute_scoped_agent(user_message, current_user, db)
         if agent_result:
             context += (
-                "\n\n--- DATA LOOKUP RESULTS ---\n"
-                f"Question: {user_message}\n\n{agent_result}"
+                f"\n\n--- DATA LOOKUP RESULTS ---\nQuestion: {user_message}\n\n{agent_result}"
             )
             logger.debug("Data lookup enriched context with %d chars", len(agent_result))
 
@@ -403,10 +413,12 @@ def summarise_insights(payload: dict) -> Optional[str]:
     )
 
     try:
-        response = model.invoke([
-            {"role": "system", "content": INSIGHTS_SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(facts, default=str)},
-        ])
+        response = model.invoke(
+            [
+                {"role": "system", "content": INSIGHTS_SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(facts, default=str)},
+            ]
+        )
         text = (response.content or "").strip()
         logger.debug("Insight narrative generated (%d chars)", len(text))
         return text or None

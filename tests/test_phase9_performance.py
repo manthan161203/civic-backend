@@ -76,8 +76,11 @@ def test_jobs_pass_delivers_queued_announcements(db, super_admin):
 
     citizens = [make_user(db, "citizen") for _ in range(3)]
     ann = Announcement(
-        id=uuid.uuid4(), title="Road closure", body="Main St closed",
-        author_id=super_admin.id, scope="state",
+        id=uuid.uuid4(),
+        title="Road closure",
+        body="Main St closed",
+        author_id=super_admin.id,
+        scope="state",
     )
     db.add(ann)
     db.flush()
@@ -86,9 +89,9 @@ def test_jobs_pass_delivers_queued_announcements(db, super_admin):
     db.refresh(ann)
     assert ann.push_dispatched_at is not None
 
-    notified = db.query(Notification).filter(
-        Notification.user_id.in_([c.id for c in citizens])
-    ).count()
+    notified = (
+        db.query(Notification).filter(Notification.user_id.in_([c.id for c in citizens])).count()
+    )
     assert notified == 3
 
 
@@ -126,8 +129,11 @@ def test_geofence_notification_radius_is_bounded(client, super_admin):
         "/admin/notifications/geofence",
         headers=auth_header(super_admin),
         params={
-            "latitude": 23.02, "longitude": 72.57, "radius_km": 99999,
-            "title": "spam", "body": "spam",
+            "latitude": 23.02,
+            "longitude": 72.57,
+            "radius_km": 99999,
+            "title": "spam",
+            "body": "spam",
         },
     )
     assert response.status_code == 422
@@ -139,10 +145,15 @@ def test_comment_listing_is_bounded(client, citizen, db):
 
     issue = _make_issue(db, citizen)
     for i in range(30):
-        db.add(IssueComment(
-            id=uuid.uuid4(), issue_id=issue.id, author_id=citizen.id,
-            body=f"comment {i}", is_internal=False,
-        ))
+        db.add(
+            IssueComment(
+                id=uuid.uuid4(),
+                issue_id=issue.id,
+                author_id=citizen.id,
+                body=f"comment {i}",
+                is_internal=False,
+            )
+        )
     db.flush()
 
     response = client.get(
@@ -184,7 +195,9 @@ def test_geofence_schema_matches_the_validator():
 
     with pytest.raises(ValidationError):
         CreateGeofenceRequest(
-            name="too big", latitude=23.0, longitude=72.0,
+            name="too big",
+            latitude=23.0,
+            longitude=72.0,
             radius_km=MAX_GEOFENCE_RADIUS_KM + 1,
         )
 
@@ -252,9 +265,7 @@ def test_retry_rolls_back_the_session_between_attempts():
             raise OperationalError("stmt", {}, Exception("server closed connection"))
         return "ok"
 
-    execute_with_retry(
-        _flaky, config=RetryConfig(max_retries=3, initial_delay=0), session=session
-    )
+    execute_with_retry(_flaky, config=RetryConfig(max_retries=3, initial_delay=0), session=session)
     assert session.rollbacks >= 1, "session was not rolled back before the retry"
 
 
@@ -291,9 +302,7 @@ def test_pool_health_handles_non_numeric_stats():
     """
     from app.services.pool_monitor import assess_pool_health
 
-    result = assess_pool_health(
-        {"checked_out": "N/A", "pool_size": 5, "overflow": "N/A"}
-    )
+    result = assess_pool_health({"checked_out": "N/A", "pool_size": 5, "overflow": "N/A"})
     assert result["status"] in ("healthy", "warning", "critical")
 
 

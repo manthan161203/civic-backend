@@ -36,14 +36,18 @@ class SendOTPRequest(BaseModel):
               Example: ``"+919876543210"``
     """
 
-    phone: str = Field(..., examples=["+919876543210"], description="Phone number with country code")
+    phone: str = Field(
+        ..., examples=["+919876543210"], description="Phone number with country code"
+    )
 
     @field_validator("phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
         v = v.strip()
         if not re.match(r"^\+?[1-9]\d{9,14}$", v):
-            raise ValueError("Invalid phone number. Must be 10-15 digits, optionally starting with +")
+            raise ValueError(
+                "Invalid phone number. Must be 10-15 digits, optionally starting with +"
+            )
         return v
 
 
@@ -291,11 +295,19 @@ class UpdateProfileRequest(BaseModel):
     email: Optional[str] = Field(None, description="Email address")
     language: Optional[str] = Field(None, description="Preferred language: en, hi, or gu")
     ward_id: Optional[UUID] = Field(None, description="Home ward UUID (citizens only)")
-    fcm_token: Optional[str] = Field(None, description="Firebase Cloud Messaging token for push notifications")
-    phone: Optional[str] = Field(None, description="Phone number (for social-auth users to add phone later)")
+    fcm_token: Optional[str] = Field(
+        None, description="Firebase Cloud Messaging token for push notifications"
+    )
+    phone: Optional[str] = Field(
+        None, description="Phone number (for social-auth users to add phone later)"
+    )
     ward: Optional[str] = Field(None, description="Ward/area name (deprecated, use ward_id)")
-    latitude: Optional[float] = Field(None, ge=-90, le=90, description="Home latitude for citizen location services")
-    longitude: Optional[float] = Field(None, ge=-180, le=180, description="Home longitude for citizen location services")
+    latitude: Optional[float] = Field(
+        None, ge=-90, le=90, description="Home latitude for citizen location services"
+    )
+    longitude: Optional[float] = Field(
+        None, ge=-180, le=180, description="Home longitude for citizen location services"
+    )
 
     @field_validator("language")
     @classmethod
@@ -324,14 +336,18 @@ class ChangePhoneSendOTPRequest(BaseModel):
         new_phone: The new phone number to switch to.
     """
 
-    new_phone: str = Field(..., examples=["+919876543210"], description="New phone number with country code")
+    new_phone: str = Field(
+        ..., examples=["+919876543210"], description="New phone number with country code"
+    )
 
     @field_validator("new_phone")
     @classmethod
     def validate_phone(cls, v: str) -> str:
         v = v.strip()
         if not re.match(r"^\+?[1-9]\d{9,14}$", v):
-            raise ValueError("Invalid phone number. Must be 10-15 digits, optionally starting with +")
+            raise ValueError(
+                "Invalid phone number. Must be 10-15 digits, optionally starting with +"
+            )
         return v
 
 
@@ -345,7 +361,9 @@ class ChangePhoneVerifyRequest(BaseModel):
         code:      The 6-digit OTP received on the new phone.
     """
 
-    new_phone: str = Field(..., examples=["+919876543210"], description="New phone number used in send-otp")
+    new_phone: str = Field(
+        ..., examples=["+919876543210"], description="New phone number used in send-otp"
+    )
     code: str = Field(..., examples=["123456"], description="6-digit OTP received on new phone")
 
     @field_validator("new_phone")
@@ -383,7 +401,9 @@ class RegisterRequest(BaseModel):
         confirm_password: Must match password field.
     """
 
-    phone: str = Field(..., examples=["+919876543210"], description="Phone number with country code")
+    phone: str = Field(
+        ..., examples=["+919876543210"], description="Phone number with country code"
+    )
     name: str = Field(..., min_length=2, description="Full display name")
     email: str = Field(..., examples=["user@example.com"], description="Email address")
     password: str = Field(
@@ -399,7 +419,9 @@ class RegisterRequest(BaseModel):
     def validate_phone(cls, v: str) -> str:
         v = v.strip()
         if not re.match(r"^\+?[1-9]\d{9,14}$", v):
-            raise ValueError("Invalid phone number. Must be 10-15 digits, optionally starting with +")
+            raise ValueError(
+                "Invalid phone number. Must be 10-15 digits, optionally starting with +"
+            )
         return v
 
     @field_validator("email")
@@ -443,7 +465,9 @@ class ForgotPasswordRequest(BaseModel):
         identifier: Email address or phone number registered with the account.
     """
 
-    identifier: str = Field(..., examples=["user@example.com"], description="Registered email or phone number")
+    identifier: str = Field(
+        ..., examples=["user@example.com"], description="Registered email or phone number"
+    )
 
 
 class ResetPasswordRequest(BaseModel):
@@ -459,7 +483,9 @@ class ResetPasswordRequest(BaseModel):
         confirm_password: Must match new_password.
     """
 
-    phone: str = Field(..., examples=["+919876543210"], description="Phone number that received the OTP")
+    phone: str = Field(
+        ..., examples=["+919876543210"], description="Phone number that received the OTP"
+    )
     code: str = Field(..., examples=["123456"], description="6-digit OTP code")
     new_password: str = Field(
         ...,

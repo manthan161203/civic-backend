@@ -81,7 +81,9 @@ def test_account_deletion_retires_the_session(client, db):
 def test_citizen_cannot_read_another_citizens_comments(client, citizen, other_citizen, db):
     """_check_comment_access was `pass` while three docstrings described it."""
     issue = _make_issue(db, other_citizen)
-    assert client.get(f"/issues/{issue.id}/comments", headers=auth_header(citizen)).status_code == 403
+    assert (
+        client.get(f"/issues/{issue.id}/comments", headers=auth_header(citizen)).status_code == 403
+    )
 
 
 def test_citizen_cannot_post_on_another_citizens_issue(client, citizen, other_citizen, db):
@@ -128,8 +130,12 @@ def test_survey_is_not_readable_by_other_citizens(client, citizen, other_citizen
     issue = _make_issue(db, other_citizen, status="resolved")
     db.add(
         SatisfactionSurvey(
-            id=uuid.uuid4(), issue_id=issue.id, citizen_id=other_citizen.id,
-            fully_resolved=True, speed_rating=3, would_report_again=True,
+            id=uuid.uuid4(),
+            issue_id=issue.id,
+            citizen_id=other_citizen.id,
+            fully_resolved=True,
+            speed_rating=3,
+            would_report_again=True,
             feedback="the worker was rude",
         )
     )
@@ -146,8 +152,13 @@ def test_reporter_can_read_own_survey(client, citizen, db):
     issue = _make_issue(db, citizen, status="resolved")
     db.add(
         SatisfactionSurvey(
-            id=uuid.uuid4(), issue_id=issue.id, citizen_id=citizen.id,
-            fully_resolved=True, speed_rating=3, would_report_again=True, feedback="good",
+            id=uuid.uuid4(),
+            issue_id=issue.id,
+            citizen_id=citizen.id,
+            fully_resolved=True,
+            speed_rating=3,
+            would_report_again=True,
+            feedback="good",
         )
     )
     db.flush()
@@ -195,7 +206,8 @@ def test_create_issue_has_no_unreachable_tail():
 
     tree = ast.parse(inspect.getsource(issues))
     fn = next(
-        n for n in ast.walk(tree)
+        n
+        for n in ast.walk(tree)
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "create_issue"
     )
     last = fn.body[-1]
@@ -229,12 +241,18 @@ def _sync(client, user, actions):
 def test_sync_accept_task_actually_starts_it(client, citizen, worker, db):
     """Was `if status == "assigned": status = "assigned"` — a no-op."""
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    response = _sync(client, worker, [{
-        "action": "accept_task",
-        "issue_id": str(issue.id),
-        "timestamp": now_utc().isoformat(),
-        "client_id": "acc-1",
-    }])
+    response = _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "accept_task",
+                "issue_id": str(issue.id),
+                "timestamp": now_utc().isoformat(),
+                "client_id": "acc-1",
+            }
+        ],
+    )
     assert response.status_code == 200, response.text
     db.refresh(issue)
     assert issue.status == "in_progress"
@@ -256,11 +274,7 @@ def test_sync_replay_does_not_reapply(client, citizen, worker, db):
     assert _sync(client, worker, [action]).status_code == 200
 
     def note_count():
-        return (
-            db.query(IssueComment)
-            .filter(IssueComment.issue_id == issue.id)
-            .count()
-        )
+        return db.query(IssueComment).filter(IssueComment.issue_id == issue.id).count()
 
     assert note_count() == 1
 
@@ -275,12 +289,18 @@ def test_sync_failed_action_does_not_half_apply(client, worker, db):
     """A mid-record failure used to leave the earlier field written and committed."""
     original_lat, original_lng = worker.latitude, worker.longitude
 
-    response = _sync(client, worker, [{
-        "action": "update_location",
-        "payload": {"latitude": 12.5, "longitude": "not-a-number"},
-        "timestamp": now_utc().isoformat(),
-        "client_id": "loc-bad",
-    }])
+    response = _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "update_location",
+                "payload": {"latitude": 12.5, "longitude": "not-a-number"},
+                "timestamp": now_utc().isoformat(),
+                "client_id": "loc-bad",
+            }
+        ],
+    )
     assert response.status_code == 200
     assert response.json()["results"][0]["success"] is False
 
@@ -290,12 +310,18 @@ def test_sync_failed_action_does_not_half_apply(client, worker, db):
 
 
 def test_sync_does_not_leak_raw_exception_text(client, worker, db):
-    response = _sync(client, worker, [{
-        "action": "update_location",
-        "payload": {"latitude": 12.5, "longitude": "not-a-number"},
-        "timestamp": now_utc().isoformat(),
-        "client_id": "loc-bad-2",
-    }])
+    response = _sync(
+        client,
+        worker,
+        [
+            {
+                "action": "update_location",
+                "payload": {"latitude": 12.5, "longitude": "not-a-number"},
+                "timestamp": now_utc().isoformat(),
+                "client_id": "loc-bad-2",
+            }
+        ],
+    )
     error = response.json()["results"][0]["error"]
     assert "float" not in error.lower() and "invalid literal" not in error.lower()
 
@@ -375,8 +401,13 @@ def test_extra_fields_reach_json_logs():
     from app.core.logger import JSONFormatter
 
     record = logging.LogRecord(
-        name="t", level=logging.INFO, pathname=__file__, lineno=1,
-        msg="override granted", args=(), exc_info=None,
+        name="t",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="override granted",
+        args=(),
+        exc_info=None,
     )
     record.audit = True
     record.admin_id = "abc-123"

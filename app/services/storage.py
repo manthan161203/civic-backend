@@ -67,9 +67,7 @@ def upload_image(
     backend = settings.STORAGE_BACKEND.lower()
 
     if backend == "cloudinary":
-        return _upload_to_cloudinary(
-            file_bytes, filename, folder=f"civic/{user_id}/{issue_id}"
-        )
+        return _upload_to_cloudinary(file_bytes, filename, folder=f"civic/{user_id}/{issue_id}")
 
     # Default: local
     return _save_locally(file_bytes, filename, user_id, issue_id)
@@ -136,9 +134,7 @@ def delete_image(public_id: str) -> bool:
 # ── Local backend ─────────────────────────────────────────────────────────────
 
 
-def _save_locally(
-    file_bytes: bytes, filename: str, user_id: str, issue_id: str
-) -> Optional[str]:
+def _save_locally(file_bytes: bytes, filename: str, user_id: str, issue_id: str) -> Optional[str]:
     try:
         folder = UPLOADS_DIR / user_id / issue_id
         folder.mkdir(parents=True, exist_ok=True)
@@ -177,7 +173,7 @@ def _delete_locally(url: str) -> bool:
     try:
         path_part = urlparse(url).path.lstrip("/")
         if path_part.startswith("uploads/"):
-            path_part = path_part[len("uploads/"):]
+            path_part = path_part[len("uploads/") :]
         if not path_part:
             logger.warning(f"[local] Refusing to delete, no file path in URL: {url}")
             return False
@@ -206,9 +202,7 @@ def _delete_locally(url: str) -> bool:
 # ── Cloudinary backend ────────────────────────────────────────────────────────
 
 
-def _upload_to_cloudinary(
-    file_bytes: bytes, filename: str, folder: str
-) -> Optional[str]:
+def _upload_to_cloudinary(file_bytes: bytes, filename: str, folder: str) -> Optional[str]:
     if not settings.CLOUDINARY_API_KEY:
         logger.warning("[cloudinary] CLOUDINARY_API_KEY not set — skipping upload")
         return None

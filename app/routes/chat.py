@@ -120,6 +120,7 @@ def civic_chat(
 
     # Build additional dynamic context from database based on user intent
     from app.services.ai_service import build_dynamic_context
+
     enriched_context = build_dynamic_context(body.message, current_user, db, context)
 
     try:

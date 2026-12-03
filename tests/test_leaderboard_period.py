@@ -42,9 +42,7 @@ def _award(db, user, points, *, days_ago=0, event_type="report_issue"):
 
 
 def _board(client, caller, role="citizens", **params):
-    response = client.get(
-        f"/leaderboard/{role}", params=params, headers=auth_header(caller)
-    )
+    response = client.get(f"/leaderboard/{role}", params=params, headers=auth_header(caller))
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -140,12 +138,20 @@ def test_worker_task_counts_follow_the_same_window(client, db, citizen, hierarch
     _award(db, worker, 5, days_ago=1, event_type="resolve_issue")
 
     _make_issue(
-        db, citizen, assigned_worker_id=worker.id, status="resolved",
-        resolved_at=now_utc() - timedelta(days=1), citizen_rating=5,
+        db,
+        citizen,
+        assigned_worker_id=worker.id,
+        status="resolved",
+        resolved_at=now_utc() - timedelta(days=1),
+        citizen_rating=5,
     )
     _make_issue(
-        db, citizen, assigned_worker_id=worker.id, status="resolved",
-        resolved_at=now_utc() - timedelta(days=200), citizen_rating=1,
+        db,
+        citizen,
+        assigned_worker_id=worker.id,
+        status="resolved",
+        resolved_at=now_utc() - timedelta(days=200),
+        citizen_rating=1,
     )
 
     all_time = _entry(_board(client, citizen, role="workers", limit=50), worker)

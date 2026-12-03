@@ -110,7 +110,9 @@ def test_admin_cannot_edit_own_admin_record(client, taluka_admin, hierarchy):
 
 def test_admin_cannot_assign_scope_outside_own(client, taluka_admin, hierarchy, db):
     """A new scope must be contained within the assigning admin's own."""
-    subordinate = make_user(db, "ward_admin", ward_id=hierarchy["ward"].id, taluka_id=hierarchy["taluka"].id)
+    subordinate = make_user(
+        db, "ward_admin", ward_id=hierarchy["ward"].id, taluka_id=hierarchy["taluka"].id
+    )
     response = client.put(
         f"/admin/admins/{subordinate.id}",
         headers=auth_header(taluka_admin),
@@ -130,9 +132,7 @@ def test_ward_admin_cannot_delete_user_with_no_scope(client, ward_admin, db):
     Aadhaar. So the check silently passed for essentially every citizen.
     """
     unscoped_worker = make_user(db, "worker")  # ward_id/taluka_id/district_id all None
-    response = client.delete(
-        f"/admin/users/{unscoped_worker.id}", headers=auth_header(ward_admin)
-    )
+    response = client.delete(f"/admin/users/{unscoped_worker.id}", headers=auth_header(ward_admin))
     assert response.status_code == 403
     db.refresh(unscoped_worker)
     assert unscoped_worker.is_active is True
@@ -177,9 +177,7 @@ def _make_issue(db, reporter, **kwargs):
     return issue
 
 
-def test_worker_cannot_resolve_another_workers_issue(
-    client, citizen, worker, other_worker, db
-):
+def test_worker_cannot_resolve_another_workers_issue(client, citizen, worker, other_worker, db):
     """PATCH /issues/{id} had no assigned_worker_id check.
 
     Unlike POST /workers/tasks/{id}/resolve, which has always filtered on
@@ -223,9 +221,7 @@ def test_ward_admin_update_is_not_a_silent_noop(client, citizen, ward_admin, hie
     assert issue.status == "assigned", "ward_admin update silently did nothing"
 
 
-def test_ward_admin_cannot_touch_issue_outside_scope(
-    client, citizen, ward_admin, hierarchy, db
-):
+def test_ward_admin_cannot_touch_issue_outside_scope(client, citizen, ward_admin, hierarchy, db):
     """Routing sub-admins into the admin branch must not widen what they reach."""
     issue = _make_issue(db, citizen, ward_id=hierarchy["other_ward"].id, status="open")
     response = client.patch(

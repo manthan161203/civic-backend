@@ -63,9 +63,7 @@ async def main() -> None:
     # deferring it keeps the failure above (config, database) ahead of it.
     from app.main import _auto_escalate_loop
 
-    logger.info(
-        "Background jobs runner started (environment=%s)", settings.ENVIRONMENT
-    )
+    logger.info("Background jobs runner started (environment=%s)", settings.ENVIRONMENT)
 
     pool_monitor = PoolHealthCheckThread(interval_seconds=30, daemon=True)
     pool_monitor.start()

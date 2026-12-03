@@ -33,7 +33,8 @@ class SatisfactionSurvey(Base):
     )
     fully_resolved = Column(Boolean, nullable=False)
     speed_rating = Column(
-        Integer, nullable=False,
+        Integer,
+        nullable=False,
     )  # 1=too_slow, 2=acceptable, 3=fast
     would_report_again = Column(Boolean, nullable=False)
     feedback = Column(Text, nullable=True)

@@ -40,14 +40,15 @@ from slowapi.middleware import SlowAPIMiddleware
 # FIX MEDIUM PRIORITY BUG #6: Request size limit middleware
 class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
     """Middleware to limit request body size.
-    
+
     Prevents DoS attacks via large payloads.
     Default limit: 10 MB
     """
+
     def __init__(self, app, max_body_size: int = 10 * 1024 * 1024):  # 10 MB default
         super().__init__(app)
         self.max_body_size = max_body_size
-    
+
     async def dispatch(self, request: Request, call_next):
         if request.method in ["POST", "PUT", "PATCH"]:
             if "content-length" in request.headers:
@@ -55,9 +56,12 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                 if content_length > self.max_body_size:
                     return JSONResponse(
                         status_code=413,
-                        content={"detail": f"Request body too large (max {self.max_body_size // (1024*1024)} MB)"}
+                        content={
+                            "detail": f"Request body too large (max {self.max_body_size // (1024 * 1024)} MB)"
+                        },
                     )
         return await call_next(request)
+
 
 from app.core.time import now_utc
 from app.core.config import settings, validate_settings
@@ -66,7 +70,23 @@ from app.core.logger import get_logger
 from app.core.rate_limit import limiter
 from app.core.request_context import set_request_id
 from app.database import SessionLocal, check_db_connection, dispose_pool
-from app.routes import admin, auth, chat, citizen_features, complaints, features, health, issues, locations, notifications, public, rewards, setup, sync, workers
+from app.routes import (
+    admin,
+    auth,
+    chat,
+    citizen_features,
+    complaints,
+    features,
+    health,
+    issues,
+    locations,
+    notifications,
+    public,
+    rewards,
+    setup,
+    sync,
+    workers,
+)
 from app.services.pool_monitor import PoolHealthCheckThread
 from app.services.utils import get_users_with_roles
 
@@ -80,8 +100,8 @@ sentry_sdk.init(
         FastApiIntegration(),
         SqlalchemyIntegration(),
         LoggingIntegration(
-            level=logging.INFO,        # Capture info and above
-            event_level=logging.ERROR  # Send errors to Sentry
+            level=logging.INFO,  # Capture info and above
+            event_level=logging.ERROR,  # Send errors to Sentry
         ),
     ],
     # Performance Monitoring (sample 10% of transactions)
@@ -93,6 +113,7 @@ sentry_sdk.init(
     # Custom user context
     attach_stacktrace=True,
 )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -116,7 +137,7 @@ app = FastAPI(
 )
 app.state.limiter = limiter
 
-_bg_task: asyncio.Task | None = None   # reference to the background escalation task
+_bg_task: asyncio.Task | None = None  # reference to the background escalation task
 _pool_monitor_thread: PoolHealthCheckThread | None = None  # reference to pool health check thread
 
 _origins = settings.cors_origin_list
@@ -248,9 +269,7 @@ def run_escalation_pass(db, now=None) -> int:
     escalated_count = 0
 
     open_issues = (
-        db.query(Issue)
-        .filter(Issue.status.in_(["open", "assigned", "in_progress"]))
-        .all()
+        db.query(Issue).filter(Issue.status.in_(["open", "assigned", "in_progress"])).all()
     )
 
     for issue in open_issues:
@@ -288,7 +307,9 @@ def run_escalation_pass(db, now=None) -> int:
             target_admins = get_users_with_roles(["ward_admin", "admin"], db)
             if issue.ward_id:
                 # Filter to only ward-specific admins or global admins
-                target_admins = [a for a in target_admins if a.ward_id == issue.ward_id or a.role == "admin"]
+                target_admins = [
+                    a for a in target_admins if a.ward_id == issue.ward_id or a.role == "admin"
+                ]
 
         # Level 2 -> taluka admins
         elif target_level == 2:
@@ -298,7 +319,11 @@ def run_escalation_pass(db, now=None) -> int:
                 ward_obj = db.query(WardModel).filter(WardModel.id == issue.ward_id).first()
                 if ward_obj and ward_obj.taluka_id:
                     all_taluka_admins = get_users_with_roles(["taluka_admin", "admin"], db)
-                    target_admins = [a for a in all_taluka_admins if a.taluka_id == ward_obj.taluka_id or a.role == "admin"]
+                    target_admins = [
+                        a
+                        for a in all_taluka_admins
+                        if a.taluka_id == ward_obj.taluka_id or a.role == "admin"
+                    ]
             if not target_admins:
                 target_admins = get_users_with_roles(["taluka_admin", "admin"], db)
 
@@ -309,7 +334,9 @@ def run_escalation_pass(db, now=None) -> int:
 
         for admin_user in target_admins:
             notify_localized(
-                db=db, user=admin_user, key=key,
+                db=db,
+                user=admin_user,
+                key=key,
                 notification_type="system",
                 issue_id=str(issue.id),
                 action_type="open_issue",
@@ -464,7 +491,10 @@ def run_announcement_push_pass(db, batch_size: int = 500) -> int:
             db.rollback()
             logger.error(
                 "Announcement %s push failed after %d recipient(s): %s",
-                ann.id, sent, e, exc_info=True,
+                ann.id,
+                sent,
+                e,
+                exc_info=True,
             )
             continue
 
@@ -523,7 +553,9 @@ def run_cleanup_pass(db, now=None) -> dict:
         for w in expired_workers:
             w.invitation_sent_at = None  # Clear deadline so it doesn't re-trigger
         db.commit()
-        logger.info(f"Auto-deactivated {len(expired_workers)} worker(s) past 7-day invitation window")
+        logger.info(
+            f"Auto-deactivated {len(expired_workers)} worker(s) past 7-day invitation window"
+        )
 
     return {
         "otps": deleted_otps,
@@ -554,6 +586,7 @@ def run_maintenance_cycle(db, last_streak_date=None):
     today = now_utc().date()
     if today.weekday() == 6 and today != last_streak_date:
         from app.services.rewards_service import check_weekly_streaks
+
         awarded = check_weekly_streaks(db)
         last_streak_date = today
         logger.info(f"Weekly streak check: awarded streak bonus to {awarded} worker(s)")
@@ -698,12 +731,15 @@ async def _shutdown() -> None:
 def health_check():
     """Health check — pings the database to confirm connectivity."""
     from sqlalchemy import text
+
     db = SessionLocal()
     try:
         db.execute(text("SELECT 1"))
         return {"status": "ok", "message": "Civic API running", "database": "connected"}
     except Exception:
-        return JSONResponse(status_code=503, content={"status": "error", "database": "disconnected"})
+        return JSONResponse(
+            status_code=503, content={"status": "error", "database": "disconnected"}
+        )
     finally:
         db.close()
 
@@ -723,6 +759,7 @@ def pool_health_check():
         return JSONResponse(status_code=404, content={"detail": "Not found"})
 
     from app.services.pool_monitor import get_pool_health
+
     return get_pool_health()
 
 
@@ -730,7 +767,9 @@ def pool_health_check():
 app.include_router(health.router)  # Health check endpoints (should be first)
 app.include_router(setup.router)
 app.include_router(auth.router)
-app.include_router(features.router)   # must be before issues — /issues/search must not be shadowed by /issues/{issue_id}
+app.include_router(
+    features.router
+)  # must be before issues — /issues/search must not be shadowed by /issues/{issue_id}
 app.include_router(citizen_features.router)  # disputes, surveys, bookmarks, custom types
 app.include_router(issues.router)
 app.include_router(workers.router)

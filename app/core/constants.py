@@ -29,13 +29,13 @@ MAX_PHOTO_SIZE_MB = 10
 MAX_PHOTO_SIZE_BYTES = MAX_PHOTO_SIZE_MB * 1024 * 1024
 """Maximum file size for photo uploads in bytes."""
 
-ALLOWED_PHOTO_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp'}
+ALLOWED_PHOTO_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 """Allowed file extensions for photo uploads."""
 
 ALLOWED_EXTENSIONS = ALLOWED_PHOTO_EXTENSIONS
 """Alias for allowed photo extensions."""
 
-ALLOWED_PHOTO_MIME_TYPES = {'image/jpeg', 'image/png', 'image/webp'}
+ALLOWED_PHOTO_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
 """Allowed MIME types for photo uploads."""
 
 MAX_PHOTOS_PER_ISSUE = 10
@@ -45,8 +45,10 @@ MAX_PHOTOS_PER_ISSUE = 10
 # ISSUE STATUS AND PRIORITY ENUMS
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class IssueStatus(str, Enum):
     """Valid issue status values."""
+
     OPEN = "open"
     ASSIGNED = "assigned"
     IN_PROGRESS = "in_progress"
@@ -56,6 +58,7 @@ class IssueStatus(str, Enum):
 
 class IssuePriority(str, Enum):
     """Valid issue priority values."""
+
     URGENT = "urgent"
     HIGH = "high"
     MEDIUM = "medium"
@@ -64,6 +67,7 @@ class IssuePriority(str, Enum):
 
 class IssueSeverity(str, Enum):
     """Valid issue severity values."""
+
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
@@ -117,9 +121,9 @@ SLA_WARNING_THRESHOLD_HOURS = 2
 """Number of hours before SLA breach when issue is marked as 'at_risk'."""
 
 AUTO_ESCALATION_THRESHOLDS = [  # (days, level)
-    (1, 1),   # After 1 day → escalate to taluka
-    (3, 2),   # After 3 days → escalate to district
-    (7, 3),   # After 7 days → escalate to state
+    (1, 1),  # After 1 day → escalate to taluka
+    (3, 2),  # After 3 days → escalate to district
+    (7, 3),  # After 7 days → escalate to state
 ]
 """Escalation thresholds: (days_open, escalation_level)."""
 
@@ -127,8 +131,10 @@ AUTO_ESCALATION_THRESHOLDS = [  # (days, level)
 # USER ROLES AND PERMISSIONS
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class UserRole(str, Enum):
     """Valid user role values."""
+
     CITIZEN = "citizen"
     WORKER = "worker"
     ADMIN = "admin"
@@ -181,10 +187,10 @@ MIN_PAGE_SIZE = 1
 # LANGUAGE AND TRANSLATION
 # ─────────────────────────────────────────────────────────────────────────────
 
-SUPPORTED_LANGUAGES = {'en', 'gu', 'hi'}
+SUPPORTED_LANGUAGES = {"en", "gu", "hi"}
 """Supported languages for multilingual features."""
 
-DEFAULT_LANGUAGE = 'en'
+DEFAULT_LANGUAGE = "en"
 """Default language for API responses."""
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -226,8 +232,10 @@ SOS_NOTIFICATION_LIMIT = 50
 # DISPUTE AND RESOLUTION
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class DisputeStatus(str, Enum):
     """Valid dispute status values."""
+
     OPEN = "open"
     UNDER_REVIEW = "under_review"
     ACCEPTED = "accepted"
@@ -285,7 +293,7 @@ MAX_LONGITUDE = 180
 # EMAIL VALIDATION
 # ─────────────────────────────────────────────────────────────────────────────
 
-EMAIL_VALIDATION_PATTERN = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+EMAIL_VALIDATION_PATTERN = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
 """Regex pattern for email validation."""
 
 # ─────────────────────────────────────────────────────────────────────────────

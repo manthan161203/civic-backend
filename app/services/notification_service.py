@@ -46,104 +46,272 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "gu": ("નવું કાર્ય સોંપાયું", "{ward} માં {issue_type} સમસ્યા તમને સોંપવામાં આવી છે।"),
     },
     "in_progress": {
-        "en": ("Work started on your issue", "A worker has started working on your {issue_type} complaint in {ward}."),
-        "hi": ("आपकी समस्या पर काम शुरू हुआ", "{ward} में आपकी {issue_type} शिकायत पर एक कर्मचारी ने काम शुरू किया है।"),
-        "gu": ("તમારી સમસ્યા પર કામ શરૂ થયું", "{ward} માં તમારી {issue_type} ફરિયાદ પર કામ શરૂ થઈ ગયું છે।"),
+        "en": (
+            "Work started on your issue",
+            "A worker has started working on your {issue_type} complaint in {ward}.",
+        ),
+        "hi": (
+            "आपकी समस्या पर काम शुरू हुआ",
+            "{ward} में आपकी {issue_type} शिकायत पर एक कर्मचारी ने काम शुरू किया है।",
+        ),
+        "gu": (
+            "તમારી સમસ્યા પર કામ શરૂ થયું",
+            "{ward} માં તમારી {issue_type} ફરિયાદ પર કામ શરૂ થઈ ગયું છે।",
+        ),
     },
     "resolution": {
-        "en": ("Issue resolved!", "Your {issue_type} complaint in {ward} has been resolved. Please rate the service."),
-        "hi": ("समस्या हल हो गई!", "{ward} में आपकी {issue_type} शिकायत हल हो गई है। कृपया सेवा को रेटिंग दें।"),
-        "gu": ("સમસ્યા ઉકેલાઈ!", "{ward} માં તમારી {issue_type} ફરિયાદ ઉકેલાઈ ગઈ છે। કૃપા કરી સેવાને રેટિંગ આપો।"),
+        "en": (
+            "Issue resolved!",
+            "Your {issue_type} complaint in {ward} has been resolved. Please rate the service.",
+        ),
+        "hi": (
+            "समस्या हल हो गई!",
+            "{ward} में आपकी {issue_type} शिकायत हल हो गई है। कृपया सेवा को रेटिंग दें।",
+        ),
+        "gu": (
+            "સમસ્યા ઉકેલાઈ!",
+            "{ward} માં તમારી {issue_type} ફરિયાદ ઉકેલાઈ ગઈ છે। કૃપા કરી સેવાને રેટિંગ આપો।",
+        ),
     },
     "blocked": {
-        "en": ("Task blocked — action needed", "Issue #{issue_id_short} is blocked: {reason}. Manual review required."),
-        "hi": ("कार्य अवरुद्ध — कार्रवाई जरूरी", "समस्या #{issue_id_short} अवरुद्ध है: {reason}। मैन्युअल समीक्षा आवश्यक।"),
-        "gu": ("કાર્ય અટક્યું — કાર્યવાહી જરૂરી", "સમસ્યા #{issue_id_short} અટકી ગઈ: {reason}। મૅન્યુઅલ સમીક્ષા જરૂરી।"),
+        "en": (
+            "Task blocked — action needed",
+            "Issue #{issue_id_short} is blocked: {reason}. Manual review required.",
+        ),
+        "hi": (
+            "कार्य अवरुद्ध — कार्रवाई जरूरी",
+            "समस्या #{issue_id_short} अवरुद्ध है: {reason}। मैन्युअल समीक्षा आवश्यक।",
+        ),
+        "gu": (
+            "કાર્ય અટક્યું — કાર્યવાહી જરૂરી",
+            "સમસ્યા #{issue_id_short} અટકી ગઈ: {reason}। મૅન્યુઅલ સમીક્ષા જરૂરી।",
+        ),
     },
     "escalation": {
-        "en": ("Issue auto-escalated", "Issue #{issue_id_short} ({issue_type}, {ward}) has been open for over 48 hours and was auto-escalated."),
-        "hi": ("समस्या स्वतः एस्कलेट हुई", "समस्या #{issue_id_short} ({issue_type}, {ward}) 48 घंटे से अधिक खुली है और स्वतः एस्कलेट हो गई।"),
-        "gu": ("સમસ્યા ઓટો-એસ્કેલેટ થઈ", "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) 48 કલાકથી વધુ ખુલ્લી છે અને ઓટો-એસ્કેલેટ થઈ ગઈ।"),
+        "en": (
+            "Issue auto-escalated",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) has been open for over 48 hours and was auto-escalated.",
+        ),
+        "hi": (
+            "समस्या स्वतः एस्कलेट हुई",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) 48 घंटे से अधिक खुली है और स्वतः एस्कलेट हो गई।",
+        ),
+        "gu": (
+            "સમસ્યા ઓટો-એસ્કેલેટ થઈ",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) 48 કલાકથી વધુ ખુલ્લી છે અને ઓટો-એસ્કેલેટ થઈ ગઈ।",
+        ),
     },
     "rejection": {
-        "en": ("Issue reassigned", "Your {issue_type} issue could not be handled by the previous worker and has been reassigned."),
-        "hi": ("समस्या पुनः सौंपी गई", "आपकी {issue_type} समस्या पिछले कर्मचारी द्वारा नहीं संभाली जा सकी और पुनः सौंपी गई है।"),
-        "gu": ("સમસ્યા ફરી સોંપવામાં આવી", "તમારી {issue_type} સમસ્યા અગાઉના કર્મચારી દ્વારા ન સંભળાઈ, ફરી સોંપવામાં આવી છે।"),
+        "en": (
+            "Issue reassigned",
+            "Your {issue_type} issue could not be handled by the previous worker and has been reassigned.",
+        ),
+        "hi": (
+            "समस्या पुनः सौंपी गई",
+            "आपकी {issue_type} समस्या पिछले कर्मचारी द्वारा नहीं संभाली जा सकी और पुनः सौंपी गई है।",
+        ),
+        "gu": (
+            "સમસ્યા ફરી સોંપવામાં આવી",
+            "તમારી {issue_type} સમસ્યા અગાઉના કર્મચારી દ્વારા ન સંભળાઈ, ફરી સોંપવામાં આવી છે।",
+        ),
     },
     "poor_resolution": {
-        "en": ("AI quality check failed", "Issue #{issue_id_short} ({issue_type}, {ward}) was marked resolved but AI detected the fix is incomplete. Please review."),
-        "hi": ("AI गुणवत्ता जांच विफल", "समस्या #{issue_id_short} ({issue_type}, {ward}) हल चिह्नित की गई, पर AI ने अधूरा समाधान पाया। कृपया समीक्षा करें।"),
-        "gu": ("AI ગુણવત્તા તપાસ નિષ્ફળ", "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) ઉકેલાઈ ગઈ ચિહ્નિત, પણ AI એ અધૂરો ઉકેલ શોધ્યો. કૃપા કરી સમીક્ષા કરો."),
+        "en": (
+            "AI quality check failed",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) was marked resolved but AI detected the fix is incomplete. Please review.",
+        ),
+        "hi": (
+            "AI गुणवत्ता जांच विफल",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) हल चिह्नित की गई, पर AI ने अधूरा समाधान पाया। कृपया समीक्षा करें।",
+        ),
+        "gu": (
+            "AI ગુણવત્તા તપાસ નિષ્ફળ",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) ઉકેલાઈ ગઈ ચિહ્નિત, પણ AI એ અધૂરો ઉકેલ શોધ્યો. કૃપા કરી સમીક્ષા કરો.",
+        ),
     },
     "sos_alert": {
-        "en": ("🚨 SOS Alert", "Critical SOS issue #{issue_id_short} ({issue_type}) reported at {address}. Immediate attention required."),
-        "hi": ("🚨 SOS अलर्ट", "#{issue_id_short} ({issue_type}) पर गंभीर SOS समस्या {address} पर रिपोर्ट की गई। तत्काल ध्यान जरूरी।"),
-        "gu": ("🚨 SOS ચેતવણી", "#{issue_id_short} ({issue_type}) ગંભીર SOS સમસ્યા {address} પર નોંધાઈ. તાત્કાલિક ધ્યાન જરૂરી."),
+        "en": (
+            "🚨 SOS Alert",
+            "Critical SOS issue #{issue_id_short} ({issue_type}) reported at {address}. Immediate attention required.",
+        ),
+        "hi": (
+            "🚨 SOS अलर्ट",
+            "#{issue_id_short} ({issue_type}) पर गंभीर SOS समस्या {address} पर रिपोर्ट की गई। तत्काल ध्यान जरूरी।",
+        ),
+        "gu": (
+            "🚨 SOS ચેતવણી",
+            "#{issue_id_short} ({issue_type}) ગંભીર SOS સમસ્યા {address} પર નોંધાઈ. તાત્કાલિક ધ્યાન જરૂરી.",
+        ),
     },
     "comment": {
-        "en": ("New update on your issue", "An official update was added to your {issue_type} complaint in {ward}."),
-        "hi": ("आपकी समस्या पर नया अपडेट", "{ward} में आपकी {issue_type} शिकायत पर एक आधिकारिक अपडेट जोड़ा गया।"),
-        "gu": ("તમારી સમસ્યા પર નવો અપડેટ", "{ward} માં તમારી {issue_type} ફરિયાદ પર સત્તાવાર અપડેટ ઉમેરવામાં આવ્યો."),
+        "en": (
+            "New update on your issue",
+            "An official update was added to your {issue_type} complaint in {ward}.",
+        ),
+        "hi": (
+            "आपकी समस्या पर नया अपडेट",
+            "{ward} में आपकी {issue_type} शिकायत पर एक आधिकारिक अपडेट जोड़ा गया।",
+        ),
+        "gu": (
+            "તમારી સમસ્યા પર નવો અપડેટ",
+            "{ward} માં તમારી {issue_type} ફરિયાદ પર સત્તાવાર અપડેટ ઉમેરવામાં આવ્યો.",
+        ),
     },
     "reply": {
-        "en": ("Someone replied to your comment", "Your comment on the {issue_type} issue in {ward} received a reply."),
+        "en": (
+            "Someone replied to your comment",
+            "Your comment on the {issue_type} issue in {ward} received a reply.",
+        ),
         "hi": ("आपकी टिप्पणी पर जवाब", "{ward} में {issue_type} समस्या पर आपकी टिप्पणी का जवाब मिला।"),
         "gu": ("તમારી ટિપ્પણીનો જવાબ", "{ward} માં {issue_type} સમસ્યા પર તમારી ટિપ્પણીનો જવાબ મળ્યો."),
     },
     "rated": {
-        "en": ("Your work was rated", "A citizen gave your {issue_type} resolution in {ward} a {rating}★ rating."),
-        "hi": ("आपके काम को रेटिंग मिली", "एक नागरिक ने {ward} में {issue_type} समस्या के आपके समाधान को {rating}★ दिया।"),
-        "gu": ("તમારા કામને રેટિંગ મળ્યું", "એક નાગરિકે {ward} માં {issue_type} સમસ્યા પર તમારા ઉકેલને {rating}★ રેટિંગ આપ્યું."),
+        "en": (
+            "Your work was rated",
+            "A citizen gave your {issue_type} resolution in {ward} a {rating}★ rating.",
+        ),
+        "hi": (
+            "आपके काम को रेटिंग मिली",
+            "एक नागरिक ने {ward} में {issue_type} समस्या के आपके समाधान को {rating}★ दिया।",
+        ),
+        "gu": (
+            "તમારા કામને રેટિંગ મળ્યું",
+            "એક નાગરિકે {ward} માં {issue_type} સમસ્યા પર તમારા ઉકેલને {rating}★ રેટિંગ આપ્યું.",
+        ),
     },
     "closed": {
-        "en": ("Issue closed by citizen", "The citizen has closed issue #{issue_id_short} ({issue_type}, {ward})."),
-        "hi": ("नागरिक द्वारा समस्या बंद", "नागरिक ने समस्या #{issue_id_short} ({issue_type}, {ward}) बंद की।"),
-        "gu": ("નાગરિક દ્વારા સમસ્યા બંધ", "નાગરિકે સમસ્યા #{issue_id_short} ({issue_type}, {ward}) બંધ કરી."),
+        "en": (
+            "Issue closed by citizen",
+            "The citizen has closed issue #{issue_id_short} ({issue_type}, {ward}).",
+        ),
+        "hi": (
+            "नागरिक द्वारा समस्या बंद",
+            "नागरिक ने समस्या #{issue_id_short} ({issue_type}, {ward}) बंद की।",
+        ),
+        "gu": (
+            "નાગરિક દ્વારા સમસ્યા બંધ",
+            "નાગરિકે સમસ્યા #{issue_id_short} ({issue_type}, {ward}) બંધ કરી.",
+        ),
     },
     "reopened": {
-        "en": ("Issue reopened", "Issue #{issue_id_short} ({issue_type}, {ward}) was reopened by the citizen and needs reassignment."),
-        "hi": ("समस्या पुनः खोली गई", "समस्या #{issue_id_short} ({issue_type}, {ward}) नागरिक द्वारा पुनः खोली गई और पुन: सौंपने की जरूरत है।"),
-        "gu": ("સમસ્યા ફરી ખોલવામાં આવી", "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) નાગરિક દ્વારા ફરી ખોલવામાં આવી, ફરી સોંપણી જરૂરી."),
+        "en": (
+            "Issue reopened",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) was reopened by the citizen and needs reassignment.",
+        ),
+        "hi": (
+            "समस्या पुनः खोली गई",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) नागरिक द्वारा पुनः खोली गई और पुन: सौंपने की जरूरत है।",
+        ),
+        "gu": (
+            "સમસ્યા ફરી ખોલવામાં આવી",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) નાગરિક દ્વારા ફરી ખોલવામાં આવી, ફરી સોંપણી જરૂરી.",
+        ),
     },
     "dispute_opened": {
-        "en": ("Resolution disputed", "A citizen has disputed the resolution of issue #{issue_id_short} ({issue_type}) in {ward}. Review required."),
-        "hi": ("समाधान पर विवाद", "एक नागरिक ने {ward} में समस्या #{issue_id_short} ({issue_type}) के समाधान पर विवाद किया है। समीक्षा आवश्यक।"),
-        "gu": ("ઉકેલ પર વિવાદ", "એક નાગરિકે {ward} માં સમસ્યા #{issue_id_short} ({issue_type}) ના ઉકેલ પર વિવાદ કર્યો છે. સમીક્ષા જરૂરી."),
+        "en": (
+            "Resolution disputed",
+            "A citizen has disputed the resolution of issue #{issue_id_short} ({issue_type}) in {ward}. Review required.",
+        ),
+        "hi": (
+            "समाधान पर विवाद",
+            "एक नागरिक ने {ward} में समस्या #{issue_id_short} ({issue_type}) के समाधान पर विवाद किया है। समीक्षा आवश्यक।",
+        ),
+        "gu": (
+            "ઉકેલ પર વિવાદ",
+            "એક નાગરિકે {ward} માં સમસ્યા #{issue_id_short} ({issue_type}) ના ઉકેલ પર વિવાદ કર્યો છે. સમીક્ષા જરૂરી.",
+        ),
     },
     "dispute_resolved": {
         "en": ("Dispute resolved", "Your dispute on issue #{issue_id_short} has been {outcome}."),
-        "hi": ("विवाद सुलझाया गया", "समस्या #{issue_id_short} पर आपका विवाद {outcome} कर दिया गया है।"),
+        "hi": (
+            "विवाद सुलझाया गया",
+            "समस्या #{issue_id_short} पर आपका विवाद {outcome} कर दिया गया है।",
+        ),
         "gu": ("વિવાદ ઉકેલાયો", "સમસ્યા #{issue_id_short} પર તમારો વિવાદ {outcome} કરવામાં આવ્યો છે."),
     },
     "worker_complaint": {
-        "en": ("Worker complaint received", "A complaint has been filed against worker in {ward} for issue #{issue_id_short}. Review required."),
-        "hi": ("कर्मचारी शिकायत प्राप्त", "{ward} में समस्या #{issue_id_short} के लिए कर्मचारी के खिलाफ शिकायत दर्ज की गई। समीक्षा आवश्यक।"),
-        "gu": ("કર્મચારી ફરિયાદ મળી", "{ward} માં સમસ્યા #{issue_id_short} માટે કર્મચારી સામે ફરિયાદ નોંધાઈ. સમીક્ષા જરૂરી."),
+        "en": (
+            "Worker complaint received",
+            "A complaint has been filed against worker in {ward} for issue #{issue_id_short}. Review required.",
+        ),
+        "hi": (
+            "कर्मचारी शिकायत प्राप्त",
+            "{ward} में समस्या #{issue_id_short} के लिए कर्मचारी के खिलाफ शिकायत दर्ज की गई। समीक्षा आवश्यक।",
+        ),
+        "gu": (
+            "કર્મચારી ફરિયાદ મળી",
+            "{ward} માં સમસ્યા #{issue_id_short} માટે કર્મચારી સામે ફરિયાદ નોંધાઈ. સમીક્ષા જરૂરી.",
+        ),
     },
     "escalation_ward": {
-        "en": ("Issue escalated to ward admin", "Issue #{issue_id_short} ({issue_type}, {ward}) has breached SLA ({sla_hours}h). Escalated to ward level."),
-        "hi": ("समस्या वार्ड एडमिन को एस्कलेट", "समस्या #{issue_id_short} ({issue_type}, {ward}) ने SLA ({sla_hours}h) का उल्लंघन किया। वार्ड स्तर पर एस्कलेट।"),
-        "gu": ("સમસ્યા વોર્ડ એડમિનને એસ્કેલેટ", "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) SLA ({sla_hours}h) ભંગ. વોર્ડ સ્તરે એસ્કેલેટ."),
+        "en": (
+            "Issue escalated to ward admin",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) has breached SLA ({sla_hours}h). Escalated to ward level.",
+        ),
+        "hi": (
+            "समस्या वार्ड एडमिन को एस्कलेट",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) ने SLA ({sla_hours}h) का उल्लंघन किया। वार्ड स्तर पर एस्कलेट।",
+        ),
+        "gu": (
+            "સમસ્યા વોર્ડ એડમિનને એસ્કેલેટ",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) SLA ({sla_hours}h) ભંગ. વોર્ડ સ્તરે એસ્કેલેટ.",
+        ),
     },
     "escalation_taluka": {
-        "en": ("Issue escalated to taluka admin", "Issue #{issue_id_short} ({issue_type}, {ward}) breached 2x SLA. Escalated to taluka level."),
-        "hi": ("समस्या तालुका एडमिन को एस्कलेट", "समस्या #{issue_id_short} ({issue_type}, {ward}) ने 2x SLA का उल्लंघन किया। तालुका स्तर पर एस्कलेट।"),
-        "gu": ("સમસ્યા તાલુકા એડમિનને એસ્કેલેટ", "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) 2x SLA ભંગ. તાલુકા સ્તરે એસ્કેલેટ."),
+        "en": (
+            "Issue escalated to taluka admin",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) breached 2x SLA. Escalated to taluka level.",
+        ),
+        "hi": (
+            "समस्या तालुका एडमिन को एस्कलेट",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) ने 2x SLA का उल्लंघन किया। तालुका स्तर पर एस्कलेट।",
+        ),
+        "gu": (
+            "સમસ્યા તાલુકા એડમિનને એસ્કેલેટ",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) 2x SLA ભંગ. તાલુકા સ્તરે એસ્કેલેટ.",
+        ),
     },
     "escalation_district": {
-        "en": ("Issue escalated to district admin", "Issue #{issue_id_short} ({issue_type}, {ward}) breached 3x SLA. Critical escalation to district level."),
-        "hi": ("समस्या जिला एडमिन को एस्कलेट", "समस्या #{issue_id_short} ({issue_type}, {ward}) ने 3x SLA का उल्लंघन किया। जिला स्तर पर गंभीर एस्कलेशन।"),
-        "gu": ("સમસ્યા જિલ્લા એડમિનને એસ્કેલેટ", "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) 3x SLA ભંગ. જિલ્લા સ્તરે ગંભીર એસ્કેલેશન."),
+        "en": (
+            "Issue escalated to district admin",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) breached 3x SLA. Critical escalation to district level.",
+        ),
+        "hi": (
+            "समस्या जिला एडमिन को एस्कलेट",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) ने 3x SLA का उल्लंघन किया। जिला स्तर पर गंभीर एस्कलेशन।",
+        ),
+        "gu": (
+            "સમસ્યા જિલ્લા એડમિનને એસ્કેલેટ",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) 3x SLA ભંગ. જિલ્લા સ્તરે ગંભીર એસ્કેલેશન.",
+        ),
     },
     "bookmark_update": {
-        "en": ("Bookmarked issue updated", "An issue you bookmarked (#{issue_id_short}, {issue_type}) in {ward} changed status to {new_status}."),
-        "hi": ("बुकमार्क समस्या अपडेट", "आपकी बुकमार्क समस्या (#{issue_id_short}, {issue_type}) {ward} में {new_status} हो गई।"),
-        "gu": ("બુકમાર્ક સમસ્યા અપડેટ", "તમારી બુકમાર્ક સમસ્યા (#{issue_id_short}, {issue_type}) {ward} માં {new_status} થઈ ગઈ."),
+        "en": (
+            "Bookmarked issue updated",
+            "An issue you bookmarked (#{issue_id_short}, {issue_type}) in {ward} changed status to {new_status}.",
+        ),
+        "hi": (
+            "बुकमार्क समस्या अपडेट",
+            "आपकी बुकमार्क समस्या (#{issue_id_short}, {issue_type}) {ward} में {new_status} हो गई।",
+        ),
+        "gu": (
+            "બુકમાર્ક સમસ્યા અપડેટ",
+            "તમારી બુકમાર્ક સમસ્યા (#{issue_id_short}, {issue_type}) {ward} માં {new_status} થઈ ગઈ.",
+        ),
     },
     "sla_violation": {
-        "en": ("SLA violation", "Issue #{issue_id_short} ({issue_type}, {ward}) — {priority} priority — breached {sla_hours}h SLA. Overdue by {hours_overdue}h."),
-        "hi": ("SLA उल्लंघन", "समस्या #{issue_id_short} ({issue_type}, {ward}) — {priority} प्राथमिकता — {sla_hours}h SLA का उल्लंघन। {hours_overdue}h विलंब।"),
-        "gu": ("SLA ભંગ", "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) — {priority} પ્રાથમિકતા — {sla_hours}h SLA ભંગ. {hours_overdue}h વિલંબ."),
+        "en": (
+            "SLA violation",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) — {priority} priority — breached {sla_hours}h SLA. Overdue by {hours_overdue}h.",
+        ),
+        "hi": (
+            "SLA उल्लंघन",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) — {priority} प्राथमिकता — {sla_hours}h SLA का उल्लंघन। {hours_overdue}h विलंब।",
+        ),
+        "gu": (
+            "SLA ભંગ",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) — {priority} પ્રાથમિકતા — {sla_hours}h SLA ભંગ. {hours_overdue}h વિલંબ.",
+        ),
     },
 }
 
@@ -201,7 +369,7 @@ def notify(
 
     FIX HIGH PRIORITY BUG #11: Notification broadcasting race condition
     Added idempotency check to prevent duplicate notifications for assignment broadcasts.
-    
+
     The DB record is always created. FCM push is only attempted if ``fcm_token``
     is provided. FCM failure is logged but does not raise or block the DB write.
 
@@ -223,19 +391,23 @@ def notify(
     # Check for duplicate assignment notifications (race condition prevention)
     # Only check for assignment notifications to avoid false duplicates
     if notification_type == "assignment" and issue_id:
-        existing = db.query(Notification).filter(
-            Notification.user_id == user_id,
-            Notification.issue_id == issue_id,
-            Notification.type == "assignment",
-            Notification.created_at >= (now_utc() - timedelta(seconds=5))  # Within 5 seconds
-        ).first()
+        existing = (
+            db.query(Notification)
+            .filter(
+                Notification.user_id == user_id,
+                Notification.issue_id == issue_id,
+                Notification.type == "assignment",
+                Notification.created_at >= (now_utc() - timedelta(seconds=5)),  # Within 5 seconds
+            )
+            .first()
+        )
         if existing:
             logger.info(
                 "Duplicate notification prevented (idempotency)",
-                extra={"user_id": user_id, "issue_id": issue_id, "type": notification_type}
+                extra={"user_id": user_id, "issue_id": issue_id, "type": notification_type},
             )
             return existing
-    
+
     notif = Notification(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -366,9 +538,7 @@ def notify_ward_subscribers(
 
         if issue.ward_id:
             subs = (
-                db.query(WardSubscription)
-                .filter(WardSubscription.ward_id == issue.ward_id)
-                .all()
+                db.query(WardSubscription).filter(WardSubscription.ward_id == issue.ward_id).all()
             )
         else:
             # No structured ward_id — skip subscription push
@@ -383,7 +553,9 @@ def notify_ward_subscribers(
                 count += 1
 
         if count:
-            logger.info(f"Ward subscription push: {count} notifications for issue {issue.id} in ward {issue.ward_id}")
+            logger.info(
+                f"Ward subscription push: {count} notifications for issue {issue.id} in ward {issue.ward_id}"
+            )
         return count
     except Exception as e:
         logger.warning(f"Ward subscriber push failed (non-fatal): {e}")
@@ -421,9 +593,7 @@ def _send_fcm(token: str, title: str, body: str, data: Optional[dict] = None) ->
             data=data or {},
             android=messaging.AndroidConfig(priority="high"),
             apns=messaging.APNSConfig(
-                payload=messaging.APNSPayload(
-                    aps=messaging.Aps(sound="default")
-                )
+                payload=messaging.APNSPayload(aps=messaging.Aps(sound="default"))
             ),
             token=token,
         )
@@ -436,6 +606,7 @@ def _send_fcm(token: str, title: str, body: str, data: Optional[dict] = None) ->
 
 
 # ── SMS Status Notifications ─────────────────────────────────────────────────
+
 
 def send_sms_status_update(
     phone: Optional[str],
@@ -479,6 +650,7 @@ def send_sms_status_update(
 
     try:
         import httpx
+
         headers = {
             "authkey": settings.MSG91_API_KEY,
             "accept": "application/json",
@@ -491,7 +663,9 @@ def send_sms_status_update(
         }
         # Best-effort SMS send — don't block on failure
         with httpx.Client(timeout=10) as client:
-            resp = client.post("https://control.msg91.com/api/v5/flow/", json=payload, headers=headers)
+            resp = client.post(
+                "https://control.msg91.com/api/v5/flow/", json=payload, headers=headers
+            )
             if resp.status_code == 200:
                 logger.info(f"SMS status update sent to {phone}")
                 return True
@@ -502,6 +676,7 @@ def send_sms_status_update(
 
 
 # ── Bookmark Status Notifications ────────────────────────────────────────────
+
 
 def notify_bookmarkers(db: Session, issue, new_status: str) -> int:
     """Notify all users who bookmarked an issue when its status changes.
@@ -518,11 +693,7 @@ def notify_bookmarkers(db: Session, issue, new_status: str) -> int:
         from app.models.issue_bookmark import IssueBookmark
         from app.models.user import User
 
-        bookmarks = (
-            db.query(IssueBookmark)
-            .filter(IssueBookmark.issue_id == issue.id)
-            .all()
-        )
+        bookmarks = db.query(IssueBookmark).filter(IssueBookmark.issue_id == issue.id).all()
         count = 0
         for bm in bookmarks:
             # Don't notify the reporter (they get their own notification)
@@ -531,7 +702,9 @@ def notify_bookmarkers(db: Session, issue, new_status: str) -> int:
             user = db.query(User).filter(User.id == bm.user_id, User.is_active == True).first()
             if user:
                 notify_localized(
-                    db=db, user=user, key="bookmark_update",
+                    db=db,
+                    user=user,
+                    key="bookmark_update",
                     notification_type="status_update",
                     issue_id=str(issue.id),
                     action_type="open_issue",

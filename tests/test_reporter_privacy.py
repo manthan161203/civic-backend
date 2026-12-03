@@ -114,9 +114,7 @@ def test_admin_single_issue_response_carries_the_phone(client, db, super_admin):
     reporter = _reporter(db)
     issue = _make_issue(db, reporter)
 
-    response = client.post(
-        f"/admin/issues/{issue.id}/escalate", headers=auth_header(super_admin)
-    )
+    response = client.post(f"/admin/issues/{issue.id}/escalate", headers=auth_header(super_admin))
     assert response.status_code == 200, response.text
     assert response.json()["reporter"]["phone"] == REPORTER_PHONE
 

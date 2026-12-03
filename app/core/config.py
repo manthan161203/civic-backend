@@ -79,8 +79,16 @@ _PLACEHOLDER_SECRETS = {
 # Database passwords that must never reach production. "civic" is the compose
 # fallback, so it is what you get by deploying with no .env at all.
 _WEAK_DB_PASSWORDS = {
-    "civic", "postgres", "password", "changeme", "change_me", "secret", "admin",
-    "root", "test", "dev",
+    "civic",
+    "postgres",
+    "password",
+    "changeme",
+    "change_me",
+    "secret",
+    "admin",
+    "root",
+    "test",
+    "dev",
 }
 
 
@@ -191,8 +199,8 @@ class Settings(BaseSettings):
     ASSIGNMENT_TIMEOUT_MINUTES: int = 60
 
     # ── AI (optional; features degrade to no-ops without keys) ────────────────
-    GROQ_API_KEY: str = ""       # chat replies + the scoped data-lookup agent
-    GEMINI_API_KEY: str = ""     # photo classification + resolution verification
+    GROQ_API_KEY: str = ""  # chat replies + the scoped data-lookup agent
+    GEMINI_API_KEY: str = ""  # photo classification + resolution verification
     GROQ_MODEL: str = "openai/gpt-oss-120b"
     GEMINI_MODEL: str = "gemini-2.5-flash"
     # Ceilings on every outbound model call. Without a timeout a hung provider
@@ -236,7 +244,9 @@ class Settings(BaseSettings):
     AADHAR_KYC_ACCOUNT_ID: str = ""
 
     # ── HTTP ──────────────────────────────────────────────────────────────────
-    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+    CORS_ORIGINS: str = (
+        "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001"
+    )
     RATE_LIMIT_PER_MINUTE: int = 60
     MAX_BODY_SIZE: int = 10 * 1024 * 1024
 
@@ -279,11 +289,7 @@ class Settings(BaseSettings):
         tell an explicit choice from an unset one.
         """
         if isinstance(values, dict):
-            return {
-                k: v
-                for k, v in values.items()
-                if not (isinstance(v, str) and not v.strip())
-            }
+            return {k: v for k, v in values.items() if not (isinstance(v, str) and not v.strip())}
         return values
 
     # ── Derived properties ────────────────────────────────────────────────────
@@ -419,9 +425,7 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
         )
 
     if s.ALGORITHM not in {"HS256", "HS384", "HS512"}:
-        problems.append(
-            f"ALGORITHM must be one of HS256/HS384/HS512 (got {s.ALGORITHM!r})"
-        )
+        problems.append(f"ALGORITHM must be one of HS256/HS384/HS512 (got {s.ALGORITHM!r})")
 
     # Everything below is a production requirement. In development these are
     # reported as warnings so the same list is visible without blocking work.
@@ -433,9 +437,7 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
         problems.append("SECRET_KEY is not set")
     else:
         if len(s.SECRET_KEY) < 32:
-            problems.append(
-                f"SECRET_KEY must be at least 32 characters (got {len(s.SECRET_KEY)})"
-            )
+            problems.append(f"SECRET_KEY must be at least 32 characters (got {len(s.SECRET_KEY)})")
         if s.SECRET_KEY.strip().lower() in _PLACEHOLDER_SECRETS:
             problems.append("SECRET_KEY is a placeholder value from .env.example")
         if len(set(s.SECRET_KEY)) < 16:
@@ -449,9 +451,7 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
         problems.append("DEV_MODE must be false in production")
 
     for backend in s.mocked_backends:
-        problems.append(
-            f"{backend} is 'console' — that is a mock and must not run in production"
-        )
+        problems.append(f"{backend} is 'console' — that is a mock and must not run in production")
 
     if s.OTP_ECHO_IN_RESPONSE:
         problems.append(
@@ -531,14 +531,11 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
         for field in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"):
             if not getattr(s, field):
                 problems.append(
-                    f"{field} is not set — worker invitations are the only way "
-                    "to onboard a worker"
+                    f"{field} is not set — worker invitations are the only way to onboard a worker"
                 )
 
     if s.PUSH_BACKEND == "fcm" and not Path(s.FIREBASE_CREDENTIALS_PATH).exists():
-        problems.append(
-            f"FIREBASE_CREDENTIALS_PATH does not exist: {s.FIREBASE_CREDENTIALS_PATH}"
-        )
+        problems.append(f"FIREBASE_CREDENTIALS_PATH does not exist: {s.FIREBASE_CREDENTIALS_PATH}")
 
     if s.GOOGLE_AUTH_ENABLED and s.GOOGLE_AUTH_BACKEND == "google" and not s.GOOGLE_CLIENT_ID:
         problems.append("GOOGLE_AUTH_ENABLED is true but GOOGLE_CLIENT_ID is not set")
@@ -654,8 +651,7 @@ def validate_settings(s: Optional["Settings"] = None, *, runtime: bool = True) -
 
     if s.is_production:
         raise ConfigurationError(
-            "Refusing to start in production — fix the following:\n  - "
-            + "\n  - ".join(problems)
+            "Refusing to start in production — fix the following:\n  - " + "\n  - ".join(problems)
         )
 
     for problem in problems:

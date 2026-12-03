@@ -34,8 +34,8 @@ sentry_sdk.init(
         FastApiIntegration(),
         SqlalchemyIntegration(),
         LoggingIntegration(
-            level=logging.INFO,        # Capture info and above
-            event_level=logging.ERROR  # Send errors to Sentry
+            level=logging.INFO,  # Capture info and above
+            event_level=logging.ERROR,  # Send errors to Sentry
         ),
     ],
     # Performance Monitoring (sample 10% of transactions)
@@ -85,17 +85,15 @@ except Exception as e:
 ```python
 from sentry_sdk import set_user
 
+
 @router.post("/login")
 def login(credentials, db: Session):
     user = authenticate_user(credentials, db)
     if user:
         # Attach user context to all subsequent errors
-        set_user({
-            "id": str(user.id),
-            "username": user.username,
-            "email": user.email,
-            "role": user.role
-        })
+        set_user(
+            {"id": str(user.id), "username": user.username, "email": user.email, "role": user.role}
+        )
     return user_response
 ```
 
@@ -104,6 +102,7 @@ def login(credentials, db: Session):
 ```python
 from sentry_sdk import set_tag, set_context
 
+
 @router.post("/issues")
 def create_issue(body: IssueCreate, current_user: User, db: Session):
     try:
@@ -111,17 +110,20 @@ def create_issue(body: IssueCreate, current_user: User, db: Session):
         set_tag("feature", "issue_reporting")
         set_tag("issue_type", body.issue_type)
         set_tag("user_role", current_user.role)
-        
+
         # Add detailed context
-        set_context("issue_creation", {
-            "description_length": len(body.description),
-            "has_photos": bool(body.photos),
-            "location": f"{body.latitude}, {body.longitude}",
-            "is_sos": body.is_sos
-        })
-        
+        set_context(
+            "issue_creation",
+            {
+                "description_length": len(body.description),
+                "has_photos": bool(body.photos),
+                "location": f"{body.latitude}, {body.longitude}",
+                "is_sos": body.is_sos,
+            },
+        )
+
         # ... rest of operation
-        
+
     except ValidationError as e:
         set_tag("error_type", "validation")
         raise
@@ -134,6 +136,7 @@ def create_issue(body: IssueCreate, current_user: User, db: Session):
 
 ```python
 from sentry_sdk import start_transaction
+
 
 @router.get("/dashboard")
 def get_dashboard(current_user: User, db: Session):
@@ -152,21 +155,19 @@ The new exception hierarchy works perfectly with Sentry:
 from fastapi import Request
 from app.core.exceptions import CivicException
 
+
 @app.exception_handler(CivicException)
 async def civic_exception_handler(request: Request, exc: CivicException):
     # Automatically send to Sentry with proper level
     if exc.is_transient:
         sentry_sdk.capture_message(
             f"{exc.__class__.__name__}: {exc.message}",
-            level="warning"  # Transient errors = warning
+            level="warning",  # Transient errors = warning
         )
     else:
         sentry_sdk.capture_exception(exc, level="error")
-    
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=exc.to_dict()
-    )
+
+    return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
 ```
 
 ## Dashboard Configuration
@@ -227,7 +228,7 @@ For noisy errors, set sample rate:
 ```python
 sentry_sdk.capture_exception(
     e,
-    sample_rate=0.1  # Capture 10% of rate-limit errors
+    sample_rate=0.1,  # Capture 10% of rate-limit errors
 )
 ```
 
@@ -243,6 +244,7 @@ def before_send(event, hint):
             return None
     return event
 
+
 sentry_sdk.init(..., before_send=before_send)
 ```
 
@@ -253,13 +255,13 @@ if os.getenv("ENVIRONMENT") == "production":
     sentry_sdk.init(
         dsn=os.getenv("SENTRY_DSN"),
         traces_sample_rate=0.1,  # 10% in production
-        environment="production"
+        environment="production",
     )
 elif os.getenv("ENVIRONMENT") == "staging":
     sentry_sdk.init(
         dsn=os.getenv("SENTRY_DSN"),
         traces_sample_rate=0.5,  # 50% in staging (more data)
-        environment="staging"
+        environment="staging",
     )
 else:
     # Development mode - don't send to Sentry
@@ -370,10 +372,8 @@ Sentry can capture PII (names, emails, IPs, etc.). Configure:
 
 ```python
 # In Sentry init
-sentry_sdk.init(
-    ...,
-    before_send=lambda e, h: filter_sensitive_data(e)
-)
+sentry_sdk.init(..., before_send=lambda e, h: filter_sensitive_data(e))
+
 
 def filter_sensitive_data(event):
     # Remove user emails from breadcrumbs
@@ -410,6 +410,7 @@ In Sentry project settings, configure:
 ```python
 import random
 
+
 def dynamic_sample_rate(transaction):
     # Sample rate-limit errors heavily
     if "429" in transaction.name:
@@ -419,6 +420,7 @@ def dynamic_sample_rate(transaction):
         return 0.1  # 10%
     # Capture all critical operations
     return 1.0  # 100%
+
 
 sentry_sdk.init(..., traces_sample_rate=dynamic_sample_rate)
 ```
@@ -430,6 +432,7 @@ sentry_sdk.init(..., traces_sample_rate=dynamic_sample_rate)
 ```python
 # Enable debug logging
 import logging
+
 logging.basicConfig(level=logging.DEBUG)
 sentry_logger = logging.getLogger("sentry")
 sentry_logger.setLevel(logging.DEBUG)

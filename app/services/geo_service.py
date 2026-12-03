@@ -59,13 +59,15 @@ MAX_ACTIVE_TASKS = 10
 def _active_task_count(worker_id, db: Session) -> int:
     """Return the number of non-terminal tasks currently assigned to a worker."""
     from app.models.issue import Issue
+
     return (
         db.query(func.count(Issue.id))
         .filter(
             Issue.assigned_worker_id == worker_id,
             Issue.status.in_(["assigned", "in_progress"]),
         )
-        .scalar() or 0
+        .scalar()
+        or 0
     )
 
 
@@ -118,6 +120,7 @@ def find_nearest_worker(
 
         # Pre-fetch active task counts for all candidates in one query
         from app.models.issue import Issue
+
         worker_ids = [w.id for w in all_candidates]
         rows = (
             db.query(Issue.assigned_worker_id, func.count(Issue.id))
@@ -132,7 +135,9 @@ def find_nearest_worker(
 
         # Split overloaded workers out — only used as last resort
         normal = [w for w in all_candidates if task_counts.get(str(w.id), 0) < MAX_ACTIVE_TASKS]
-        overloaded = [w for w in all_candidates if task_counts.get(str(w.id), 0) >= MAX_ACTIVE_TASKS]
+        overloaded = [
+            w for w in all_candidates if task_counts.get(str(w.id), 0) >= MAX_ACTIVE_TASKS
+        ]
 
         # Separate candidates by shift compliance.
         #
@@ -167,7 +172,7 @@ def auto_assign(issue, db: Session) -> bool:
     Respects issue department for routing.
     Updates ``issue.assigned_worker_id`` and ``issue.status`` in-place.
     The caller must call ``db.commit()`` to persist changes.
-    
+
     FIX: HIGH PRIORITY BUG #5 - No worker found case
     Now notifies admins when no worker is available for manual assignment.
 
@@ -191,21 +196,22 @@ def auto_assign(issue, db: Session) -> bool:
             extra={
                 "issue_id": str(issue.id),
                 "ward": issue.ward,
-                "department": getattr(issue, 'department', None),
+                "department": getattr(issue, "department", None),
                 "type": issue.issue_type,
-            }
+            },
         )
-        
+
         # Notify admins for manual assignment
         try:
             from app.services.notification_service import notify_localized
             from app.models.user import User as UserModel
-            
-            admins = db.query(UserModel).filter(
-                UserModel.role == "admin",
-                UserModel.is_active == True
-            ).all()
-            
+
+            admins = (
+                db.query(UserModel)
+                .filter(UserModel.role == "admin", UserModel.is_active == True)
+                .all()
+            )
+
             for admin in admins:
                 notify_localized(
                     db=db,
@@ -216,34 +222,43 @@ def auto_assign(issue, db: Session) -> bool:
                     issue_id_short=str(issue.id)[:8],
                     issue_type=issue.issue_type,
                     ward=issue.ward or "unknown",
-                    department=getattr(issue, 'department', None) or "none",
+                    department=getattr(issue, "department", None) or "none",
                 )
-            
+
             if admins:
                 logger.info(
                     f"Notified {len(admins)} admin(s) for manual assignment of issue {issue.id}",
-                    extra={"issue_id": str(issue.id), "admin_count": len(admins)}
+                    extra={"issue_id": str(issue.id), "admin_count": len(admins)},
                 )
         except Exception as e:
             logger.error(f"Failed to notify admins of manual assignment need: {e}", exc_info=True)
-        
+
         return False
 
     issue.assigned_worker_id = worker.id
     issue.status = "assigned"
-    logger.info(f"Auto-assigned issue {issue.id} to worker {worker.id} (ward={worker.ward}, dept={worker.department})")
+    logger.info(
+        f"Auto-assigned issue {issue.id} to worker {worker.id} (ward={worker.ward}, dept={worker.department})"
+    )
     return True
 
 
 # ── Private helpers ───────────────────────────────────────────────────────────
+
 
 def _composite_score(distance_km: float, active_tasks: int) -> float:
     """Lower score = better candidate."""
     return distance_km + (active_tasks * WORKLOAD_PENALTY_KM)
 
 
-def _select_best(candidates: list, lat: float, lng: float, ward: Optional[str],
-                 department: Optional[str], task_counts: dict):
+def _select_best(
+    candidates: list,
+    lat: float,
+    lng: float,
+    ward: Optional[str],
+    department: Optional[str],
+    task_counts: dict,
+):
     """Pick the best worker using ward + department preference + composite score."""
     if not candidates:
         return None
@@ -279,8 +294,10 @@ def _select_best(candidates: list, lat: float, lng: float, ward: Optional[str],
     # Fallback: worker with fewest active tasks (no GPS)
     if search_pool:
         best = min(search_pool, key=lambda w: task_counts.get(str(w.id), 0))
-        logger.info(f"No GPS data, selecting least-loaded candidate: {best.id} "
-                    f"(active_tasks={task_counts.get(str(best.id), 0)})")
+        logger.info(
+            f"No GPS data, selecting least-loaded candidate: {best.id} "
+            f"(active_tasks={task_counts.get(str(best.id), 0)})"
+        )
         return best
 
     return None
@@ -332,4 +349,3 @@ def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     dlam = math.radians(lng2 - lng1)
     a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlam / 2) ** 2
     return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-
