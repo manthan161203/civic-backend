@@ -13,6 +13,7 @@ dependencies = [
     "alembic",
     # passlib's argon2 hasher needs this backend; nothing imports it by name.
     "argon2-cffi",
+    "asyncpg",
     "bleach",
     "cloudinary",
     "fastapi",

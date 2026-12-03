@@ -106,6 +106,7 @@ class Settings(BaseSettings):
         APP_VERSION:                Reported to Sentry as the release identifier.
 
         DATABASE_URL:               PostgreSQL connection URL.
+        DB_POOL_SIZE / DB_MAX_OVERFLOW: Connection pool size per engine, per process.
         SECRET_KEY:                 Secret key for JWT signing (keep this private).
         ALGORITHM:                  JWT signing algorithm (default: ``HS256``).
         ACCESS_TOKEN_EXPIRE_MINUTES: Access token lifetime in minutes.
@@ -153,6 +154,10 @@ class Settings(BaseSettings):
 
     # ── Core ──────────────────────────────────────────────────────────────────
     DATABASE_URL: str
+    # Per process, and per engine: the sync and async engines each keep a pool
+    # of this size while both exist (until the async move finishes in P6).
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 2
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60

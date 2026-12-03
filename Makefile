@@ -32,7 +32,8 @@ install: ## Create .venv from uv.lock (with dev tools) and install the git hooks
 
 add: ## Add a dependency by name, no version: make add pkg=httpx  (dev tool: make add pkg=ruff group=dev)
 	@test -n "$(pkg)" || (echo "usage: make add pkg=<name> [group=dev]" && exit 1)
-	uv add $(if $(group),--group $(group),) $(pkg)
+	# --raw writes the bare name: versions live in uv.lock, never in pyproject.toml.
+	uv add --raw $(if $(group),--group $(group),) $(pkg)
 
 upgrade: ## Move every dependency to the newest compatible version, then run all checks
 	$(LOW_PRIORITY) uv lock --upgrade

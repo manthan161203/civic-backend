@@ -87,7 +87,7 @@ Each fix ships with a test that fails before it and passes after it.
 ## P3. Foundation, with no endpoint moves yet
 
 - [ ] `create_app()` factory in `app/main.py`.
-- [ ] Async engine and `get_async_session` in `app/core/database.py`, alongside the sync session.
+- [x] Async engine and `get_async_session` in `app/core/database.py`, alongside the sync session.
       Pool sizes come from settings.
 - [ ] `app/constants/enums.py` with StrEnums (`UserRole`, `IssueStatus`, `IssuePriority`,
       `IssueSeverity`, ...). Remove the duplicate enum sets in `app/core/constants.py` and
@@ -102,7 +102,7 @@ Each fix ships with a test that fails before it and passes after it.
 - [ ] Move the jobs from `app/main.py` into `app/jobs/` (one file per job plus `job_runner.py`).
       Update the Dockerfile, compose, `run.py` and the tests that import `app.main.run_*`.
 - [x] `app/utils/geo_math.py` replaces the 7 haversine copies and 3 bounding-box approximations.
-- [ ] Async test infrastructure in `tests/support/`: pytest-asyncio, `httpx.AsyncClient`, SAVEPOINT
+- [x] Async test infrastructure in `tests/support/`: pytest-asyncio, `httpx.AsyncClient`, SAVEPOINT
       isolation.
 
 ## P4. Domain migrations, one PR per domain

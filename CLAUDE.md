@@ -73,6 +73,8 @@ app/models/          24 SQLAlchemy models, all registered in app/models/__init__
 app/schemas/         6 modules; ~30 more Pydantic models are still defined inside route files
 app/core/            config, deps (auth + scope), security, exceptions, logger, rate_limit, time
 app/database.py      engine, SessionLocal, get_db, Base
+app/core/database.py   async engine, AsyncSessionLocal, get_async_session (for /api/v1 code)
+app/repositories/      BaseRepository (find_by_id, list_page); repositories never commit
 app/utils/geo_math.py  haversine_km / haversine_meters / bounding_box: the only distance math
 app/api/v1/router.py   the /api/v1 router (only /meta so far); errors under /api/v1 use the envelope
 app/constants/enums.py StrEnums for roles, statuses, priorities; new code compares against these
@@ -179,6 +181,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - Tests run against a real throwaway Postgres (`testdb` service, `tmpfs`), never the dev database.
   The suite refuses any database whose name does not contain "test".
 - Schema comes from `Base.metadata.create_all`; each test runs inside a SAVEPOINT that is rolled back.
+- Async code is tested with `async_session` / `async_client` from `tests/support/async_db.py`
+  (`pytest_plugins = ["tests.support.async_db"]`), rolled back like `db`.
 - Helpers in `tests/conftest.py`: `make_user`, `auth_header`, `hierarchy`, and role fixtures
   (`citizen`, `worker`, `ward_admin`, `other_ward_admin`, `taluka_admin`, `super_admin`).
 - A test that returns a value instead of asserting is an error (`pytest.ini`).
