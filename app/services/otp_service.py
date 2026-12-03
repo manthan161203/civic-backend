@@ -38,7 +38,7 @@ MAX_ATTEMPTS = 5
 
 class OtpPurpose(StrEnum):
     LOGIN = "login"
-    PASSWORD_RESET = "password_reset"
+    PASSWORD_RESET = "password_reset"  # pragma: allowlist secret
     PHONE_CHANGE = "phone_change"
     # The console Aadhaar backend only; the real KYC providers send their own codes.
     AADHAAR = "aadhaar"
