@@ -31,11 +31,12 @@ from langchain_core.tools import BaseTool, tool
 from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
-from app.core.deps import apply_admin_scope
+from app.core.deps import user_scope_filter
 from app.core.logger import get_logger
 from app.core.time import now_utc
 from app.models.announcement import Announcement
 from app.models.issue import Issue
+from app.services.issue_access import scoped_issue_query
 from app.models.reward import RewardTransaction, UserBadge
 from app.models.user import User
 from app.models.worker_shift import WorkerShift
@@ -47,24 +48,6 @@ logger = get_logger("ai_tools")
 MAX_ROWS = 25
 
 VALID_STATUSES = ("open", "assigned", "in_progress", "resolved", "closed")
-
-
-def _scoped_issue_query(db: Session, user: User):
-    """Base ``Issue`` query restricted to what this user is allowed to see.
-
-    This is the single chokepoint for the assistant's issue access. Every tool
-    that touches ``issues`` starts here.
-    """
-    q = db.query(Issue).filter(Issue.is_deleted == False)  # noqa: E712
-
-    if user.role == "citizen":
-        return q.filter(Issue.reporter_id == user.id)
-    if user.role == "worker":
-        return q.filter((Issue.assigned_worker_id == user.id) | (Issue.reporter_id == user.id))
-    # Admin roles: same geographic scoping the REST endpoints use. For the
-    # super-admin this is a no-op; for a scoped admin with no scope assigned it
-    # returns nothing (deps.get_admin_scope_filter fails closed).
-    return apply_admin_scope(q, user, Issue)
 
 
 def _fmt_issue(issue: Issue) -> str:
@@ -99,7 +82,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
         """
         if status and status not in VALID_STATUSES:
             return f"Unknown status {status!r}. Valid: {', '.join(VALID_STATUSES)}."
-        q = _scoped_issue_query(db, user)
+        q = scoped_issue_query(db, user)
         if status:
             q = q.filter(Issue.status == status)
         rows = q.order_by(Issue.created_at.desc()).limit(min(limit, MAX_ROWS)).all()
@@ -110,7 +93,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
     @tool
     def issue_counts_by_status() -> str:
         """Count the civic issues visible to the current user, grouped by status."""
-        sub = _scoped_issue_query(db, user).subquery()
+        sub = scoped_issue_query(db, user).subquery()
         rows = db.query(sub.c.status, func.count()).group_by(sub.c.status).all()
         if not rows:
             return "No issues in scope."
@@ -119,7 +102,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
     @tool
     def issue_counts_by_type() -> str:
         """Count the civic issues visible to the current user, grouped by issue type."""
-        sub = _scoped_issue_query(db, user).subquery()
+        sub = scoped_issue_query(db, user).subquery()
         rows = (
             db.query(sub.c.issue_type, func.count())
             .group_by(sub.c.issue_type)
@@ -144,7 +127,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
         # in listings resolve. Still runs inside the scoped query, so this cannot
         # reach an issue the user is not allowed to see.
         issue = (
-            _scoped_issue_query(db, user).filter(cast(Issue.id, String).like(f"{prefix}%")).first()
+            scoped_issue_query(db, user).filter(cast(Issue.id, String).like(f"{prefix}%")).first()
         )
         if not issue:
             return "No such issue, or it is outside what you can access."
@@ -252,7 +235,7 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
         """
         if user.role not in ("ward_admin", "taluka_admin", "district_admin", "admin"):
             return "That information is available to administrators only."
-        scoped = _scoped_issue_query(db, user).subquery()
+        scoped = scoped_issue_query(db, user).subquery()
         rows = (
             db.query(User.name, func.count(scoped.c.id))
             .select_from(User)
@@ -262,6 +245,9 @@ def build_tools(db: Session, user: User) -> list[BaseTool]:
                 & (scoped.c.status.in_(["assigned", "in_progress"])),
             )
             .filter(User.role == "worker", User.is_active == True)  # noqa: E712
+            # The issue counts were scoped but the worker list was not, so a ward
+            # admin got every worker in the state, most with zero tasks.
+            .filter(*user_scope_filter(user))
             .group_by(User.id, User.name)
             .order_by(func.count(scoped.c.id).desc())
             .limit(MAX_ROWS)
