@@ -1,0 +1,40 @@
+"""`create_app()` builds a complete, independent app with the middleware in order."""
+
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
+
+from app.main import RequestSizeLimitMiddleware, app, create_app
+
+
+def test_create_app_builds_a_fresh_app_with_every_route():
+    fresh = create_app()
+
+    assert fresh is not app
+
+    # API routes only: startup mounts /uploads on whichever app has been started.
+    def api_paths(application):
+        return {route.path for route in application.routes if isinstance(route, APIRoute)}
+
+    assert api_paths(fresh) == api_paths(app)
+
+
+def test_middleware_order_matches_the_documented_stack():
+    # user_middleware lists the outermost layer first.
+    layers = [middleware.cls for middleware in create_app().user_middleware]
+
+    assert layers[-1] is CORSMiddleware
+    assert layers[-2] is RequestSizeLimitMiddleware
+
+
+def test_oversized_body_still_gets_the_request_id_header():
+    client = TestClient(create_app())
+
+    response = client.post(
+        "/api/v1/meta",
+        content=b"x" * (11 * 1024 * 1024),
+        headers={"Content-Length": str(11 * 1024 * 1024)},
+    )
+
+    assert response.status_code == 413
+    assert response.headers.get("X-Request-ID")

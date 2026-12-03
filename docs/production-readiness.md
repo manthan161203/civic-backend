@@ -86,7 +86,7 @@ Each fix ships with a test that fails before it and passes after it.
 
 ## P3. Foundation, with no endpoint moves yet
 
-- [ ] `create_app()` factory in `app/main.py`.
+- [x] `create_app()` factory in `app/main.py`.
 - [x] Async engine and `get_async_session` in `app/core/database.py`, alongside the sync session.
       Pool sizes come from settings.
 - [ ] `app/constants/enums.py` with StrEnums (`UserRole`, `IssueStatus`, `IssuePriority`,
