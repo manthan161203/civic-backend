@@ -23,6 +23,7 @@ from app.database import get_db
 from app.models.issue import Issue
 from app.models.user import User
 from app.services.ai_service import chat_response
+from app.services.issue_access import scoped_issue_query
 
 logger = get_logger("chat")
 
@@ -73,7 +74,7 @@ def civic_chat(
     Role-based issue access:
     - **Citizens**: can only reference their own issues.
     - **Workers**: can only reference their assigned issues.
-    - **Admins**: can reference any issue.
+    - **Admins**: can reference issues inside their jurisdiction.
 
     Returns:
         ``ChatResponse`` with the AI's reply.
@@ -85,13 +86,9 @@ def civic_chat(
     context = f"User Role: {current_user.role}\nUser Ward: {current_user.ward or 'Not specified'}\n"
 
     if body.issue_id:
-        q = db.query(Issue).filter(Issue.id == body.issue_id)
-        if current_user.role == "citizen":
-            q = q.filter(Issue.reporter_id == current_user.id)
-        elif current_user.role == "worker":
-            q = q.filter(Issue.assigned_worker_id == current_user.id)
-        # admin: no restriction
-        issue = q.first()
+        # Only an issue the user may list goes into the model's context; for an
+        # admin that means their jurisdiction, not the whole state.
+        issue = scoped_issue_query(db, current_user).filter(Issue.id == body.issue_id).first()
         if issue:
             time_since_report = (now_utc() - issue.created_at).days
             context += (

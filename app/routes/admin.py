@@ -81,6 +81,7 @@ from app.services.auth_service import revoke_all_user_tokens
 from app.services.admin_override import (
     log_override_access,
 )
+from app.services.issue_access import get_readable_issue_or_404
 from app.core.exceptions import ResourceNotFoundError, ValidationError, ProcessingError
 
 logger = get_logger("admin")
@@ -3586,6 +3587,10 @@ def get_squad(
     db: Session = Depends(get_db),
 ):
     """Get squad details for an issue. **Roles**: any admin."""
+    # The issue must be inside the admin's scope; outside it the squad does not
+    # exist as far as this admin is concerned. Checked before the try, whose
+    # `except Exception` would turn the 404 into a 500.
+    get_readable_issue_or_404(db, issue_id, current_user)
     try:
         from app.models.issue_squad import IssueSquad
 
@@ -3593,13 +3598,19 @@ def get_squad(
         if not squad:
             raise HTTPException(status_code=404, detail="No squad found for this issue")
 
-        # Resolve worker names
-        lead = db.query(User).filter(User.id == squad.lead_worker_id).first()
-        assistants = []
-        for aid in squad.assistant_ids:
-            w = db.query(User).filter(User.id == aid).first()
-            if w:
-                assistants.append({"id": str(w.id), "name": w.name, "phone": w.phone})
+        # One query for the lead and every assistant, instead of one per person.
+        # assistant_ids is a JSON column, so its ids come back as strings.
+        assistant_ids = [uuid.UUID(str(assistant_id)) for assistant_id in squad.assistant_ids]
+        member_ids = [squad.lead_worker_id, *assistant_ids]
+        members = {
+            member.id: member for member in db.query(User).filter(User.id.in_(member_ids)).all()
+        }
+        lead = members.get(squad.lead_worker_id)
+        assistants = [
+            {"id": str(member.id), "name": member.name, "phone": member.phone}
+            for member in (members.get(assistant_id) for assistant_id in assistant_ids)
+            if member is not None
+        ]
 
         return {
             "id": str(squad.id),

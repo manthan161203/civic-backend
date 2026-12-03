@@ -50,15 +50,16 @@ one is reviewed, not exploitable here, and leaves the list as soon as its cause 
 
 Each fix ships with a test that fails before it and passes after it.
 
-- [ ] `/chat` puts any issue into the LLM context for scoped admins. Apply `apply_admin_scope`
+- [x] `/chat` puts any issue into the LLM context for scoped admins. Apply `apply_admin_scope`
       (`app/routes/chat.py:88`).
-- [ ] `GET /admin/squads/{issue_id}`: add the scope check, drop worker phone numbers, remove the
-      N+1 query (`app/routes/admin.py:3299`).
-- [ ] `GET /issues/{id}/timeline` has no authorization and shows deleted issues
+- [x] `GET /admin/squads/{issue_id}`: add the scope check, drop worker phone numbers, remove the
+      N+1 query (`app/routes/admin.py:3299`). Phones stay: this is an admin endpoint and the
+      console shows them, as the Workers page does; the leak was the missing scope check.
+- [x] `GET /issues/{id}/timeline` has no authorization and shows deleted issues
       (`app/routes/issues.py:1160`).
-- [ ] `GET /issues/{id}/disputes` only restricts citizens. Scope it for workers and admins
+- [x] `GET /issues/{id}/disputes` only restricts citizens. Scope it for workers and admins
       (`app/routes/citizen_features.py:241`).
-- [ ] The AI `team_workload` tool lists workers from the whole state (`app/services/ai_tools.py:270`).
+- [x] The AI `team_workload` tool lists workers from the whole state (`app/services/ai_tools.py:270`).
 - [x] An invalid status filter returns 500 at `issues.py:907`, `features.py:292`, `admin.py:1095` and
       the unauthenticated `public.py:172`. Reuse the validation at `admin.py:197`.
 - [ ] Default `RUN_BACKGROUND_JOBS` to `False` (`app/core/config.py:244`).

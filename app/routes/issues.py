@@ -62,6 +62,7 @@ from app.services.utils import (
     batch_commit,
     validate_issue_status_filter,
 )
+from app.services.issue_access import get_readable_issue_or_404
 
 logger = get_logger("issues")
 
@@ -1234,9 +1235,7 @@ def get_issue_timeline(
     Raises:
         404: Issue not found.
     """
-    issue = db.query(Issue).filter(Issue.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
+    issue = get_readable_issue_or_404(db, issue_id, current_user)
 
     events = [{"event": "reported", "label": "Issue reported", "at": issue.created_at}]
 
@@ -1277,7 +1276,7 @@ def get_issue(
 ):
     """Get a single issue by its UUID.
 
-    Citizens can view any issue. Workers can only view their assigned issues. Admins can view any issue.
+    Citizens can view any issue. Workers can only view their assigned issues. Admins can view issues inside their jurisdiction.
 
     Returns:
         ``IssueResponse`` with all fields including AI analysis and photos.
@@ -1285,13 +1284,7 @@ def get_issue(
     Raises:
         404: Issue not found.
     """
-    issue = db.query(Issue).filter(Issue.id == issue_id, Issue.is_deleted == False).first()
-    if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
-
-    # Workers can only view their own assigned issues; citizens can view any issue
-    if current_user.role == "worker" and str(issue.assigned_worker_id) != str(current_user.id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
+    issue = get_readable_issue_or_404(db, issue_id, current_user)
 
     user_voted = (
         db.query(IssueVote)

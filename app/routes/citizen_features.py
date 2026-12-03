@@ -32,6 +32,7 @@ from app.services.notification_service import notify_localized
 from app.core.exceptions import CivicException
 from app.services.storage import upload_image_or_raise
 from app.services.utils import get_issue_or_404
+from app.services.issue_access import get_readable_issue_or_404
 
 logger = get_logger("citizen_features")
 
@@ -272,8 +273,12 @@ def get_issue_disputes(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Get all disputes for an issue."""
-    issue = get_issue_or_404(issue_id, db)
+    """Get all disputes for an issue.
+
+    Citizens see disputes on their own issues, workers on issues assigned to
+    them, admins on issues inside their jurisdiction.
+    """
+    issue = get_readable_issue_or_404(db, issue_id, current_user)
 
     if current_user.role == "citizen" and str(issue.reporter_id) != str(current_user.id):
         raise HTTPException(
