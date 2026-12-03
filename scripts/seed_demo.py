@@ -335,7 +335,7 @@ def main() -> int:
             )
 
         seen_talukas = set()
-        for w, t, d in wards:
+        for _ward, t, d in wards:
             if t.id in seen_talukas:
                 continue
             seen_talukas.add(t.id)

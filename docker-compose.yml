@@ -6,6 +6,9 @@ x-api-build: &api-build
   args:
     UID: ${UID:-1000}
     GID: ${GID:-1000}
+  # Optional: lets the image build trust a firewall that re-signs HTTPS. See the
+  # `ca_bundle` secret at the bottom of this file and the note in the Dockerfile.
+  secrets: [ca_bundle]
 
 # .env is optional so the stack still comes up on a fresh clone.
 x-api-envfile: &api-envfile
@@ -219,6 +222,10 @@ services:
     # in memory makes the suite noticeably faster.
     tmpfs:
       - /var/lib/postgresql/data
+    # Published on loopback so `make test` can run pytest from the host venv against it, which
+    # is much lighter than building the app image. 5435 avoids the dev database on 5434.
+    ports:
+      - "127.0.0.1:${TEST_DB_PORT:-5435}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U civic -d civic_test"]
       interval: 3s
@@ -232,6 +239,7 @@ services:
         UID: ${UID:-1000}
         GID: ${GID:-1000}
         INSTALL_DEV: "true"
+      secrets: [ca_bundle]
     profiles: ["test"]
     environment:
       ENVIRONMENT: development
@@ -296,3 +304,10 @@ volumes:
   pgdata:
   backups:
   uploads_data:
+
+# Build-time only, never mounted into a running container. On a network with TLS
+# inspection, SSL_CERT_FILE points at the host's CA bundle (which includes the
+# firewall's CA); everywhere else it is unset and the build sees an empty file.
+secrets:
+  ca_bundle:
+    file: ${SSL_CERT_FILE:-/dev/null}

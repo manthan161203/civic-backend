@@ -162,15 +162,18 @@ AADHAAR_BACKEND, GOOGLE_AUTH_BACKEND — nothing is actually sent
 ## 5. Running the tests
 
 ```bash
-# Backend — 219 tests, against a real throwaway Postgres
+# Backend: 237 tests against a throwaway in-memory Postgres on 127.0.0.1:5435
 cd civic-backend
-docker compose --profile test run --rm tests pytest -q
+make test                 # from the local .venv (make install first)
+docker compose --profile test run --rm tests pytest -q   # or inside the image
 
 # Migrations are verified separately: the suite builds its schema with
 # create_all and never exercises alembic, so a correct model with a missing
 # migration passes the suite and fails a deploy.
-docker compose run --rm --no-deps migrate alembic upgrade head
-docker compose run --rm --no-deps migrate alembic check
+make migrations-check     # exactly one head, and the models match the migrations
+
+# Everything CI runs, in one go
+make check
 
 # Admin — 128 tests
 cd civic-frontend/admin && npx jest
