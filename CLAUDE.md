@@ -1,0 +1,203 @@
+# CLAUDE.md: civic-backend
+
+Rules for working in this repo. They apply to every new edit and every new file; code that breaks
+a rule is fixed when it is touched. If a rule is unclear or blocks a task, ask instead of working
+around it. Keep this file true: when a change makes something here wrong, fix it in the same change.
+
+## 1. Overview
+
+FastAPI backend for the Civic issue platform: citizens report local issues, workers resolve them,
+and a hierarchy of admins (state, district, taluka, ward) manages both. Clients are the Next.js
+admin console and the Expo mobile app in `civic-frontend`.
+
+Stack: Python 3.13, FastAPI, SQLAlchemy 2 (sync today, moving to async), Alembic, PostgreSQL 16,
+slowapi, Sentry, Groq + Gemini through LangChain. Dependencies are managed with uv: names only in
+`pyproject.toml`, exact versions in `uv.lock`, never `pip install`.
+
+Two processes run the same code: `api` serves HTTP with `RUN_BACKGROUND_JOBS=false`, and `jobs`
+(`python -m app.jobs`) runs the hourly loop.
+
+The repo is in the middle of a planned restructure. The roadmap and its checklist live in
+[docs/production-readiness.md](docs/production-readiness.md). Section 4 describes the code as it
+is now; section 5 describes where new code goes.
+
+## 2. Commands
+
+```bash
+make help              # every target, with a one-line description
+make install           # .venv from uv.lock (Python 3.13 + dev tools) and the git hooks
+cp .env.example .env   # then set SECRET_KEY: openssl rand -hex 32
+make migrate           # starts the dev Postgres (127.0.0.1:5434) and applies migrations
+make seed              # districts, talukas, wards; safe to re-run
+make run               # API with auto-reload on 127.0.0.1:8000 (jobs off)
+make run-jobs          # the background jobs process, in a second terminal
+make test              # all tests + coverage floor, against the throwaway Postgres on 5435
+make test-fast         # stop at the first failure, no coverage
+make lint / format / typecheck
+make migration m="add issue index"   # autogenerate a migration (ask before any schema change)
+make check             # everything CI runs: lint, types, tests, migrations, audit, lock check
+make add pkg=<name> [group=dev]      # add a dependency by name (ask first)
+```
+
+Full local setup, seeding an admin, and signing in without SMS: [RUN-LOCALLY.md](RUN-LOCALLY.md).
+Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
+
+## 3. Rules for Claude
+
+1. **Never commit or push unless the user asks.** Approval for one commit does not cover the next.
+2. **Commits and PRs carry no attribution:** no `Co-Authored-By:`, no "Generated with Claude Code".
+   Subjects use Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`,
+   `chore`, `perf`), the body is bullet points, and commits are small. Work happens on feature
+   branches off `development`.
+3. **Ask before:** adding or removing a dependency, any schema change or migration, changing
+   `app/core/*` or `app/database.py`, changing the public API contract, or adding a top-level folder.
+4. Change only what the task needs. No unrelated refactors or reformatting.
+5. Follow existing patterns before inventing new ones; when a convention changes, update this file.
+6. **When something is removed, remove everything only it used** in the same change: routes,
+   schemas, services, helpers, constants, settings (plus their `.env.example` keys, and tell the user
+   which keys to drop from `.env`), tests and doc references. Then grep for the removed names.
+7. After changes run lint and the affected tests, and report the results honestly, failures included.
+8. **The user's PC must never hang.** Run heavy commands (installs, builds, test suites, Docker
+   builds) one at a time under `nice -n 19 ionice -c3`. Never run several in parallel.
+9. Work only the user can do (cloud consoles, keys, accounts) goes into a numbered task file in
+   `~/civic-tasks-for-me/`. Never read secrets from email or type them into web forms.
+
+## 4. Architecture (current)
+
+```
+app/main.py          app, middleware, exception handlers, router registration, AND job logic
+app/jobs.py          jobs process entry point; imports the loop from app.main
+app/routes/          15 routers (~183 endpoints); admin.py alone is 4524 lines / 63 endpoints
+app/services/        business logic mixed with integrations (sms, email, push, aadhaar, storage, AI)
+app/models/          24 SQLAlchemy models, all registered in app/models/__init__.py
+app/schemas/         6 modules; ~30 more Pydantic models are still defined inside route files
+app/core/            config, deps (auth + scope), security, exceptions, logger, rate_limit, time
+app/database.py      engine, SessionLocal, get_db, Base
+alembic/             migrations (hand-written revision ids)
+tests/               pytest on real Postgres; helpers in tests/conftest.py
+```
+
+- **Middleware, outermost first:** `log_requests` (request id + security headers) → SlowAPI →
+  request size limit → CORS → router.
+- **Auth:** HS256 JWT access + refresh (`app/core/security.py`, `app/services/auth_service.py`).
+  `get_current_user` in `app/core/deps.py` checks token type, active user and `tokens_valid_from`.
+  Refresh tokens are stored hashed and rotated.
+- **Roles:** citizen < worker < ward_admin < taluka_admin < district_admin < admin
+  (`ROLE_HIERARCHY` in `app/core/deps.py`). Route guards: `require_role(...)`, `require_any_admin`.
+- **Scope:** `get_admin_scope_filter`, `apply_admin_scope` and `user_scope_filter` in
+  `app/core/deps.py` limit admins to their district, taluka or ward. They fail closed with `DENY_ALL`.
+- **Login paths:** phone OTP, password, Google, Aadhaar, worker invitation.
+- **Integrations** have a real backend and a `console` backend that logs instead of sending
+  (`SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND`).
+- **Storage:** `STORAGE_BACKEND=local` writes to `uploads/` and serves it at `/uploads`;
+  `cloudinary` is the alternative.
+- **AI:** typed, scope-checked ORM tools in `app/services/ai_tools.py`; Groq runs the agent,
+  Gemini classifies and verifies photos. There is no raw SQL tool.
+
+## 5. Target architecture (new code goes here)
+
+Decided 2026-12-03: full async SQLAlchemy with asyncpg, every route under `/api/v1`, one response
+envelope. Domains move one PR at a time; the old unversioned paths stay as thin adapters until the
+final cutover.
+
+```
+app/main.py               create_app() factory only
+app/api/health_routes.py  /health/live, /health/ready (unversioned, no envelope)
+app/api/v1/router.py      mounts every v1 router in the required order
+app/api/v1/routes/        <domain>.py; admin endpoints in app/api/v1/routes/admin/<domain>.py
+app/schemas/              <domain>.py; api_response.py holds ApiResponse[T], PageResponse[T]
+app/services/             <domain>_service.py: business logic, owns the transaction
+app/repositories/         <domain>_repository.py: async select() queries, never commit
+app/integrations/         sms, email, push, aadhaar, google_auth, storage, geocoding, ai
+app/jobs/                 one file per job + job_runner.py
+app/constants/            enums.py (StrEnum), sla.py, auth.py, uploads.py, geo.py, messages.py
+app/utils/                geo_math.py (the only haversine), phone_masking.py
+```
+
+- **Import direction:** routes → services → repositories / integrations → core / constants / utils.
+  Routes never query the database or call an SDK. Repositories never commit.
+- **Envelope:** `{"success", "data", "message", "errors", "request_id"}`; lists put
+  `{items, total, page, size}` in `data`. One global handler renders every `CivicException`.
+- **One implementation per concept:** leaderboard, ward health, SLA thresholds, scoped issue ids,
+  photo validation and issue listing each live in exactly one service. `sync.py` calls the same
+  services as the online endpoints.
+- **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
+  `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`).
+- StrEnums back the existing database enums with the same values, so no data migration is needed.
+
+## 6. Invariants (do not break)
+
+- Every issue read by a worker or admin goes through the scope helpers. Never treat an empty scope
+  as "no restriction"; scope filters fail closed.
+- Phone numbers never appear in base response schemas. `IssueResponse` omits the reporter phone,
+  and only admin variants add it back (`tests/test_reporter_privacy.py`).
+- Use `now_utc()` from `app/core/time.py`; never naive datetimes.
+- Background jobs run only in the `jobs` process. They take a Postgres advisory lock so a second
+  runner cannot double-process a cycle and double-award rewards.
+- Router order matters: static paths (`/issues/search`, `/issues/nearby`, `/issues/sla/dashboard`)
+  must be registered before `/issues/{issue_id}`. Today that means `features` and
+  `citizen_features` are included before `issues` in `app/main.py`.
+- Exactly one Alembic head, and every model change ships with a migration (`alembic check` in CI).
+  Never edit a migration that has been applied or merged.
+- `ENVIRONMENT=production` refuses unsafe config at startup (`validate_settings` in
+  `app/core/config.py`). Never weaken that check to make something start.
+- Uploads go through `upload_image_or_raise` (`app/services/storage.py`).
+
+## 7. Conventions
+
+**Names say what a thing is or does, in full words.**
+
+| Element | Style | Example |
+|---|---|---|
+| Functions, variables, files | `snake_case` | `assign_issue`, `issue_service.py` |
+| Classes, models, schemas | `PascalCase` | `IssueCreateRequest` |
+| Constants, enum members | `UPPER_SNAKE_CASE` | `MAX_PHOTOS_PER_ISSUE` |
+| Private helpers | `_leading_underscore` | `_build_scope_filter` |
+
+- **Function prefixes:** `get_` returns one item or raises `ResourceNotFoundError`; `find_` returns one item
+  or `None`; `list_` returns many; `create_` / `update_` / `delete_` write; `is_` / `has_` / `can_` /
+  `should_` return a bool; `build_` / `parse_` / `validate_` / `calculate_` transform.
+- **Banned names:** `data`, `temp`, `tmp`, `obj`, `val`, `res`, `ret`, `info`, `stuff`, `item` when a
+  better noun exists, single letters except `i`/`j` in short loops and `_`.
+- **Units in names:** `timeout_seconds`, `file_size_bytes`, `radius_km`. Booleans read as yes/no
+  questions (`is_active`). Collections are plural. IDs are specific (`issue_id`, not `id`).
+- **No magic values in logic.** Roles, statuses and priorities are StrEnum members, never raw strings.
+- Settings come only from `app.core.config.settings`; never read `os.environ` elsewhere.
+- Log with `get_logger(__name__)` and `%`-style arguments, not f-strings. Never log phone numbers,
+  OTPs, tokens or document contents. No `print()` (ruff T20).
+- Raise `CivicException` subclasses from `app/core/exceptions.py` instead of building errors in routes.
+- Every new route has a typed response model, a `summary`, and its error codes in `responses=`.
+- Comments explain why, in plain full sentences, on their own line. No commented-out code.
+
+## 8. Testing
+
+- Tests run against a real throwaway Postgres (`testdb` service, `tmpfs`), never the dev database.
+  The suite refuses any database whose name does not contain "test".
+- Schema comes from `Base.metadata.create_all`; each test runs inside a SAVEPOINT that is rolled back.
+- Helpers in `tests/conftest.py`: `make_user`, `auth_header`, `hierarchy`, and role fixtures
+  (`citizen`, `worker`, `ward_admin`, `other_ward_admin`, `taluka_admin`, `super_admin`).
+- A test that returns a value instead of asserting is an error (`pytest.ini`).
+- Every security or bug fix ships with a test that fails before the fix and passes after it.
+- Test names: `test_<subject>_<expected outcome>_<condition>`, e.g.
+  `test_issue_timeline_returns_403_for_out_of_scope_admin`.
+
+## 9. Things not to do
+
+- Do not `pip install`, hand-edit `uv.lock`, or write a version number into `pyproject.toml`. Use
+  `make add pkg=<name>` and `make upgrade`.
+- Do not add a module to the mypy legacy list in `pyproject.toml`; that list only shrinks.
+- Do not lower the coverage floor (`[tool.coverage.report] fail_under`).
+- Do not run `docker compose down -v`: it deletes the `pgdata` volume with all local data.
+- Do not expose a backend with `GOOGLE_AUTH_BACKEND=console` (accepts any Google token) or
+  `OTP_ECHO_IN_RESPONSE=true` to anything outside this machine.
+- Do not commit `.env`, `credentials/`, `uploads/` or `logs/`.
+- Do not add endpoints to `app/routes/` for new work; new endpoints go under `app/api/v1/`.
+- Do not add a second implementation of something that already exists (haversine, leaderboard,
+  scoped issue ids). Reuse it, or move it to its target home and reuse it from there.
+- Do not trust `README.md` endpoint counts or the `DEV_MODE` section; both are stale until roadmap P6.
+
+## 10. Rule history
+
+- 2026-12-03: file created from a full review of the codebase. Git rules (no attribution), naming
+  rules, uv + Makefile tooling, async + `/api/v1` + envelope target, and the task-file rule come from
+  the user's decisions that day.
