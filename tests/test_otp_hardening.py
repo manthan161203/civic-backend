@@ -66,8 +66,8 @@ def test_reset_password_returns_400_for_a_sign_in_code(client, db):
         json={
             "phone": user.phone,
             "code": sign_in_code,
-            "new_password": "N3w-Passw0rd!",
-            "confirm_password": "N3w-Passw0rd!",
+            "new_password": "N3w-Passw0rd!",  # pragma: allowlist secret
+            "confirm_password": "N3w-Passw0rd!",  # pragma: allowlist secret
         },
     )
 

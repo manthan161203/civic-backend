@@ -20,7 +20,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "c1d2e3f4a5"
+revision: str = "c1d2e3f4a5"  # pragma: allowlist secret
 down_revision: Union[str, Sequence[str], None] = "b0c1d2e3f4"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
