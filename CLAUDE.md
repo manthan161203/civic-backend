@@ -18,7 +18,7 @@ Two processes run the same code: `api` serves HTTP with `RUN_BACKGROUND_JOBS=fal
 (`python -m app.jobs`) runs the hourly loop.
 
 The repo is in the middle of a planned restructure. The roadmap and its checklist live in
-[docs/production-readiness.md](docs/production-readiness.md). Section 4 describes the code as it
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). Section 4 describes the code as it
 is now; section 5 describes where new code goes.
 
 ## 2. Commands

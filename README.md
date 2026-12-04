@@ -77,7 +77,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   working. They are removed in roadmap P6.
 
 Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues`. The full list and order is in
-[docs/production-readiness.md](docs/production-readiness.md) (P4).
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
 
@@ -111,7 +111,7 @@ Never expose a server running `GOOGLE_AUTH_BACKEND=console` (it accepts any Goog
 ## Status and recent changes
 
 The production-readiness roadmap (P1 tooling → P6 cutover) and its checklist live in
-[docs/production-readiness.md](docs/production-readiness.md). Every branch adds one line here when
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). Every branch adds one line here when
 it merges, newest first.
 
 | PR | Branch | What changed |

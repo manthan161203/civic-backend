@@ -117,7 +117,7 @@ exclude = ["alembic/", "tests/"]
 
 # Legacy modules that still fail type checking, mostly because their models use untyped
 # `Column(...)` instead of `Mapped[...]`. This list may only shrink: a module leaves it when its
-# domain moves to the target layout (docs/production-readiness.md, P3-P4). Every module not
+# domain moves to the target layout (docs/PRODUCTION-READINESS.md, P3-P4). Every module not
 # listed here, and all new code, must pass mypy.
 [[tool.mypy.overrides]]
 module = [

@@ -3,7 +3,7 @@
 The plan for turning this codebase into production-grade code, written 2026-12-03 after a full
 review. Work happens in phases, one pull request per item, and the app stays fully working after
 each one. Tick items off here as they merge. The matching frontend plan is in
-`civic-frontend/docs/production-readiness.md`; the two are paired phase by phase.
+`civic-frontend/docs/PRODUCTION-READINESS.md`; the two are paired phase by phase.
 
 Decisions taken with the project owner:
 - full async SQLAlchemy 2 with asyncpg
@@ -154,7 +154,7 @@ Each PR contains:
 - [ ] Rewrite the stale docs:
   - ~~README: endpoint counts and the `DEV_MODE` section~~ done early (`docs/readme`); every
     branch now keeps the README current (CLAUDE.md rule 10)
-  - `docs/OVERVIEW.md` and `docs/QUICK_REFERENCE.md`
-  - `docs/POSTMAN_SETUP.md`, which points at a collection that does not exist
+  - `docs/OVERVIEW.md` and `docs/QUICK-REFERENCE.md`
+  - `docs/POSTMAN-SETUP.md`, which points at a collection that does not exist
   - `docs/SECURITY.md`, which describes the frontends
 - [ ] Replace the "current architecture" section of `CLAUDE.md` with the target architecture.
