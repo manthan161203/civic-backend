@@ -36,7 +36,9 @@ from app.services import auth_service
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
-PASSWORD_RESET_SENT_MESSAGE = "If an account exists, a reset OTP has been sent."
+PASSWORD_RESET_SENT_MESSAGE = (
+    "If an account exists, a reset OTP has been sent."  # pragma: allowlist secret
+)
 
 INVALID: dict[int | str, dict[str, Any]] = {422: {"description": "The request is invalid"}}
 WRONG_CODE: dict[int | str, dict[str, Any]] = {400: {"description": "Wrong or expired code"}}

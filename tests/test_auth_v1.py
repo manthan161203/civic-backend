@@ -100,7 +100,8 @@ async def test_password_login_distinguishes_wrong_password_and_code_only_account
     code_only = await make_async_user(async_session)
 
     wrong = await async_client.post(
-        "/api/v1/auth/login", json={"identifier": with_password.phone, "password": "nope"}
+        "/api/v1/auth/login",
+        json={"identifier": with_password.phone, "password": "nope"},  # pragma: allowlist secret
     )
     no_password = await async_client.post(
         "/api/v1/auth/login", json={"identifier": code_only.phone, "password": PASSWORD}
