@@ -34,6 +34,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSON, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.constants.issues import UNNAMED_WORKER_LABEL
 from app.core.time import now_utc
 from app.database import Base
 
@@ -235,7 +236,7 @@ class Issue(Base):
     @property
     def assigned_worker_name(self) -> str | None:
         if self.assigned_worker is not None:
-            return self.assigned_worker.name or self.assigned_worker.phone
+            return self.assigned_worker.name or UNNAMED_WORKER_LABEL
         return None
 
 

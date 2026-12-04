@@ -1,10 +1,13 @@
 """/api/v1/auth: the sign-in flows, token rotation, and the Google and password-reset fixes."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.constants.enums import UserRole
 from app.core.config import settings
 from app.core.security import hash_password
+from app.repositories.user_repository import UserRepository
 from app.services import auth_service
 from tests.support.async_db import make_async_user
 
@@ -240,3 +243,25 @@ async def test_is_phone_identifier_accepts_both_spellings():
     assert auth_service.normalize_phone(" +919876543210 ") == "+919876543210"
     assert auth_service.is_phone_identifier("9876543210")
     assert not auth_service.is_phone_identifier("someone@example.com")
+
+
+async def test_register_returns_409_when_a_parallel_request_took_the_phone(
+    async_client, async_session, monkeypatch
+):
+    """Both requests pass the "is it taken?" check; the database's unique index stops the
+    second, and that must read as a conflict, not a server error."""
+    await make_async_user(async_session, phone="+919811100001")
+    monkeypatch.setattr(UserRepository, "is_phone_taken", AsyncMock(return_value=False))
+
+    response = await async_client.post(
+        "/api/v1/auth/register",
+        json={
+            "phone": "9811100001",
+            "name": "Second Citizen",
+            "email": "second.citizen@example.com",
+            "password": PASSWORD,
+            "confirm_password": PASSWORD,
+        },
+    )
+
+    assert response.status_code == 409, response.text

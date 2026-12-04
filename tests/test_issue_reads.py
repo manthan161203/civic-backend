@@ -447,3 +447,17 @@ async def test_ward_health_endpoint_uses_the_shared_formula(async_client, async_
         average_rating=3.5,
     )
     assert health.json()["data"]["score"] == calculate_ward_health(stats).score
+
+
+async def test_issue_never_shows_a_nameless_workers_phone_number(async_client, async_session):
+    """`assigned_worker_name` fell back to the phone number, which any citizen can read."""
+    reporter = await make_async_user(async_session)
+    reader = await make_async_user(async_session)
+    worker = await make_async_user(async_session, UserRole.WORKER, name=None, phone="+919876501234")
+    issue = await make_async_issue(async_session, reporter, assigned_worker_id=worker.id)
+
+    response = await async_client.get(f"/api/v1/issues/{issue.id}", headers=auth_header(reader))
+
+    assert response.status_code == 200, response.text
+    assert "9876501234" not in response.text
+    assert response.json()["data"]["assigned_worker_name"] == "Assigned worker"

@@ -9,9 +9,11 @@ import uuid
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import func, select
 
 from app.constants.enums import UserRole
 from app.core.time import now_utc
+from app.models.reward import RewardTransaction
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
 
@@ -316,3 +318,24 @@ async def test_reopen_refuses_workers_and_unresolved_issues(async_client, async_
 
     assert by_worker.status_code == 403
     assert not_resolved.status_code == 400
+
+
+async def test_issue_rating_is_refused_until_the_issue_is_resolved(
+    async_client, async_session, people
+):
+    """Rating pays reward points, so rating an open issue paid for work nobody did."""
+    issue = await make_async_issue(async_session, people["citizen"], status="open")
+
+    response = await async_client.patch(
+        f"/api/v1/issues/{issue.id}",
+        headers=auth_header(people["citizen"]),
+        json={"citizen_rating": 5},
+    )
+    rewards = await async_session.scalar(
+        select(func.count())
+        .select_from(RewardTransaction)
+        .where(RewardTransaction.user_id == people["citizen"].id)
+    )
+
+    assert response.status_code == 422, response.text
+    assert rewards == 0

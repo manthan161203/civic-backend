@@ -1,5 +1,7 @@
 """`create_app()` builds a complete, independent app with the middleware in order."""
 
+from unittest.mock import AsyncMock, Mock
+
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
@@ -38,3 +40,16 @@ def test_oversized_body_still_gets_the_request_id_header():
 
     assert response.status_code == 413
     assert response.headers.get("X-Request-ID")
+
+
+def test_shutdown_closes_the_async_database_pool(monkeypatch):
+    """Only the sync pool was disposed, so async connections stayed open on every restart."""
+    import app.main as main_module
+
+    engine = Mock(dispose=AsyncMock())
+    monkeypatch.setattr(main_module, "async_engine", engine)
+
+    with TestClient(create_app()):
+        pass
+
+    engine.dispose.assert_awaited_once()

@@ -102,6 +102,7 @@ from app.core.exceptions import CivicException
 from app.core.logger import get_logger
 from app.core.rate_limit import limiter
 from app.core.request_context import set_request_id
+from app.core.database import async_engine
 from app.database import SessionLocal, check_db_connection, dispose_pool
 from app.routes import (
     admin,
@@ -327,8 +328,9 @@ async def _shutdown() -> None:
         _pool_monitor_thread.join(timeout=5)
         logger.info("Connection pool monitoring stopped")
 
-    # Close all pooled DB connections
+    # Close all pooled DB connections, sync (legacy routes) and async (/api/v1).
     dispose_pool()
+    await async_engine.dispose()
     logger.info("Civic API shutdown complete")
 
 
