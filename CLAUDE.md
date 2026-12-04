@@ -90,11 +90,13 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
 
 - **Middleware, outermost first:** `log_requests` (request id + security headers) → SlowAPI →
   request size limit → CORS → router.
-- **Auth:** HS256 JWT access + refresh (`app/core/security.py`, `app/services/auth_service.py`).
-  `get_current_user` in `app/core/deps.py` checks token type, active user and `tokens_valid_from`;
-  `/api/v1` routes use `get_current_user_async` / `require_role_async`, the same checks on the
-  async session.
-  Refresh tokens are stored hashed and rotated.
+- **Auth:** HS256 JWT access + refresh (`app/core/security.py`). Sign-in flows live in
+  `app/services/auth_service.py`, tokens in `app/services/token_service.py` (refresh tokens stored
+  hashed and rotated; `end_all_sessions` revokes them and bumps `tokens_valid_from`), the account
+  itself in `app/services/profile_service.py`. Access tokens carry a fractional `iat`, so a token
+  issued right after a cutoff is newer than it. `get_current_user` in `app/core/deps.py` checks
+  token type, active user and `tokens_valid_from`; `/api/v1` routes and the moved legacy adapters
+  use `get_current_user_async` / `require_role_async`, the same checks on the async session.
 - **Roles:** citizen < worker < ward_admin < taluka_admin < district_admin < admin
   (`ROLE_HIERARCHY` in `app/core/deps.py`). Route guards: `require_role(...)`, `require_any_admin`,
   and `require_role_async(UserRole...)` under `/api/v1`.
@@ -136,7 +138,11 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   photo validation and issue listing each live in exactly one service. `sync.py` calls the same
   services as the online endpoints.
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
-  `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`).
+  `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
+  bcrypt and the storage and Google clients are blocking). A sync service owned by a domain that
+  has not moved yet is called with `await session.run_sync(...)`, never copied into an async twin.
+- **Tests for a moved domain** use `async_session` / `async_client` and `make_async_user`: the
+  legacy adapters run on the async session, which cannot see rows written through the sync `db`.
 - StrEnums back the existing database enums with the same values, so no data migration is needed.
 
 ## 6. Invariants (do not break)

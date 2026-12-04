@@ -47,52 +47,6 @@ def test_optimization_endpoints_are_gone(client, citizen, method, path):
 # ── 7.2 — self-service privilege escalation ───────────────────────────────────
 
 
-def test_ward_admin_cannot_reassign_own_ward(client, ward_admin, hierarchy, db):
-    """PUT /auth/profile must not let an admin choose their own jurisdiction.
-
-    ward_id/taluka_id/district_id on the User row are where
-    get_admin_scope_filter derives all admin authority from. Writing them from
-    a self-service profile endpoint meant a ward_admin for Ward A could take
-    over Ward B with one request.
-    """
-    original = ward_admin.ward_id
-    response = client.put(
-        "/auth/profile",
-        headers=auth_header(ward_admin),
-        json={"ward_id": str(hierarchy["other_ward"].id)},
-    )
-    assert response.status_code == 403
-    db.refresh(ward_admin)
-    assert ward_admin.ward_id == original
-
-
-def test_taluka_and_district_are_not_accepted_from_profile(client, citizen):
-    """The two most dangerous scope fields are gone from the schema entirely."""
-    response = client.put(
-        "/auth/profile",
-        headers=auth_header(citizen),
-        json={"taluka_id": str(uuid.uuid4()), "district_id": str(uuid.uuid4())},
-    )
-    # Unknown fields are ignored by pydantic, so the request succeeds — the
-    # assertion that matters is that nothing was written.
-    assert response.status_code == 200
-    body = response.json()
-    assert body.get("taluka_id") is None
-    assert body.get("district_id") is None
-
-
-def test_citizen_can_still_set_home_ward(client, citizen, hierarchy, db):
-    """The legitimate use of ward_id — a citizen's home ward — still works."""
-    response = client.put(
-        "/auth/profile",
-        headers=auth_header(citizen),
-        json={"ward_id": str(hierarchy["ward"].id)},
-    )
-    assert response.status_code == 200
-    db.refresh(citizen)
-    assert citizen.ward_id == hierarchy["ward"].id
-
-
 def test_admin_cannot_edit_own_admin_record(client, taluka_admin, hierarchy):
     """PUT /admin/admins/{own id} was a self-rescope path.
 

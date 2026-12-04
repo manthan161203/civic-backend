@@ -14,27 +14,34 @@ Auth methods supported per user:
 """
 
 import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, Column, DateTime, Enum, Float, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, String, func
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+
+if TYPE_CHECKING:
+    from app.models.admin_message import AdminMessage
+    from app.models.issue import Issue
+    from app.models.notification import Notification
 
 
 class User(Base):
     __tablename__ = "users"
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
     # Phone is nullable: Google/Aadhar users may not have a phone linked yet
-    phone = Column(String, unique=True, nullable=True, index=True)
-    email = Column(String, unique=True, nullable=True, index=True)
-    name = Column(String, nullable=True)
+    phone: Mapped[Optional[str]] = mapped_column(String, unique=True, nullable=True, index=True)
+    email: Mapped[Optional[str]] = mapped_column(String, unique=True, nullable=True, index=True)
+    name: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
     # Role hierarchy (ascending privilege):
     #   citizen < worker < ward_admin < taluka_admin < district_admin < admin (super)
-    role = Column(
+    role: Mapped[str] = mapped_column(
         Enum(
             "citizen",
             "worker",
@@ -49,16 +56,16 @@ class User(Base):
     )
 
     # Legacy string ward (kept for backward compat + display)
-    ward = Column(String, nullable=True)
+    ward: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
     # Structured location FK (used for hierarchy scoping)
-    ward_id = Column(
+    ward_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("wards.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    taluka_id = Column(
+    taluka_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("talukas.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    district_id = Column(
+    district_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("districts.id", ondelete="SET NULL"),
         nullable=True,
@@ -67,27 +74,33 @@ class User(Base):
 
     # Department (workers and routing)
     # water, roads, electricity, sanitation, parks, other
-    department = Column(String(50), nullable=True)
+    department: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
 
-    language = Column(Enum("en", "hi", "gu", name="user_language"), nullable=False, default="en")
-    is_active = Column(Boolean, default=True, nullable=False)
-    is_online = Column(Boolean, default=False, nullable=False)  # app open / connected
-    is_available = Column(Boolean, default=True, nullable=False)  # accepting new assignments
+    language: Mapped[str] = mapped_column(
+        Enum("en", "hi", "gu", name="user_language"), nullable=False, default="en"
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_online: Mapped[bool] = mapped_column(
+        Boolean, default=False, nullable=False
+    )  # app open / connected
+    is_available: Mapped[bool] = mapped_column(
+        Boolean, default=True, nullable=False
+    )  # accepting new assignments
 
-    fcm_token = Column(String, nullable=True)
+    fcm_token: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
     # Profile photo URL (stored by upload service)
-    profile_photo_url = Column(String, nullable=True)
+    profile_photo_url: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
     # Social / national-ID auth
-    google_id = Column(String, unique=True, nullable=True, index=True)
-    aadhar_hash = Column(
+    google_id: Mapped[Optional[str]] = mapped_column(String, unique=True, nullable=True, index=True)
+    aadhar_hash: Mapped[Optional[str]] = mapped_column(
         String(64), unique=True, nullable=True, index=True
     )  # SHA-256 of Aadhar number
-    aadhar_verified = Column(Boolean, default=False, nullable=False)
+    aadhar_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # Password-based auth (nullable for OTP/OAuth-only users)
-    password_hash = Column(String, nullable=True)
+    password_hash: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
     # Access tokens issued before this instant are rejected by get_current_user.
     #
@@ -97,32 +110,42 @@ class User(Base):
     # token working until it expired. Bumping this to now() invalidates them all
     # without needing a denylist store. Set on password change, password reset,
     # and administrative deactivation.
-    tokens_valid_from = Column(DateTime(timezone=True), nullable=True)
+    tokens_valid_from: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     # Worker invitation tracking (pending workers who haven't changed password yet)
-    must_change_password = Column(Boolean, default=False, nullable=False)
-    invitation_sent_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    invitation_sent_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
 
     # Worker live location (updated by worker app)
-    latitude = Column(Float, nullable=True)
-    longitude = Column(Float, nullable=True)
-    location_updated_at = Column(DateTime(timezone=True), nullable=True)
+    latitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    longitude: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    location_updated_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
-    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
-    updated_at = Column(
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
-    reported_issues = relationship(
+    reported_issues: Mapped[list["Issue"]] = relationship(
         "Issue", foreign_keys="Issue.reporter_id", back_populates="reporter"
     )
-    assigned_issues = relationship(
+    assigned_issues: Mapped[list["Issue"]] = relationship(
         "Issue", foreign_keys="Issue.assigned_worker_id", back_populates="assigned_worker"
     )
-    notifications = relationship("Notification", back_populates="user")
-    messages_sent = relationship(
+    notifications: Mapped[list["Notification"]] = relationship(
+        "Notification", back_populates="user"
+    )
+    messages_sent: Mapped[list["AdminMessage"]] = relationship(
         "AdminMessage", foreign_keys="AdminMessage.sender_id", back_populates="sender"
     )
-    messages_received = relationship(
+    messages_received: Mapped[list["AdminMessage"]] = relationship(
         "AdminMessage", foreign_keys="AdminMessage.receiver_id", back_populates="receiver"
     )

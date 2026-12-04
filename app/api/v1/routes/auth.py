@@ -1,0 +1,264 @@
+"""``/api/v1/auth``: signing in (phone code, password, Google, Aadhaar), passwords, refresh and logout.
+
+Every sign-in answers with a ``TokenResponse`` in the envelope. Requests are
+rate-limited per client address, because each of these is a guessing target.
+"""
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.database import get_async_session
+from app.core.deps import get_current_user_async
+from app.core.rate_limit import limiter
+from app.models.user import User
+from app.schemas.api_response import ApiResponse
+from app.schemas.auth import (
+    AadharSendOTPRequest,
+    AadharSendOTPResponse,
+    AadharVerifyRequest,
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
+    GoogleLoginRequest,
+    PasswordLoginRequest,
+    PhoneRegistrationResponse,
+    RefreshTokenRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+    SendOTPRequest,
+    SendOTPResponse,
+    TokenResponse,
+    VerifyOTPRequest,
+)
+from app.services import auth_service
+
+router = APIRouter(prefix="/auth", tags=["Auth"])
+
+PASSWORD_RESET_SENT_MESSAGE = "If an account exists, a reset OTP has been sent."
+
+INVALID: dict[int | str, dict[str, Any]] = {422: {"description": "The request is invalid"}}
+WRONG_CODE: dict[int | str, dict[str, Any]] = {400: {"description": "Wrong or expired code"}}
+DEACTIVATED: dict[int | str, dict[str, Any]] = {403: {"description": "The account is deactivated"}}
+NOT_SIGNED_IN: dict[int | str, dict[str, Any]] = {401: {"description": "Not signed in"}}
+TOO_SOON: dict[int | str, dict[str, Any]] = {
+    429: {"description": "A code was sent less than a minute ago, or too many requests"}
+}
+SMS_DOWN: dict[int | str, dict[str, Any]] = {503: {"description": "The SMS could not be sent"}}
+
+
+@router.post(
+    "/send-otp",
+    response_model=ApiResponse[SendOTPResponse],
+    summary="Text a sign-in code to a phone number",
+    responses={**TOO_SOON, **SMS_DOWN, **INVALID},
+)
+@limiter.limit("5/minute")
+async def send_sign_in_code(
+    request: Request, body: SendOTPRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[SendOTPResponse]:
+    code = await auth_service.send_sign_in_code(session, body.phone)
+    return ApiResponse(
+        data=SendOTPResponse(
+            message="OTP sent successfully",
+            dev_otp=code if settings.OTP_ECHO_IN_RESPONSE else None,
+        )
+    )
+
+
+@router.post(
+    "/verify-otp",
+    response_model=ApiResponse[TokenResponse],
+    summary="Sign in with a phone code; the first sign-in creates a citizen account",
+    responses={**WRONG_CODE, **DEACTIVATED, **TOO_SOON, **INVALID},
+)
+@limiter.limit("10/minute")
+async def sign_in_with_code(
+    request: Request, body: VerifyOTPRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[TokenResponse]:
+    return ApiResponse(data=await auth_service.sign_in_with_code(session, body.phone, body.code))
+
+
+@router.get(
+    "/check-phone",
+    response_model=ApiResponse[PhoneRegistrationResponse],
+    summary="Whether a phone number already has an account",
+    responses={**TOO_SOON, **INVALID},
+)
+@limiter.limit("30/minute")
+async def check_phone(
+    request: Request,
+    phone: str = Query(..., min_length=10, max_length=16),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[PhoneRegistrationResponse]:
+    is_registered = await auth_service.is_phone_registered(session, phone)
+    return ApiResponse(data=PhoneRegistrationResponse(is_registered=is_registered))
+
+
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ApiResponse[None],
+    summary="Create a citizen account with a password; sign in afterwards with a phone code",
+    responses={409: {"description": "Phone or email already registered"}, **TOO_SOON, **INVALID},
+)
+@limiter.limit("10/minute")
+async def register_citizen(
+    request: Request, body: RegisterRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[None]:
+    await auth_service.register_citizen(session, body)
+    return ApiResponse(message="Registration successful. Please verify your phone number.")
+
+
+@router.post(
+    "/login",
+    response_model=ApiResponse[TokenResponse],
+    summary="Sign in with a phone number or email and a password",
+    responses={
+        400: {"description": "The account has no password; it signs in with a code"},
+        401: {"description": "Wrong identifier or password"},
+        **DEACTIVATED,
+        **TOO_SOON,
+        **INVALID,
+    },
+)
+@limiter.limit("10/minute")
+async def sign_in_with_password(
+    request: Request, body: PasswordLoginRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[TokenResponse]:
+    return ApiResponse(
+        data=await auth_service.sign_in_with_password(session, body.identifier, body.password)
+    )
+
+
+@router.post(
+    "/forgot-password",
+    response_model=ApiResponse[None],
+    summary="Text a password-reset code; the answer never says whether the account exists",
+    responses={**TOO_SOON, **INVALID},
+)
+@limiter.limit("5/minute")
+async def request_password_reset(
+    request: Request,
+    body: ForgotPasswordRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[None]:
+    await auth_service.request_password_reset(session, body.identifier)
+    return ApiResponse(message=PASSWORD_RESET_SENT_MESSAGE)
+
+
+@router.post(
+    "/reset-password",
+    response_model=ApiResponse[TokenResponse],
+    summary="Set a new password with a reset code; ends every other session and signs in",
+    responses={**WRONG_CODE, **TOO_SOON, **INVALID},
+)
+@limiter.limit("10/minute")
+async def reset_password(
+    request: Request, body: ResetPasswordRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[TokenResponse]:
+    tokens = await auth_service.reset_password(session, body.phone, body.code, body.new_password)
+    return ApiResponse(data=tokens)
+
+
+@router.post(
+    "/change-password",
+    response_model=ApiResponse[None],
+    summary="Change the password; every session ends, this one included",
+    responses={400: {"description": "Wrong current password"}, **NOT_SIGNED_IN, **INVALID},
+)
+async def change_password(
+    body: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[None]:
+    await auth_service.change_password(
+        session, current_user, body.current_password, body.new_password
+    )
+    return ApiResponse(message="Password changed successfully. Please sign in again.")
+
+
+@router.post(
+    "/refresh",
+    response_model=ApiResponse[TokenResponse],
+    summary="Exchange a refresh token for a new pair; the old one stops working",
+    responses={401: {"description": "The refresh token is invalid, expired or already used"}},
+)
+async def refresh_session(
+    body: RefreshTokenRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[TokenResponse]:
+    return ApiResponse(data=await auth_service.refresh_session(session, body.refresh_token))
+
+
+@router.post(
+    "/logout",
+    response_model=ApiResponse[None],
+    summary="Revoke a refresh token",
+    responses=INVALID,
+)
+async def sign_out(
+    body: RefreshTokenRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[None]:
+    await auth_service.sign_out(session, body.refresh_token)
+    return ApiResponse(message="Logged out successfully")
+
+
+@router.post(
+    "/google",
+    response_model=ApiResponse[TokenResponse],
+    summary="Sign in with a Google ID token",
+    responses={401: {"description": "Google rejected the token"}, **DEACTIVATED, **TOO_SOON},
+)
+@limiter.limit("10/minute")
+async def sign_in_with_google(
+    request: Request, body: GoogleLoginRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[TokenResponse]:
+    return ApiResponse(data=await auth_service.sign_in_with_google(session, body.id_token))
+
+
+@router.post(
+    "/aadhaar/send-otp",
+    response_model=ApiResponse[AadharSendOTPResponse],
+    summary="Text a code to the mobile linked to an Aadhaar number",
+    responses={
+        400: {"description": "Not a valid Aadhaar number"},
+        503: {"description": "The KYC provider is unavailable"},
+        **TOO_SOON,
+    },
+)
+@limiter.limit("5/minute")
+async def send_aadhaar_code(
+    request: Request, body: AadharSendOTPRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[AadharSendOTPResponse]:
+    provider_result = await auth_service.send_aadhaar_code(session, body.aadhaar_number)
+    # Field by field: the provider's answer is third-party data, not forwarded whole.
+    return ApiResponse(
+        data=AadharSendOTPResponse(
+            client_id=provider_result.get("client_id", ""),
+            txn_id=provider_result.get("txn_id"),
+            message=provider_result.get("message", "OTP sent"),
+            dev_otp=provider_result.get("dev_otp") if settings.OTP_ECHO_IN_RESPONSE else None,
+        )
+    )
+
+
+@router.post(
+    "/aadhaar/verify",
+    response_model=ApiResponse[TokenResponse],
+    summary="Sign in with an Aadhaar code",
+    responses={
+        **WRONG_CODE,
+        **DEACTIVATED,
+        503: {"description": "The KYC provider is unavailable"},
+        **TOO_SOON,
+    },
+)
+@limiter.limit("10/minute")
+async def sign_in_with_aadhaar(
+    request: Request, body: AadharVerifyRequest, session: AsyncSession = Depends(get_async_session)
+) -> ApiResponse[TokenResponse]:
+    tokens = await auth_service.sign_in_with_aadhaar(
+        session, body.aadhaar_number, body.otp, body.txn_id
+    )
+    return ApiResponse(data=tokens)

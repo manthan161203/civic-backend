@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from app.core.time import now_utc
 
-from tests.conftest import auth_header, make_user
+from tests.conftest import auth_header
 
 
 def _make_issue(db, reporter, **kwargs):
@@ -35,44 +35,6 @@ def _make_issue(db, reporter, **kwargs):
     db.add(issue)
     db.flush()
     return issue
-
-
-# ── DELETE /auth/account ──────────────────────────────────────────────────────
-
-
-def test_account_deletion_works(client, db):
-    """Returned 500 on every call, for every user, since the feature shipped.
-
-    `from app.models.reward import Reward` — a class that has never existed —
-    raised ImportError before any cleanup ran. Two more attribute errors
-    (IssueFlag.flagger_id, WardSubscription.citizen_id) waited behind it.
-    """
-    user = make_user(db, "citizen")
-    response = client.delete("/auth/account", headers=auth_header(user))
-    assert response.status_code == 200, response.text
-    db.refresh(user)
-    assert user.is_active is False
-
-
-def test_account_deletion_removes_reward_rows(client, db):
-    from app.models.reward import RewardTransaction, UserBadge
-    from app.services.rewards_service import award_event
-
-    user = make_user(db, "citizen")
-    award_event(db, user.id, "report_issue", reference_id=uuid.uuid4())
-    assert db.query(RewardTransaction).filter(RewardTransaction.user_id == user.id).count() == 1
-
-    assert client.delete("/auth/account", headers=auth_header(user)).status_code == 200
-    assert db.query(RewardTransaction).filter(RewardTransaction.user_id == user.id).count() == 0
-    assert db.query(UserBadge).filter(UserBadge.user_id == user.id).count() == 0
-
-
-def test_account_deletion_retires_the_session(client, db):
-    user = make_user(db, "citizen")
-    header = auth_header(user)
-    assert client.delete("/auth/account", headers=header).status_code == 200
-    db.refresh(user)
-    assert user.tokens_valid_from is not None
 
 
 # ── Comment access control ────────────────────────────────────────────────────

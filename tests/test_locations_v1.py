@@ -8,9 +8,9 @@ import pytest_asyncio
 from app.constants.enums import UserRole
 from app.integrations.geocoding import Coordinates
 from app.models.location import District, Taluka, Ward
-from app.models.user import User
 from app.services import location_service
 from tests.conftest import auth_header
+from tests.support.async_db import make_async_user
 
 pytest_plugins = ["tests.support.async_db"]
 
@@ -72,21 +72,6 @@ async def locations(async_session):
         "ward_one": ward_one,
         "ward_two": ward_two,
     }
-
-
-async def make_async_user(async_session, role: UserRole, **scope) -> User:
-    user = User(
-        id=uuid.uuid4(),
-        phone=f"+91{uuid.uuid4().int % 10**10:010d}",
-        name=f"{role}-user",
-        role=role,
-        is_active=True,
-        language="en",
-        **scope,
-    )
-    async_session.add(user)
-    await async_session.flush()
-    return user
 
 
 # ── Reads ─────────────────────────────────────────────────────────────────────

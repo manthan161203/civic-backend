@@ -223,3 +223,37 @@ class ProcessingError(CivicException):
         full_message = f"Error during {process}: {message}"
         error_details = {"process": process, **(details or {})}
         super().__init__(full_message, error_details, status_code=500, is_transient=False)
+
+
+class InvalidRequestError(CivicException):
+    """400: the request is understood but cannot be done as asked (a wrong one-time code)."""
+
+    def __init__(self, message: str, details: Optional[dict] = None):
+        super().__init__(message, details or {}, status_code=400, is_transient=False)
+
+
+class ForbiddenError(CivicException):
+    """403 with a message written for the user, such as "Account is deactivated"."""
+
+    def __init__(self, message: str, details: Optional[dict] = None):
+        super().__init__(message, details or {}, status_code=403, is_transient=False)
+
+
+class TooManyRequestsError(CivicException):
+    """429: the caller must wait ``retry_after_seconds`` before trying again."""
+
+    def __init__(self, message: str, retry_after_seconds: int):
+        super().__init__(
+            message,
+            {"retry_after_seconds": retry_after_seconds},
+            status_code=429,
+            is_transient=True,
+        )
+        self.retry_after_seconds = retry_after_seconds
+
+
+class ServiceUnavailableError(CivicException):
+    """503 with a message for the user; the provider's own error goes to the log, never here."""
+
+    def __init__(self, message: str, details: Optional[dict] = None):
+        super().__init__(message, details or {}, status_code=503, is_transient=True)

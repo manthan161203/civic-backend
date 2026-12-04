@@ -8,6 +8,7 @@ releases a SAVEPOINT and the test's writes are rolled back at the end.
 Use them in a test module with ``pytest_plugins = ["tests.support.async_db"]``.
 """
 
+import uuid
 from collections.abc import AsyncIterator
 
 import httpx
@@ -15,8 +16,10 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.constants.enums import UserRole
 from app.core.database import build_async_database_url, get_async_session
 from app.main import app
+from app.models.user import User
 from tests.conftest import TEST_DATABASE_URL
 
 
@@ -55,3 +58,22 @@ async def async_client(async_session: AsyncSession) -> AsyncIterator[httpx.Async
             yield client
     finally:
         app.dependency_overrides.pop(get_async_session, None)
+
+
+async def make_async_user(
+    async_session: AsyncSession, role: UserRole = UserRole.CITIZEN, **fields
+) -> User:
+    """The async twin of ``make_user``: a flushed user with a unique, numeric phone."""
+    defaults = dict(
+        id=uuid.uuid4(),
+        phone=f"+91{uuid.uuid4().int % 10**10:010d}",
+        name=f"{role}-user",
+        role=role,
+        is_active=True,
+        language="en",
+    )
+    defaults.update(fields)
+    user = User(**defaults)
+    async_session.add(user)
+    await async_session.flush()
+    return user

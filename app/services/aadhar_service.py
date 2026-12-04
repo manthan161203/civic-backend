@@ -96,7 +96,7 @@ async def _dev_send_otp(aadhaar_number: str, db) -> dict:
 
     Args:
         aadhaar_number: Aadhaar number to mock-send OTP for.
-        db:             SQLAlchemy session.
+        db:             AsyncSession.
 
     Returns:
         Dict with ``client_id``, ``txn_id``, ``message``, and ``dev_otp``.
@@ -109,7 +109,7 @@ async def _dev_send_otp(aadhaar_number: str, db) -> dict:
     key = f"{_AADHAR_PREFIX}{hash_aadhar(aadhaar_number)}"
     client_id = str(_uuid.uuid4())
 
-    code = issue_otp(db, key, OtpPurpose.AADHAAR, enforce_cooldown=False)
+    code = await issue_otp(db, key, OtpPurpose.AADHAAR, enforce_cooldown=False)
 
     logger.info(f"[console] Aadhaar OTP for {_masked(aadhaar_number)}: {code}")
     return {
@@ -126,7 +126,7 @@ async def _dev_verify_otp(aadhaar_number: str, otp: str, db) -> Optional[dict]:
     Args:
         aadhaar_number: Aadhaar number being verified.
         otp:            OTP code to verify.
-        db:             SQLAlchemy session.
+        db:             AsyncSession.
 
     Returns:
         Mock demographic dict on success, None if OTP is invalid/expired.
@@ -134,7 +134,7 @@ async def _dev_verify_otp(aadhaar_number: str, otp: str, db) -> Optional[dict]:
     from app.services.otp_service import OtpPurpose, consume_otp
 
     key = f"{_AADHAR_PREFIX}{hash_aadhar(aadhaar_number)}"
-    if not consume_otp(db, key, OtpPurpose.AADHAAR, otp):
+    if not await consume_otp(db, key, OtpPurpose.AADHAAR, otp):
         logger.warning(f"[console] Invalid or expired Aadhaar OTP for {_masked(aadhaar_number)}")
         return None
 
@@ -431,7 +431,7 @@ async def send_aadhar_otp(aadhaar_number: str, db) -> dict:
 
     Args:
         aadhaar_number: 12-digit Aadhaar number (pre-validated by caller).
-        db:             SQLAlchemy session (used by the console backend only).
+        db:             AsyncSession (used by the console backend only).
 
     Returns:
         Dict with ``client_id``, ``txn_id``, ``message`` (and ``dev_otp`` with
@@ -467,7 +467,7 @@ async def verify_aadhar_otp(aadhaar_number: str, otp: str, client_id: str, db) -
         aadhaar_number: 12-digit Aadhaar number.
         otp:            6-digit OTP from the Aadhaar-linked mobile.
         client_id:      Transaction ID returned by ``send_aadhar_otp``.
-        db:             SQLAlchemy session (used by the console backend only).
+        db:             AsyncSession (used by the console backend only).
 
     Returns:
         Demographic dict (verified, name, gender, dob, state, zip) on success,

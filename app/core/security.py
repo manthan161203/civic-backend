@@ -62,7 +62,10 @@ def create_access_token(data: dict) -> str:
     payload.update(
         {
             "exp": now_utc() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
-            "iat": now_utc(),
+            # A float, not a datetime: jose would round a datetime down to whole
+            # seconds, and then a token issued just after `tokens_valid_from`
+            # (the new session after a password reset) would look older than it.
+            "iat": now_utc().timestamp(),
             "type": ACCESS_TOKEN_TYPE,
         }
     )

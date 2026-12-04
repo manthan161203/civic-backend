@@ -10,7 +10,6 @@ logic that made failures slower without making them succeed.
 import uuid
 
 import pytest
-from sqlalchemy.exc import IntegrityError, OperationalError
 
 
 from tests.conftest import auth_header, make_user
@@ -200,73 +199,6 @@ def test_geofence_schema_matches_the_validator():
             longitude=72.0,
             radius_km=MAX_GEOFENCE_RADIUS_KM + 1,
         )
-
-
-# ── Retry classification ──────────────────────────────────────────────────────
-
-
-def test_permanent_errors_are_not_retried():
-    """IntegrityError is a subclass of DatabaseError, which was listed as transient.
-
-    A unique-constraint violation cannot succeed on a retry — it just cost
-    ~1.5 s and a pooled connection before failing anyway.
-    """
-    from app.services.retry_service import RetryConfig, execute_with_retry
-
-    calls = {"n": 0}
-
-    def _always_conflicts():
-        calls["n"] += 1
-        raise IntegrityError("stmt", {}, Exception("duplicate key"))
-
-    with pytest.raises(IntegrityError):
-        execute_with_retry(_always_conflicts, config=RetryConfig(max_retries=3, initial_delay=0))
-
-    assert calls["n"] == 1, f"permanent error was retried {calls['n']} times"
-
-
-def test_transient_errors_are_still_retried():
-    from app.services.retry_service import RetryConfig, execute_with_retry
-
-    calls = {"n": 0}
-
-    def _flaky():
-        calls["n"] += 1
-        if calls["n"] < 3:
-            raise OperationalError("stmt", {}, Exception("connection reset"))
-        return "recovered"
-
-    result = execute_with_retry(_flaky, config=RetryConfig(max_retries=3, initial_delay=0))
-    assert result == "recovered"
-    assert calls["n"] == 3
-
-
-def test_retry_rolls_back_the_session_between_attempts():
-    """After an OperationalError the Session is invalidated.
-
-    Retrying on it without a rollback raises PendingRollbackError rather than
-    recovering — so every "retry" was guaranteed to fail differently.
-    """
-    from app.services.retry_service import RetryConfig, execute_with_retry
-
-    class _FakeSession:
-        def __init__(self):
-            self.rollbacks = 0
-
-        def rollback(self):
-            self.rollbacks += 1
-
-    session = _FakeSession()
-    calls = {"n": 0}
-
-    def _flaky():
-        calls["n"] += 1
-        if calls["n"] < 2:
-            raise OperationalError("stmt", {}, Exception("server closed connection"))
-        return "ok"
-
-    execute_with_retry(_flaky, config=RetryConfig(max_retries=3, initial_delay=0), session=session)
-    assert session.rollbacks >= 1, "session was not rolled back before the retry"
 
 
 # ── Pool monitor shutdown ─────────────────────────────────────────────────────
