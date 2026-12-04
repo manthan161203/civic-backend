@@ -104,7 +104,11 @@ async def generate_structured(
             ),
         )
         parsed = response.parsed
-        result = parsed if isinstance(parsed, schema) else schema.model_validate_json(response.text)
+        result = (
+            parsed
+            if isinstance(parsed, schema)
+            else schema.model_validate_json(response.text or "")
+        )
         return result
     except ValidationError:
         outcome = "invalid"

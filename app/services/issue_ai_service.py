@@ -7,7 +7,7 @@ key, over budget, or on any failure, they return the empty answer and the caller
 """
 
 import uuid
-from typing import Optional
+from typing import Any, Optional
 
 from google.genai import types
 
@@ -20,14 +20,14 @@ from app.schemas.ai_schemas import IssueClassification, ResolutionVerification
 
 logger = get_logger("ai")
 
-EMPTY_CLASSIFICATION = {
+EMPTY_CLASSIFICATION: dict[str, Any] = {
     "issue_type": None,
     "severity": None,
     "confidence": None,
     "tags": [],
     "suggested_description": None,
 }
-EMPTY_VERIFICATION = {
+EMPTY_VERIFICATION: dict[str, Any] = {
     "is_resolved": None,
     "confidence": None,
     "resolution_quality": None,
