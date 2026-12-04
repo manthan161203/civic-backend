@@ -112,7 +112,7 @@ Each PR contains:
 - the old path kept as a thin adapter that returns the old shape
 - regenerated `@civic/api-types`
 
-- [ ] locations (geocoding moves to `app/integrations/geocoding`)
+- [x] locations (geocoding moves to `app/integrations/geocoding`)
 - [ ] auth and `/me`
 - [ ] issues core: create, list, get, patch, photos, timeline, search, nearby, SLA, and ward health
       (one formula, not the two that exist today)

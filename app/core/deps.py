@@ -15,12 +15,16 @@ Usage in route functions:
 """
 
 from datetime import datetime, timezone
+from typing import Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import false as sql_false, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from app.constants.enums import UserRole
+from app.core.database import get_async_session
 from app.core.logger import get_logger
 from app.core.security import decode_access_token
 from app.database import get_db
@@ -39,12 +43,8 @@ ROLE_HIERARCHY = ["citizen", "worker", "ward_admin", "taluka_admin", "district_a
 ADMIN_ROLES = {"ward_admin", "taluka_admin", "district_admin", "admin"}
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-) -> User:
-    """Validate the Bearer token and return the authenticated user."""
-    token = credentials.credentials
+def _read_token_claims(token: str) -> tuple[str, dict]:
+    """The user id and claims of a valid access token; 401 for anything else."""
     payload = decode_access_token(token)
     if not payload:
         logger.warning("Token validation failed: invalid or expired JWT")
@@ -60,10 +60,13 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token payload",
         )
+    return user_id, payload
 
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
-    if not user:
-        logger.warning(f"Token references unknown or inactive user: {user_id}")
+
+def _ensure_token_is_current(user: Optional[User], user_id: str, payload: dict) -> User:
+    """401 unless the user exists, is active, and the token is newer than their cutoff."""
+    if user is None:
+        logger.warning("Token references unknown or inactive user: %s", user_id)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
@@ -80,13 +83,53 @@ def get_current_user(
             issued_at is None
             or datetime.fromtimestamp(issued_at, tz=timezone.utc) < user.tokens_valid_from
         ):
-            logger.warning(f"Token rejected: issued before credential cutoff for user {user_id}")
+            logger.warning("Token rejected: issued before credential cutoff for user %s", user_id)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Session expired, please sign in again",
             )
 
     return user
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    """Validate the Bearer token and return the authenticated user."""
+    user_id, payload = _read_token_claims(credentials.credentials)
+    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
+    return _ensure_token_is_current(user, user_id, payload)
+
+
+async def get_current_user_async(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    session: AsyncSession = Depends(get_async_session),
+) -> User:
+    """``get_current_user`` for ``/api/v1`` routes, which run on the async session."""
+    user_id, payload = _read_token_claims(credentials.credentials)
+    user = await session.scalar(select(User).where(User.id == user_id, User.is_active.is_(True)))
+    return _ensure_token_is_current(user, user_id, payload)
+
+
+def require_role_async(*roles: UserRole):
+    """``require_role`` for ``/api/v1`` routes: 403 unless the user has one of ``roles``."""
+
+    async def _check(current_user: User = Depends(get_current_user_async)) -> User:
+        if current_user.role not in roles:
+            logger.warning(
+                "Access denied for user %s (role=%s, required=%s)",
+                current_user.id,
+                current_user.role,
+                roles,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access denied. Required roles: {', '.join(roles)}",
+            )
+        return current_user
+
+    return _check
 
 
 def require_role(*roles: str):

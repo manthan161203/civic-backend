@@ -7,13 +7,9 @@ from sqlalchemy import select
 
 from app.core.database import build_async_database_url
 from app.models.location import District
-from app.repositories.base_repository import BaseRepository
+from app.repositories.location_repository import DistrictRepository
 
 pytest_plugins = ["tests.support.async_db"]
-
-
-class DistrictRepository(BaseRepository[District]):
-    model = District
 
 
 def test_async_url_uses_asyncpg_and_maps_sslmode():
