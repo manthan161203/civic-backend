@@ -129,6 +129,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #26 | `chore/no-deprecated-code` | Deprecated Pydantic and SQLAlchemy APIs replaced; a deprecation raised from our code now fails the tests |
 | #25 | `feat/db-timeouts-pools-shutdown` | Statement, lock and idle-transaction timeouts (503/409 instead of 500); graceful shutdown; jobs run at start and no longer leak their lock |
 | #24 | `fix/issue-write-races` | Issue writes take a row lock (409 on timeout); parallel photos all kept; reclaim skips locked rows; side effects cannot fail a saved report; daily limit locked, from local midnight |
 | #23 | `fix/worker-assignment-scope` | Workers are assigned, routed and created only inside the admin's or issue's area; migration fills workers' taluka and district from their ward |
