@@ -113,7 +113,8 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
 - **AI:** Gemini is the only provider. Every call goes through `app/integrations/ai/gemini_client.py`
   (`generate_structured` and `generate`: async, timeout, retries on 429/5xx, monthly budget, token
   and cost ledger in `ai_usage_events`); prompts live in `app/integrations/ai/prompts.py`. Photo
-  classification and verification are in `app/services/issue_ai_service.py`, the admin insight
+  classification and verification are in `app/services/issue_ai_service.py`, voice notes in
+  `transcription_service.py` (format from the bytes, `app/utils/audio_type.py`), the admin insight
   summary in `insight_ai_service.py`. The chat assistant (`chat_service.py`) runs a manual
   function-calling loop (at most 4 rounds of 4 lookups) over the typed, scope-checked lookups in
   `chat_tool_service.py`, closed over the signed-in user. User text goes through

@@ -10,7 +10,7 @@ taluka, ward) manages both. The clients are the Next.js admin console and the Ex
 | Language and framework | Python 3.13, FastAPI |
 | Database | PostgreSQL 16, SQLAlchemy 2 (sync today, async for `/api/v1`), Alembic |
 | Dependencies | uv: names in `pyproject.toml`, exact versions in `uv.lock` |
-| AI | Gemini only, through one client with a monthly budget: photo classification and verification, the chat assistant (native function calling over scoped lookups), and the admin insight summary |
+| AI | Gemini only, through one client with a monthly budget: photo classification and verification, voice-note transcription, the chat assistant (native function calling over scoped lookups), and the admin insight summary |
 | Integrations | MSG91 SMS, SMTP email, Firebase push, Surepass/IDfy Aadhaar, Google sign-in, Cloudinary or local photo storage, OpenStreetMap geocoding |
 | Monitoring | Sentry, structured logs with a request id on every line |
 
@@ -79,7 +79,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues`, `chat`. The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues`, `chat`, `ai`. The full list and order is in
 [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
@@ -126,6 +126,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `GEMINI_API_KEY` | Only the AI features need it; without it they answer empty or "unavailable" |
 | `GEMINI_*_MODEL`, `AI_MONTHLY_BUDGET_USD` | Which Gemini model each task uses, and the monthly spending cap (calls stop when it is reached) |
 | `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day, shared by `/api/v1/chat` and `/chat` (default 30) |
+| `AI_TRANSCRIPTIONS_PER_USER_PER_DAY` | Voice notes per signed-in user per day, shared by `/api/v1/ai/transcriptions` and `/issues/transcribe` (default 10) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `REDIS_URL` | Shared rate limits for every API worker and a 60 s read cache; optional locally (one bucket per process, no cache) |
 | `FORWARDED_ALLOW_IPS` | Behind a proxy, the proxy's address, so rate limits see the real client |

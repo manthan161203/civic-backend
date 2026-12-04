@@ -138,8 +138,7 @@ any of them.
 
 | Key | Unlocks | Without it |
 |---|---|---|
-| `GEMINI_API_KEY` | Photo classification on report, after-photo resolution verification, `POST /api/v1/chat` (and `/chat`), and the written summary on `/dashboard/ai-insights` | The photo fields stay null and issues still file and resolve normally. `/api/v1/chat` answers 503 and the legacy `/chat` a fixed "unavailable" reply. Insights returns **all its numbers** and `narrative: null`, so a provider outage never blanks the dashboard |
-| `OPENAI_API_KEY` | Voice-note transcription on the report screen | Transcription returns empty |
+| `GEMINI_API_KEY` | Photo classification on report, after-photo resolution verification, voice-note transcription (`POST /api/v1/ai/transcriptions`), `POST /api/v1/chat` (and `/chat`), and the written summary on `/dashboard/ai-insights` | The photo fields stay null and issues still file and resolve normally. Transcription answers 503. `/api/v1/chat` answers 503 and the legacy `/chat` a fixed "unavailable" reply. Insights returns **all its numbers** and `narrative: null`, so a provider outage never blanks the dashboard |
 | `CLOUDINARY_*` (3 vars) | Cloud photo storage | Photos are stored on local disk under `UPLOADS_DIR`. Fine for local |
 | `SMTP_*` (4 vars) | Real worker-invitation emails | `EMAIL_BACKEND=console` prints the email to the logs, invite link included |
 | `FIREBASE_CREDENTIALS_PATH` | Real push notifications | `PUSH_BACKEND=console` logs them. In-app notification rows are still created, so the bell badge works |
