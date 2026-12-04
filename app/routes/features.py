@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
-from app.constants.enums import IssuePriority, IssueStatus
+from app.constants.enums import FlagReason, IssuePriority, IssueStatus
 from app.core.database import get_async_session
 from app.core.deps import get_current_user, get_current_user_async, require_role
 from app.core.pagination import PageParams
@@ -43,14 +43,13 @@ from app.services.utils import (
     apply_pagination,
     validate_issue_status_filter,
 )
-from app.models.issue_model import Issue
-from app.models.issue_flag import IssueFlag
-from app.models.issue_vote import IssueVote
 from app.models.location_model import Ward
 from app.models.user_model import User
 from app.models.ward_subscription import WardSubscription
 from app.models.worker_shift import WorkerShift
-from app.services import issue_query_service
+from app.core.exceptions import ConflictError, ResourceNotFoundError
+from app.schemas.issue_feedback_schemas import FlagCreateRequest
+from app.services import flag_service, issue_query_service, vote_service
 from app.services.issue_query_service import IssueFilters
 
 logger = get_logger("features")
@@ -58,162 +57,12 @@ logger = get_logger("features")
 router = APIRouter(tags=["Features"])
 
 
-# ── Issue upvotes ─────────────────────────────────────────────────────────────
+# ── Issue upvotes and flags (adapters over vote_service and flag_service) ─────
 
 
-@router.post("/issues/{issue_id}/upvote", status_code=status.HTTP_201_CREATED)
-def upvote_issue(
-    issue_id: uuid.UUID,
-    current_user: User = Depends(
-        require_role("citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin")
-    ),
-    db: Session = Depends(get_db),
-):
-    """Upvote/endorse an issue.
-
-    Increments the issue's ``upvote_count``. Each user can only vote once per issue.
-
-    **Roles**: any authenticated user.
-
-    Raises:
-        404: Issue not found.
-        409: Already voted.
-    """
-    issue = db.query(Issue).filter(Issue.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
-
-    try:
-        vote = IssueVote(id=uuid.uuid4(), issue_id=issue_id, user_id=current_user.id)
-        db.add(vote)
-        db.flush()  # Discover IntegrityError early before updating count
-        # Atomic SQL-level increment — safe under concurrent requests
-        db.query(Issue).filter(Issue.id == issue_id).update(
-            {"upvote_count": Issue.upvote_count + 1}
-        )
-        db.commit()
-        db.refresh(issue)
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="You have already upvoted this issue")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error upvoting issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to upvote issue.")
-
-    logger.info(f"User {current_user.id} upvoted issue {issue_id} (total={issue.upvote_count})")
-
-    # Reward the issue reporter for receiving a vote.
-    #
-    # Keyed on the vote, not the issue. With reference_id=issue.id the
-    # idempotency check treated votes 2..N on the same issue as duplicates of
-    # vote 1, so an issue with 200 upvotes earned its reporter 5 points — once.
-    # That also made the `community_voice` badge unreachable as documented:
-    # "50+ upvotes total" is gated on 250 points of vote_received, which at a
-    # hard cap of 5 points per issue needs 50 separate issues, not 50 votes.
-    try:
-        from app.services.rewards_service import award_event
-
-        award_event(
-            db,
-            issue.reporter_id,
-            "vote_received",
-            reference_id=vote.id,
-            note=f"Issue received an upvote (total={issue.upvote_count})",
-        )
-    except Exception as e:
-        logger.error(f"Failed to reward vote: {e}")
-
-    # Auto-escalate if issue crosses upvote threshold and is not yet escalated
-    UPVOTE_ESCALATION_THRESHOLD = 10
-    if (
-        issue.upvote_count >= UPVOTE_ESCALATION_THRESHOLD
-        and not issue.is_escalated
-        and issue.status not in ("resolved", "closed")
-    ):
-        try:
-            from app.services.notification_service import notify_localized
-
-            issue.is_escalated = True
-            issue.escalated_at = now_utc()
-            db.commit()
-            admins = db.query(User).filter(User.role == "admin", User.is_active == True).all()
-
-            # Build notification payload once, send to all admins
-            notification_payload = {
-                "key": "escalation",
-                "notification_type": "system",
-                "issue_id": str(issue.id),
-                "issue_id_short": str(issue.id)[:8],
-                "issue_type": issue.issue_type,
-                "ward": issue.ward or "unknown",
-            }
-            admin_ids = [admin.id for admin in admins]
-
-            # Send notification to all admins in one operation
-            try:
-                from app.services.notification_service import notify_localized_batch
-
-                notify_localized_batch(db=db, user_ids=admin_ids, **notification_payload)
-            except ImportError:
-                # Fallback: notify_localized_batch not available, use per-admin approach
-                for admin_user in admins:
-                    notify_localized(db=db, user=admin_user, **notification_payload)
-            logger.info(
-                f"Issue {issue_id} auto-escalated via upvote threshold "
-                f"({issue.upvote_count} votes ≥ {UPVOTE_ESCALATION_THRESHOLD})"
-            )
-        except Exception as e:
-            logger.warning(f"Upvote escalation failed (non-fatal): {e}")
-
-    return {"issue_id": str(issue_id), "upvote_count": issue.upvote_count}
-
-
-@router.delete("/issues/{issue_id}/upvote", status_code=status.HTTP_200_OK)
-def remove_upvote(
-    issue_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Remove your upvote from an issue.
-
-    **Roles**: any authenticated user.
-
-    Raises:
-        404: Issue not found or not voted.
-    """
-    vote = (
-        db.query(IssueVote)
-        .filter(
-            IssueVote.issue_id == issue_id,
-            IssueVote.user_id == current_user.id,
-        )
-        .first()
-    )
-    if not vote:
-        raise HTTPException(status_code=404, detail="Vote not found")
-
-    issue = db.query(Issue).filter(Issue.id == issue_id).first()
-    try:
-        db.delete(vote)
-        # Atomic SQL-level decrement, matching the increment in upvote_issue.
-        # This was a read-modify-write: two users removing votes concurrently
-        # both read the same count and both wrote count-1, losing a decrement.
-        # The counter then drifts permanently away from COUNT(issue_votes) and
-        # drives both the escalation threshold and the "trending" sort.
-        db.query(Issue).filter(Issue.id == issue_id, Issue.upvote_count > 0).update(
-            {"upvote_count": Issue.upvote_count - 1}
-        )
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error removing upvote: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to remove upvote.")
-
-    return {"issue_id": str(issue_id), "upvote_count": issue.upvote_count if issue else 0}
-
-
-# ── Issue flags / reports ─────────────────────────────────────────────────────
+class UpvoteCountResponse(BaseModel):
+    issue_id: str
+    upvote_count: int
 
 
 class FlagRequest(BaseModel):
@@ -226,57 +75,79 @@ class FlagRequest(BaseModel):
     )
 
 
-@router.post("/issues/{issue_id}/flag", status_code=status.HTTP_201_CREATED)
-def flag_issue(
+class FlagSubmittedResponse(BaseModel):
+    id: str
+    status: str
+    message: str
+
+
+@router.post(
+    "/issues/{issue_id}/upvote",
+    response_model=UpvoteCountResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use PUT /api/v1/issues/{issue_id}/upvote",
+    responses={404: {"description": "Issue not found"}, 409: {"description": "Already upvoted"}},
+)
+async def upvote_issue(
+    issue_id: uuid.UUID,
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> UpvoteCountResponse:
+    change = await vote_service.add_upvote(session, issue_id, current_user)
+    if not change.is_changed:
+        raise ConflictError("You have already upvoted this issue")
+    return UpvoteCountResponse(issue_id=str(issue_id), upvote_count=change.state.upvote_count)
+
+
+@router.delete(
+    "/issues/{issue_id}/upvote",
+    response_model=UpvoteCountResponse,
+    summary="Legacy: use DELETE /api/v1/issues/{issue_id}/upvote",
+    responses={404: {"description": "Issue or vote not found"}},
+)
+async def remove_upvote(
+    issue_id: uuid.UUID,
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> UpvoteCountResponse:
+    change = await vote_service.remove_upvote(session, issue_id, current_user)
+    if not change.is_changed:
+        raise ResourceNotFoundError("Vote", issue_id)
+    return UpvoteCountResponse(issue_id=str(issue_id), upvote_count=change.state.upvote_count)
+
+
+@router.post(
+    "/issues/{issue_id}/flag",
+    response_model=FlagSubmittedResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use POST /api/v1/issues/{issue_id}/flags",
+    responses={
+        400: {"description": "Unknown reason"},
+        404: {"description": "Issue or comment not found"},
+        409: {"description": "Already reported"},
+    },
+)
+async def flag_issue(
     issue_id: uuid.UUID,
     body: FlagRequest,
-    current_user: User = Depends(
-        require_role("citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin")
-    ),
-    db: Session = Depends(get_db),
-):
-    """Flag an issue or one of its comments for admin review.
-
-    **Roles**: any authenticated user.
-
-    Raises:
-        404: Issue not found.
-        400: Invalid reason.
-    """
-    valid_reasons = {"spam", "inappropriate", "duplicate", "false_report", "other"}
-    if body.reason not in valid_reasons:
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> FlagSubmittedResponse:
+    if body.reason not in set(FlagReason):
         raise HTTPException(
-            status_code=400, detail=f"reason must be one of: {', '.join(valid_reasons)}"
+            status_code=400, detail=f"reason must be one of: {', '.join(FlagReason)}"
         )
-
-    issue = db.query(Issue).filter(Issue.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
-
-    try:
-        flag = IssueFlag(
-            id=uuid.uuid4(),
-            reporter_id=current_user.id,
-            issue_id=issue_id if not body.comment_id else None,
-            comment_id=body.comment_id,
-            reason=body.reason,
-            details=body.details,
-            status="pending",
-        )
-        db.add(flag)
-        db.commit()
-        db.refresh(flag)
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error flagging issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to submit flag.")
-
-    logger.info(f"User {current_user.id} flagged issue {issue_id} (reason={body.reason})")
-    return {
-        "id": str(flag.id),
-        "status": flag.status,
-        "message": "Report submitted. Our team will review it.",
-    }
+    flag = await flag_service.create_flag(
+        session,
+        issue_id,
+        current_user,
+        FlagCreateRequest(
+            reason=FlagReason(body.reason), details=body.details, comment_id=body.comment_id
+        ),
+    )
+    return FlagSubmittedResponse(
+        id=str(flag.id), status=flag.status, message="Report submitted. Our team will review it."
+    )
 
 
 # ── Issue search ──────────────────────────────────────────────────────────────

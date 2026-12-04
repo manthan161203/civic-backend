@@ -4,10 +4,11 @@ import uuid
 from collections.abc import Sequence
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from app.constants.enums import UserRole
 from app.core.deps import user_scope_filter
+from app.models.location_model import Taluka, Ward
 from app.models.user_model import User
 from app.repositories.base_repository import BaseRepository
 from app.utils.geo_math import BoundingBox
@@ -64,6 +65,34 @@ class UserRepository(BaseRepository[User]):
     async def list_active_super_admins(self) -> Sequence[User]:
         rows = await self.session.scalars(
             select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True))
+        )
+        return rows.all()
+
+    async def list_active_admins_over_ward(self, ward_id: Optional[uuid.UUID]) -> Sequence[User]:
+        """The ward's admin, its taluka's and district's admins, and the super admins.
+
+        Without a ward only the super admins cover the place.
+        """
+        covering = [User.role == UserRole.ADMIN]
+        if ward_id is not None:
+            place = (
+                await self.session.execute(
+                    select(Ward.taluka_id, Taluka.district_id)
+                    .join(Taluka, Taluka.id == Ward.taluka_id)
+                    .where(Ward.id == ward_id)
+                )
+            ).first()
+            covering.append(and_(User.role == UserRole.WARD_ADMIN, User.ward_id == ward_id))
+            if place is not None:
+                taluka_id, district_id = place
+                covering.append(
+                    and_(User.role == UserRole.TALUKA_ADMIN, User.taluka_id == taluka_id)
+                )
+                covering.append(
+                    and_(User.role == UserRole.DISTRICT_ADMIN, User.district_id == district_id)
+                )
+        rows = await self.session.scalars(
+            select(User).where(User.is_active.is_(True), or_(*covering))
         )
         return rows.all()
 

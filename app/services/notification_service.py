@@ -245,6 +245,20 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "{ward} માં સમસ્યા #{issue_id_short} માટે કર્મચારી સામે ફરિયાદ નોંધાઈ. સમીક્ષા જરૂરી.",
         ),
     },
+    "escalation_upvotes": {
+        "en": (
+            "Issue escalated by citizens",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) reached {upvote_count} upvotes and was escalated.",
+        ),
+        "hi": (
+            "नागरिकों ने समस्या एस्कलेट की",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) को {upvote_count} अपवोट मिले और यह एस्कलेट हो गई।",
+        ),
+        "gu": (
+            "નાગરિકોએ સમસ્યા એસ્કેલેટ કરી",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) ને {upvote_count} અપવોટ મળ્યા અને તે એસ્કેલેટ થઈ.",
+        ),
+    },
     "escalation_ward": {
         "en": (
             "Issue escalated to ward admin",

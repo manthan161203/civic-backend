@@ -3,11 +3,14 @@ IssueFlag Model — Reporting inappropriate issues or comments
 ============================================================
 Citizens can flag issues or comments for admin review.
 Admins then mark flags as reviewed or dismissed.
+
+Every flag names its issue, a comment flag too: the moderation list is scoped by the
+issue. A reader flags an issue, or one comment, once.
 """
 
 import uuid
 
-from sqlalchemy import Column, DateTime, Enum, ForeignKey, Text, func
+from sqlalchemy import Column, DateTime, Enum, ForeignKey, Index, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
@@ -25,11 +28,10 @@ class IssueFlag(Base):
         index=True,
     )
 
-    # Either issue_id or comment_id is set (not both)
     issue_id = Column(
         UUID(as_uuid=True),
         ForeignKey("issues.id", ondelete="CASCADE"),
-        nullable=True,
+        nullable=False,
         index=True,
     )
     comment_id = Column(
@@ -51,6 +53,23 @@ class IssueFlag(Base):
         index=True,
     )
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index(
+            "uq_issue_flags_reporter_issue",
+            "reporter_id",
+            "issue_id",
+            unique=True,
+            postgresql_where=text("comment_id IS NULL"),
+        ),
+        Index(
+            "uq_issue_flags_reporter_comment",
+            "reporter_id",
+            "comment_id",
+            unique=True,
+            postgresql_where=text("comment_id IS NOT NULL"),
+        ),
+    )
 
     reporter = relationship("User")
     issue = relationship("Issue")
