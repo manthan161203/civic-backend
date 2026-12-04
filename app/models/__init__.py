@@ -6,6 +6,7 @@ from app.models.custom_issue_type import CustomIssueType
 from app.models.dispute import Dispute
 from app.models.geofence import Geofence
 from app.models.geofence_alert import GeofenceAlert
+from app.models.idempotency_key_model import IdempotencyKey
 from app.models.issue_model import Issue
 from app.models.issue_bookmark import IssueBookmark
 from app.models.issue_comment import IssueComment
@@ -29,6 +30,7 @@ __all__ = [
     "User",
     "OTP",
     "OutboxMessage",
+    "IdempotencyKey",
     "RefreshToken",
     "District",
     "Taluka",

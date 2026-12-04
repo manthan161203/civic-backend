@@ -59,7 +59,16 @@ def run_cleanup_pass(db, now=None) -> dict:
             f"Auto-deactivated {len(expired_workers)} worker(s) past 7-day invitation window"
         )
 
+    from app.constants.idempotency import IDEMPOTENCY_KEY_RETENTION
+    from app.models.idempotency_key_model import IdempotencyKey
     from app.services.outbox_service import purge_finished_messages
+
+    expired_keys = (
+        db.query(IdempotencyKey)
+        .filter(IdempotencyKey.created_at < now - IDEMPOTENCY_KEY_RETENTION)
+        .delete(synchronize_session=False)
+    )
+    db.commit()
 
     purged_messages = purge_finished_messages(db, now=now)
     if purged_messages:
@@ -70,4 +79,5 @@ def run_cleanup_pass(db, now=None) -> dict:
         "tokens": deleted_tokens,
         "lapsed_invitations": len(expired_workers),
         "outbox_messages": purged_messages,
+        "idempotency_keys": expired_keys,
     }

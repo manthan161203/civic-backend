@@ -101,6 +101,7 @@ from app.core.config import settings, validate_settings
 from sqlalchemy.exc import DBAPIError
 
 from app.core.exceptions import CivicException, ConflictError, ServiceUnavailableError
+from app.core.idempotency import IdempotencyMiddleware
 from app.core.logger import get_logger
 from app.core.rate_limit import limiter
 from app.core.request_context import set_request_id
@@ -412,6 +413,10 @@ def create_app() -> FastAPI:
     app.state.limiter = limiter
 
     origins = settings.cors_origin_list
+
+    # Innermost: a retried /api/v1 write with the same Idempotency-Key gets the stored
+    # response; inside CORS, so a replayed response still gets CORS headers.
+    app.add_middleware(IdempotencyMiddleware)
 
     # Add CORS middleware
     app.add_middleware(

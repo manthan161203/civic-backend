@@ -72,6 +72,9 @@ tests/                     pytest against a real Postgres, each test rolled back
 - **`/api/v1/...`** is the new API. Every response uses one envelope:
   `{"success", "data", "message", "errors", "request_id"}`; lists put
   `{items, total, page, size}` in `data`. Routes are async and go route → service → repository.
+  A signed-in write that sends `Idempotency-Key` is done once: a retry with the same key gets the
+  first response back (`Idempotent-Replayed: true`), the same key with a different request gets
+  422, and a key whose first request is still running gets 409.
 - **Unversioned paths** (`/issues`, `/admin/...`) are the original API. Domains that have moved
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.

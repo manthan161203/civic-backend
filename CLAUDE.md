@@ -89,7 +89,8 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
 ```
 
 - **Middleware, outermost first:** `log_requests` (request id + security headers) → SlowAPI →
-  request size limit → CORS → router.
+  request size limit → CORS → `IdempotencyMiddleware` (`Idempotency-Key` on `/api/v1` writes,
+  `app/core/idempotency.py`) → router.
 - **Auth:** HS256 JWT access + refresh (`app/core/security.py`). Sign-in flows live in
   `app/services/auth_service.py`, tokens in `app/services/token_service.py` (refresh tokens stored
   hashed and rotated; `end_all_sessions` revokes them and bumps `tokens_valid_from`), the account
