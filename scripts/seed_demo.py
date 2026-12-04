@@ -67,7 +67,7 @@ from app.models import (  # noqa: E402
     WorkerShift,
 )
 from app.models.admin_message import AdminMessage  # noqa: E402
-from app.models.location import District, Taluka, Ward  # noqa: E402
+from app.models.location_model import District, Taluka, Ward  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
 
 NOW = datetime.now(timezone.utc)

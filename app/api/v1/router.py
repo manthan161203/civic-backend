@@ -7,9 +7,9 @@ Domains move here one pull request at a time (roadmap P4).
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import auth, issues, locations, me
+from app.api.v1.routes import auth_routes, issue_routes, location_routes, profile_routes
 
-from app.schemas.api_response import ApiResponse
+from app.schemas.api_response_schemas import ApiResponse
 
 API_V1_PREFIX = "/api/v1"
 API_VERSION = "1"
@@ -28,7 +28,7 @@ def get_api_meta() -> ApiResponse[dict]:
 
 
 # Domain routers, in matching order (static paths before parameterised ones).
-api_v1_router.include_router(auth.router)
-api_v1_router.include_router(me.router)
-api_v1_router.include_router(locations.router)
-api_v1_router.include_router(issues.router)
+api_v1_router.include_router(auth_routes.router)
+api_v1_router.include_router(profile_routes.router)
+api_v1_router.include_router(location_routes.router)
+api_v1_router.include_router(issue_routes.router)

@@ -178,7 +178,7 @@ async def test_google_sign_in_does_not_link_an_unverified_email(
     """An unverified Google email proves nothing; linking on it handed over someone else's account."""
     victim = await make_async_user(async_session, email="victim@example.com")
     monkeypatch.setattr(
-        "app.services.google_auth.verify_google_id_token",
+        "app.integrations.google_auth.google_auth_client.verify_google_id_token",
         lambda id_token: {
             "google_id": "attacker-google-id",
             "email": "victim@example.com",
@@ -199,7 +199,7 @@ async def test_google_sign_in_does_not_link_an_unverified_email(
 async def test_google_sign_in_links_a_verified_email(async_client, async_session, monkeypatch):
     owner = await make_async_user(async_session, email="owner@example.com")
     monkeypatch.setattr(
-        "app.services.google_auth.verify_google_id_token",
+        "app.integrations.google_auth.google_auth_client.verify_google_id_token",
         lambda id_token: {
             "google_id": "owner-google-id",
             "email": "owner@example.com",

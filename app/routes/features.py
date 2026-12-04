@@ -43,11 +43,11 @@ from app.services.utils import (
     apply_pagination,
     validate_issue_status_filter,
 )
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_flag import IssueFlag
 from app.models.issue_vote import IssueVote
-from app.models.location import Ward
-from app.models.user import User
+from app.models.location_model import Ward
+from app.models.user_model import User
 from app.models.ward_subscription import WardSubscription
 from app.models.worker_shift import WorkerShift
 from app.services import issue_query_service

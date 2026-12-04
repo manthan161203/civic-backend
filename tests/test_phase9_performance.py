@@ -16,7 +16,7 @@ from tests.conftest import auth_header, make_user
 
 
 def _make_issue(db, reporter, **kwargs):
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
 
     defaults = dict(
         id=uuid.uuid4(),

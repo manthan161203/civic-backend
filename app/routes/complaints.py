@@ -16,8 +16,8 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user, require_any_admin, require_role, user_scope_filter
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.issue import Issue
-from app.models.user import User
+from app.models.issue_model import Issue
+from app.models.user_model import User
 from app.models.worker_complaint import WorkerComplaint
 from app.services.notification_service import notify_localized
 from app.core.exceptions import CivicException

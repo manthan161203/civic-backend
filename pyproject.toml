@@ -142,7 +142,7 @@ module = [
     "app.routes.rewards",
     "app.routes.sync",
     "app.routes.workers",
-    "app.schemas.issue",
+    "app.schemas.issue_schemas",
     "app.services.admin_messaging",
     "app.services.admin_override",
     "app.services.ai_service",

@@ -51,8 +51,8 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 from app.core.security import create_access_token  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
-from app.models.location import District, Taluka, Ward  # noqa: E402
-from app.models.user import User  # noqa: E402
+from app.models.location_model import District, Taluka, Ward  # noqa: E402
+from app.models.user_model import User  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

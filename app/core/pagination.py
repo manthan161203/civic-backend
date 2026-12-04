@@ -9,7 +9,7 @@ from typing import Sequence, TypeVar
 
 from fastapi import Query
 
-from app.schemas.api_response import PageResponse
+from app.schemas.api_response_schemas import PageResponse
 
 ItemT = TypeVar("ItemT")
 

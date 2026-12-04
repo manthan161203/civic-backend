@@ -122,7 +122,7 @@ from app.routes import (
 )
 from app.services.pool_monitor import PoolHealthCheckThread
 from app.api.v1.router import API_V1_PREFIX, api_v1_router
-from app.schemas.api_response import ErrorDetail, build_error
+from app.schemas.api_response_schemas import ErrorDetail, build_error
 
 logger = get_logger("main")
 

@@ -17,10 +17,10 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_comment import IssueComment
 from app.models.sync_action import SyncedAction
-from app.models.user import User
+from app.models.user_model import User
 
 logger = get_logger("sync")
 
@@ -274,8 +274,8 @@ def _sync_create_issue(db: Session, user: User, action: SyncAction) -> uuid.UUID
         ISSUE_PRIORITY_URGENT,
         ISSUE_SEVERITY_DEFAULT,
     )
-    from app.models.location import Ward
-    from app.schemas.issue import IssueCreate
+    from app.models.location_model import Ward
+    from app.schemas.issue_schemas import IssueCreate
 
     if user.role not in ("citizen", "admin"):
         raise HTTPException(status_code=403, detail="Only citizens can file issues")

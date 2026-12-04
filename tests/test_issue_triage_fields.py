@@ -25,7 +25,7 @@ import pytest
 import pytest_asyncio
 
 from app.constants.enums import UserRole
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
 

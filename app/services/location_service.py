@@ -20,15 +20,15 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.logger import get_logger
-from app.integrations.geocoding import Coordinates, geocode_place
-from app.models.location import District, Taluka, Ward
-from app.models.user import User
+from app.integrations.geocoding.nominatim_client import Coordinates, geocode_place
+from app.models.location_model import District, Taluka, Ward
+from app.models.user_model import User
 from app.repositories.location_repository import (
     DistrictRepository,
     TalukaRepository,
     WardRepository,
 )
-from app.schemas.location import (
+from app.schemas.location_schemas import (
     DistrictCreateRequest,
     DistrictTreeResponse,
     DistrictUpdateRequest,

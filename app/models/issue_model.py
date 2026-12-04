@@ -41,7 +41,7 @@ if TYPE_CHECKING:
     from app.models.issue_comment import IssueComment
     from app.models.issue_vote import IssueVote
     from app.models.notification import Notification
-    from app.models.user import User
+    from app.models.user_model import User
 
 
 class Issue(Base):

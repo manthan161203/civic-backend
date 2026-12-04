@@ -56,7 +56,7 @@ There is no bootstrap script, so mint one directly:
 ```bash
 docker compose exec -T api python - <<'PY'
 from app.database import SessionLocal
-from app.models.user import User
+from app.models.user_model import User
 import uuid
 db = SessionLocal()
 u = User(id=uuid.uuid4(), phone="+919900000001", name="Local Admin",

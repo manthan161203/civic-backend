@@ -22,7 +22,7 @@ def run_announcement_push_pass(db, batch_size: int = 500) -> int:
         Number of announcements dispatched.
     """
     from app.models.announcement import Announcement
-    from app.models.user import User
+    from app.models.user_model import User
     from app.services.notification_service import notify
 
     pending = (

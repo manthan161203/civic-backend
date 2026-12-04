@@ -37,10 +37,10 @@ from app.core.deps import (
 from app.core.pagination import PageParams
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_comment import IssueComment
-from app.models.user import User
-from app.schemas.issue import (
+from app.models.user_model import User
+from app.schemas.issue_schemas import (
     IssueCommentCreate,
     IssueCommentResponse,
     IssueCreate,
@@ -52,7 +52,7 @@ from app.services.notification_service import notify_localized
 from app.services.utils import (
     validate_issue_status_filter,
 )
-from app.schemas.api_response import PageResponse
+from app.schemas.api_response_schemas import PageResponse
 from app.services import issue_command_service, issue_query_service
 from app.services.issue_command_service import UploadedPhoto
 from app.services.issue_query_service import IssueFilters

@@ -17,12 +17,12 @@ from app.core.exceptions import (
 )
 from app.core.logger import get_logger
 from app.core.time import now_utc
-from app.models.location import Ward
-from app.models.user import User
+from app.models.location_model import Ward
+from app.models.user_model import User
 from app.repositories.account_repository import AccountRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.auth import AuthProvidersResponse, UpdateProfileRequest
-from app.schemas.profile import (
+from app.schemas.auth_schemas import AuthProvidersResponse, UpdateProfileRequest
+from app.schemas.profile_schemas import (
     ExportedBadge,
     ExportedIssue,
     ExportedNotification,

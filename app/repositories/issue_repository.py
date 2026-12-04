@@ -1,6 +1,6 @@
 """Queries for reading issues. Never commits.
 
-Every statement starts from the visibility rules in ``app/services/issue_access.py``,
+Every statement starts from the visibility rules in ``app/services/issue_access_service.py``,
 and loads the reporter and assigned worker up front, because ``IssueResponse``
 reads both and an async session cannot load them lazily.
 """
@@ -15,12 +15,15 @@ from sqlalchemy.orm import selectinload
 
 from app.constants.issues import OPEN_ISSUE_STATUSES
 from app.constants.enums import IssueStatus
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_comment import IssueComment
 from app.models.issue_vote import IssueVote
-from app.models.user import User
+from app.models.user_model import User
 from app.repositories.base_repository import BaseRepository
-from app.services.issue_access import restrict_to_listable_issues, restrict_to_readable_issues
+from app.services.issue_access_service import (
+    restrict_to_listable_issues,
+    restrict_to_readable_issues,
+)
 from app.utils.geo_math import BoundingBox, bounding_box, haversine_meters
 
 DUPLICATE_RADIUS_METERS = 50

@@ -533,7 +533,7 @@ def notify_ward_subscribers(
         Number of push notifications attempted.
     """
     try:
-        from app.models.user import User
+        from app.models.user_model import User
         from app.models.ward_subscription import WardSubscription
 
         if issue.ward_id:
@@ -691,7 +691,7 @@ def notify_bookmarkers(db: Session, issue, new_status: str) -> int:
     """
     try:
         from app.models.issue_bookmark import IssueBookmark
-        from app.models.user import User
+        from app.models.user_model import User
 
         bookmarks = db.query(IssueBookmark).filter(IssueBookmark.issue_id == issue.id).all()
         count = 0

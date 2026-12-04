@@ -7,7 +7,7 @@ from typing import Optional
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
 
-from app.models.location import District, Taluka, Ward
+from app.models.location_model import District, Taluka, Ward
 from app.repositories.base_repository import BaseRepository
 from app.utils.geo_math import BoundingBox
 

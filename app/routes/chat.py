@@ -20,10 +20,10 @@ from app.core.time import now_utc
 from app.core.deps import get_current_user
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.issue import Issue
-from app.models.user import User
+from app.models.issue_model import Issue
+from app.models.user_model import User
 from app.services.ai_service import chat_response
-from app.services.issue_access import scoped_issue_query
+from app.services.issue_access_service import scoped_issue_query
 
 logger = get_logger("chat")
 

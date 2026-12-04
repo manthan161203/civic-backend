@@ -13,9 +13,9 @@ from app.core.config import settings
 from app.core.database import get_async_session
 from app.core.deps import get_current_user_async
 from app.core.rate_limit import limiter
-from app.models.user import User
-from app.schemas.api_response import ApiResponse
-from app.schemas.auth import (
+from app.models.user_model import User
+from app.schemas.api_response_schemas import ApiResponse
+from app.schemas.auth_schemas import (
     AadharSendOTPRequest,
     AadharSendOTPResponse,
     AadharVerifyRequest,

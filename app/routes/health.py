@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_db, require_role
 from app.core.logger import get_logger
 from app.core.rate_limit import limiter
-from app.models.user import User
+from app.models.user_model import User
 
 logger = get_logger("health")
 

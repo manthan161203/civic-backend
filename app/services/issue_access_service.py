@@ -17,8 +17,8 @@ from sqlalchemy.orm import Query, Session
 from app.constants.enums import UserRole
 from app.core.deps import apply_admin_scope
 from app.core.exceptions import AuthorizationError, ResourceNotFoundError
-from app.models.issue import Issue
-from app.models.user import User
+from app.models.issue_model import Issue
+from app.models.user_model import User
 
 StatementT = TypeVar("StatementT")
 

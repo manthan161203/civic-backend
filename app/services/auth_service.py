@@ -24,9 +24,9 @@ from app.core.exceptions import (
 )
 from app.core.logger import get_logger
 from app.core.security import hash_password, verify_password
-from app.models.user import User
+from app.models.user_model import User
 from app.repositories.user_repository import UserRepository
-from app.schemas.auth import RegisterRequest, TokenResponse, UserResponse
+from app.schemas.auth_schemas import RegisterRequest, TokenResponse, UserResponse
 from app.services.otp_service import OtpCooldownError, OtpPurpose, consume_otp, issue_otp
 from app.services.sms_service import send_otp
 from app.services.token_service import (
@@ -307,7 +307,7 @@ async def sign_out(session: AsyncSession, refresh_token: str) -> None:
 
 async def sign_in_with_google(session: AsyncSession, id_token: str) -> TokenResponse:
     """Sign in with a Google ID token: by Google id, else by verified email, else a new account."""
-    from app.services.google_auth import verify_google_id_token
+    from app.integrations.google_auth.google_auth_client import verify_google_id_token
 
     try:
         # The Google client library makes a blocking HTTP call.

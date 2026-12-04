@@ -14,7 +14,7 @@ from app.core.security import (
     hash_password,
 )
 from app.core.time import now_utc
-from app.models.refresh_token import RefreshToken
+from app.models.refresh_token_model import RefreshToken
 from app.services.token_service import issue_token_pair
 from tests.conftest import auth_header, make_user
 from tests.support.async_db import make_async_user

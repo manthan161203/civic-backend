@@ -18,9 +18,9 @@ def run_cleanup_pass(db, now=None) -> dict:
     Returns:
         Counts of what was removed, for logging and assertions.
     """
-    from app.models.otp import OTP
-    from app.models.refresh_token import RefreshToken
-    from app.models.user import User
+    from app.models.otp_model import OTP
+    from app.models.refresh_token_model import RefreshToken
+    from app.models.user_model import User
 
     now = now or now_utc()
 

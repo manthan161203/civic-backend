@@ -52,11 +52,11 @@ The code is moving, one domain per pull request, from the original layout to the
 
 ```
 app/main.py                create_app(): middleware, exception handlers, routers
-app/api/v1/router.py       the versioned API; app/api/v1/routes/<domain>.py
+app/api/v1/router.py       the versioned API; app/api/v1/routes/<domain>_routes.py
 app/routes/                the original unversioned routers (legacy paths, removed in P6)
 app/services/              business logic; <domain>_service.py owns the transaction
 app/repositories/          async select() queries per domain; never commit
-app/integrations/          third-party clients (geocoding so far; SMS, email and the rest follow)
+app/integrations/          third-party clients (geocoding, Google sign-in; SMS, email and the rest follow)
 app/schemas/               Pydantic request and response models
 app/models/                SQLAlchemy models
 app/core/                  config, auth and scope dependencies, security, exceptions, logging
@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #20 | `refactor/file-names-moved-domains` | Files of the moved domains named by role (`*_routes`, `*_schemas`, `*_model`, `*_client`); renames only |
 | #19 | `chore/node24-ci-roadmap` | CI actions on their Node 24 releases with Dependabot; docs renamed to UPPER-KEBAB-CASE; roadmap v2 recorded |
 | #18 | `feat/v1-issues-writes` | Issue writes on `/api/v1`; fixes: resolved_at never set by PATCH, any user assignable as worker, out-of-scope reopen, deleted duplicates |
 | #17 | `feat/v1-issues-reads` | Issue reads on `/api/v1`; ward health as one formula; fixes: issue list and SLA views ignored admin scope, urgent filter |

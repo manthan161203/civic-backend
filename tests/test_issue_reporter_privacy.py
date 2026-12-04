@@ -52,7 +52,7 @@ def test_base_schema_cannot_carry_a_phone():
     If someone re-adds ``phone`` to ``IssueReporterInfo``, this fails here rather
     than silently on whichever endpoint is written next.
     """
-    from app.schemas.issue import (
+    from app.schemas.issue_schemas import (
         IssueReporterAdminInfo,
         IssueReporterInfo,
         IssueResponse,
@@ -95,7 +95,7 @@ def test_admin_single_issue_response_carries_the_phone(client, db, super_admin):
 
 def test_admin_variant_is_a_superset_of_the_public_one(db):
     """Guards against the admin schema drifting into a different shape."""
-    from app.schemas.issue import IssueAdminResponse, IssueResponse
+    from app.schemas.issue_schemas import IssueAdminResponse, IssueResponse
 
     missing = set(IssueResponse.model_fields) - set(IssueAdminResponse.model_fields)
     assert not missing, f"admin response dropped public fields: {sorted(missing)}"

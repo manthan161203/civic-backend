@@ -17,7 +17,7 @@ from app.constants.issues import FINISHED_ISSUE_STATUSES, OPEN_ISSUE_STATUSES
 from app.core.time import now_utc
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.services.utils import validate_issue_status_filter
 from app.services.ward_health_service import WardStats, calculate_ward_health
 from app.utils.geo_math import bounding_box

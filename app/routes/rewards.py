@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.user import User
+from app.models.user_model import User
 from app.schemas.rewards import BadgeDefinitionOut, LeaderboardEntry, UserRewardSummary
 from app.services.rewards_service import BADGE_DEFINITIONS, get_leaderboard, get_user_summary
 
