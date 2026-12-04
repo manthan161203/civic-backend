@@ -8,6 +8,14 @@ OPEN_ISSUE_STATUSES = (IssueStatus.OPEN, IssueStatus.ASSIGNED, IssueStatus.IN_PR
 # Work on these is finished.
 FINISHED_ISSUE_STATUSES = (IssueStatus.RESOLVED, IssueStatus.CLOSED)
 
+# The nearby map returns at most this many issues, closest first. The database returns at most
+# NEARBY_MAX_CANDIDATES from the bounding box (ordered by rough distance) for the exact check.
+NEARBY_MAX_RESULTS = 200
+NEARBY_MAX_CANDIDATES = 1000
+
+# Each list on the SLA dashboard shows at most this many issues; its count stays exact.
+SLA_DASHBOARD_MAX_LISTED = 100
+
 # First key of the two-key advisory lock that makes a citizen's reports count against the daily
 # limit one at a time (the second key hashes the reporter id). The OTP lock uses 7301
 # (app/constants/auth.py); give every new lock family its own number.

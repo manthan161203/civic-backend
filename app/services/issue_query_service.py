@@ -16,7 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.cache import WARD_HEALTH_CACHE_SECONDS
 from app.constants.enums import IssuePriority, IssueStatus
-from app.constants.issues import FINISHED_ISSUE_STATUSES
+from app.constants.issues import (
+    FINISHED_ISSUE_STATUSES,
+    NEARBY_MAX_CANDIDATES,
+    NEARBY_MAX_RESULTS,
+    SLA_DASHBOARD_MAX_LISTED,
+)
 from app.constants.sla import AT_RISK_HOURS, sla_hours_for
 from app.core.exceptions import ResourceNotFoundError
 from app.core.pagination import PageParams, build_page
@@ -152,13 +157,20 @@ async def list_nearby_issues(
     """Issues that are not closed within ``radius_km``: the public map, open to every signed-in user."""
     repository = IssueRepository(session)
     candidates = await repository.list_unfinished_in_box(
-        bounding_box(latitude, longitude, radius_km), issue_type
+        bounding_box(latitude, longitude, radius_km),
+        issue_type,
+        near_latitude=latitude,
+        near_longitude=longitude,
+        limit=NEARBY_MAX_CANDIDATES,
     )
-    nearby = [
-        issue
+    distances = {
+        issue.id: haversine_km(latitude, longitude, issue.latitude, issue.longitude)
         for issue in candidates
-        if haversine_km(latitude, longitude, issue.latitude, issue.longitude) <= radius_km
-    ]
+    }
+    nearby = sorted(
+        (issue for issue in candidates if distances[issue.id] <= radius_km),
+        key=lambda issue: distances[issue.id],
+    )[:NEARBY_MAX_RESULTS]
     return await to_issue_responses(repository, nearby, user)
 
 
@@ -303,9 +315,9 @@ async def get_sla_dashboard(session: AsyncSession, admin: User) -> SlaDashboardR
         )
     return SlaDashboardResponse(
         escalated_count=len(escalated),
-        escalated_issues=escalated,
+        escalated_issues=escalated[:SLA_DASHBOARD_MAX_LISTED],
         at_risk_count=len(at_risk),
-        at_risk_issues=at_risk,
+        at_risk_issues=at_risk[:SLA_DASHBOARD_MAX_LISTED],
         compliance_by_priority=compliance,
         updated_at=now,
     )

@@ -461,3 +461,49 @@ async def test_issue_never_shows_a_nameless_workers_phone_number(async_client, a
     assert response.status_code == 200, response.text
     assert "9876501234" not in response.text
     assert response.json()["data"]["assigned_worker_name"] == "Assigned worker"
+
+
+async def test_nearby_returns_at_most_the_closest_issues_nearest_first(
+    async_client, async_session, people
+):
+    """The nearby list had no limit: a busy area sent every issue within 20 km in one response."""
+    from app.constants.issues import NEARBY_MAX_RESULTS
+
+    for index in range(NEARBY_MAX_RESULTS + 5):
+        await make_async_issue(
+            async_session,
+            people["citizen"],
+            latitude=23.02 + 0.00005 * index,
+            longitude=72.57,
+            description=f"issue {index}",
+        )
+
+    response = await async_client.get(
+        "/api/v1/issues/nearby",
+        params={"latitude": 23.02, "longitude": 72.57, "radius_km": 5},
+        headers=auth_header(people["citizen"]),
+    )
+
+    items = response.json()["data"]
+    assert len(items) == NEARBY_MAX_RESULTS
+    assert items[0]["description"] == "issue 0"
+
+
+async def test_sla_dashboard_lists_are_capped_but_counts_stay_exact(
+    async_client, async_session, people
+):
+    from app.constants.issues import SLA_DASHBOARD_MAX_LISTED
+
+    overdue = now_utc() - timedelta(hours=300)
+    for _ in range(SLA_DASHBOARD_MAX_LISTED + 5):
+        await make_async_issue(
+            async_session, people["citizen"], created_at=overdue, is_escalated=True
+        )
+
+    response = await async_client.get(
+        "/api/v1/issues/sla/dashboard", headers=auth_header(people["super_admin"])
+    )
+
+    data = response.json()["data"]
+    assert data["escalated_count"] == SLA_DASHBOARD_MAX_LISTED + 5
+    assert len(data["escalated_issues"]) == SLA_DASHBOARD_MAX_LISTED

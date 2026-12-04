@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, func
+from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,6 +24,8 @@ from app.database import Base
 
 class District(Base):
     __tablename__ = "districts"
+    # Creating a place checked "does it exist?" and then inserted; two requests both passed.
+    __table_args__ = (UniqueConstraint("name", "state_name", name="uq_districts_name_state"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -41,6 +43,7 @@ class District(Base):
 
 class Taluka(Base):
     __tablename__ = "talukas"
+    __table_args__ = (UniqueConstraint("district_id", "name", name="uq_talukas_district_name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -64,6 +67,7 @@ class Taluka(Base):
 
 class Ward(Base):
     __tablename__ = "wards"
+    __table_args__ = (UniqueConstraint("taluka_id", "ward_number", name="uq_wards_taluka_number"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(100), nullable=False)

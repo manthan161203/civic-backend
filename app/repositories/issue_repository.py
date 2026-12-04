@@ -5,6 +5,7 @@ and loads the reporter and assigned worker up front, because ``IssueResponse``
 reads both and an async session cannot load them lazily.
 """
 
+import math
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import datetime
@@ -142,14 +143,31 @@ class IssueRepository(BaseRepository[Issue]):
         return await self.session.scalar(statement)
 
     async def list_unfinished_in_box(
-        self, box: BoundingBox, issue_type: Optional[str]
+        self,
+        box: BoundingBox,
+        issue_type: Optional[str],
+        *,
+        near_latitude: float,
+        near_longitude: float,
+        limit: int,
     ) -> Sequence[Issue]:
-        """Issues that are not closed, inside the box; the caller checks the exact radius."""
-        statement = _select_issues().where(
-            Issue.status != IssueStatus.CLOSED,
-            Issue.is_deleted.is_(False),
-            Issue.latitude.between(box.min_latitude, box.max_latitude),
-            Issue.longitude.between(box.min_longitude, box.max_longitude),
+        """At most ``limit`` issues that are not closed inside the box, roughly nearest first;
+        the caller checks the exact radius. Unbounded, a busy area returned every issue."""
+        # Squared degrees, with longitude shrunk by the latitude: enough to order by distance.
+        longitude_scale = math.cos(math.radians(near_latitude))
+        rough_distance = func.pow(Issue.latitude - near_latitude, 2) + func.pow(
+            (Issue.longitude - near_longitude) * longitude_scale, 2
+        )
+        statement = (
+            _select_issues()
+            .where(
+                Issue.status != IssueStatus.CLOSED,
+                Issue.is_deleted.is_(False),
+                Issue.latitude.between(box.min_latitude, box.max_latitude),
+                Issue.longitude.between(box.min_longitude, box.max_longitude),
+            )
+            .order_by(rough_distance)
+            .limit(limit)
         )
         if issue_type:
             statement = statement.where(Issue.issue_type == issue_type)

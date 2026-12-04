@@ -17,7 +17,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -31,6 +31,17 @@ if TYPE_CHECKING:
 
 class User(Base):
     __tablename__ = "users"
+    # Routing and alerts look up active users by role; the SOS warning finds active citizens
+    # by their saved home (migration g5b6c7d8e9).
+    __table_args__ = (
+        Index("ix_users_active_role", "role", postgresql_where=text("is_active")),
+        Index(
+            "ix_users_active_citizen_home",
+            "latitude",
+            "longitude",
+            postgresql_where=text("role = 'citizen' AND is_active"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
 
