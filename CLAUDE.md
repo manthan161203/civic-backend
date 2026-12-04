@@ -11,7 +11,7 @@ and a hierarchy of admins (state, district, taluka, ward) manages both. Clients 
 admin console and the Expo mobile app in `civic-frontend`.
 
 Stack: Python 3.13, FastAPI, SQLAlchemy 2 (sync today, moving to async), Alembic, PostgreSQL 16,
-Redis (rate limits and a short read cache, `app/integrations/cache`), slowapi, Sentry, Groq + Gemini through LangChain. Dependencies are managed with uv: names only in
+Redis (rate limits and a short read cache, `app/integrations/cache`), slowapi, Sentry, Gemini (`google-genai`). Dependencies are managed with uv: names only in
 `pyproject.toml`, exact versions in `uv.lock`, never `pip install`.
 
 Two processes run the same code: `api` serves HTTP with `RUN_BACKGROUND_JOBS=false`, and `jobs`
@@ -110,13 +110,15 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   (`SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND`).
 - **Storage:** `STORAGE_BACKEND=local` writes to `uploads/` and serves it at `/uploads`;
   `cloudinary` is the alternative.
-- **AI:** typed, scope-checked ORM tools in `app/services/ai_tools.py`; Groq runs the agent (until
-  the chat moves to Gemini). Every Gemini call goes through `app/integrations/ai/gemini_client.py`
-  (`generate_structured`: async, timeout, retries on 429/5xx, Pydantic structured output, monthly
-  budget, token and cost ledger in `ai_usage_events`); prompts live in
-  `app/integrations/ai/prompts.py`; photo classification and verification in
-  `app/services/issue_ai_service.py`. User text goes through `redact_personal_numbers`
-  (`app/utils/pii_redaction.py`) before any model sees it. There is no raw SQL tool.
+- **AI:** Gemini is the only provider. Every call goes through `app/integrations/ai/gemini_client.py`
+  (`generate_structured` and `generate`: async, timeout, retries on 429/5xx, monthly budget, token
+  and cost ledger in `ai_usage_events`); prompts live in `app/integrations/ai/prompts.py`. Photo
+  classification and verification are in `app/services/issue_ai_service.py`, the admin insight
+  summary in `insight_ai_service.py`. The chat assistant (`chat_service.py`) runs a manual
+  function-calling loop (at most 4 rounds of 4 lookups) over the typed, scope-checked lookups in
+  `chat_tool_service.py`, closed over the signed-in user. User text goes through
+  `redact_personal_numbers` (`app/utils/pii_redaction.py`) before any model sees it. There is no
+  raw SQL tool.
 
 ## 5. Target architecture (new code goes here)
 

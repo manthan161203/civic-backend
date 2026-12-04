@@ -176,7 +176,7 @@ ones marked *suspected* get that test first and are dropped if it passes.
 | B22 | Upvote escalation is read-modify-write and alerts only the state admin; upvotes on deleted issues | `routes/features.py:82,129-140` | comments and votes |
 | B23 | `fcm_token` is never cleared on sign-out (*suspected*) | notifications | notifications |
 | B24 | Rate limits are in memory per process, so two workers double every limit | `core/rate_limit.py:29-32` | Redis |
-| B25 | `/issues/transcribe` accepts any `language`; chat makes two model calls per message | `routes/issues.py:604-691`, `services/ai_service.py` | Gemini PRs |
+| B25 | `/issues/transcribe` accepts any `language`; chat makes two model calls per message (fixed: one call unless a lookup is needed) | `routes/issues.py:604-691`, `services/ai_service.py` | Gemini PRs |
 | B26 | `Idempotency-Key` is ignored, so a retried `POST /api/v1/issues` creates a duplicate | (no handler exists) | idempotency |
 | B27 | The frontend geocodes in the browser (Google key, Photon); the backend needs a geocoding endpoint | `app/integrations/geocoding/nominatim_client.py` | geocoding |
 
@@ -234,9 +234,12 @@ Each PR contains:
         redaction, an AI usage ledger and a monthly budget. Photo calls moved off
         `gemini-2.5-flash` (shut down 2026-12-01) to `gemini-3.5-flash-lite`; google-genai stays
         on 1.x until the dependency-upgrade PR
-  - [ ] `/api/v1/chat` and the scoped agent on Gemini function calling over the typed tools in
-        `ai_tools.py`; remove `langchain`, `langchain-core`, `langchain-groq`, `GROQ_API_KEY`,
-        `GROQ_MODEL`. Citizen chat about their own issues comes with it
+  - [x] `/api/v1/chat` (the legacy `/chat` is an adapter) on Gemini function calling over the
+        typed, scoped lookups in `chat_tool_service.py`: a manual loop of at most 4 rounds of 4
+        lookups, one model call when no lookup is needed, 30 turns per user per day across both
+        paths, the user's text redacted and delimited. The insight summary moved to the smart
+        model. `langchain`, `langchain-core`, `langchain-groq` (and 19 packages only they used),
+        `GROQ_API_KEY` and `GROQ_MODEL` are gone. Citizens chat about their own issues
   - [ ] transcription on Gemini; remove the Whisper call and `OPENAI_API_KEY` (B25)
 - [ ] geocoding endpoint `/api/v1/locations/geocode` behind `GEOCODING_BACKEND`, cached, 1 rps
       for Nominatim (B27)
@@ -285,8 +288,8 @@ Each PR contains:
       600 ms, report with photo p95 under 2 s, errors under 0.5%.
 - Realtime updates over SSE: not now (decided 2026-12-04); revisit if push plus refresh falls short.
 - [ ] Upgrade dependencies within the lock: fastapi, sqlalchemy 2.1, uvicorn, pydantic, pytest-cov.
-- [ ] Remove unused dependencies after checking imports (`langchain-community`,
-      `langchain-classic`, `tenacity`, `orjson`, ...).
+- [ ] Remove unused dependencies after checking imports (`tenacity`, ...). The LangChain family
+      and `orjson` went with the Gemini chat PR.
 
 ## P6. Cutover and cleanup
 
