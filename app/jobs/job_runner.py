@@ -10,6 +10,7 @@ mistake cannot double-process a cycle (double escalations, double rewards).
 """
 
 import asyncio
+import time
 import signal
 
 from sqlalchemy import text
@@ -77,10 +78,30 @@ async def run_jobs_loop() -> None:
 
     # The first cycle runs at once: sleeping first delayed escalations by an hour after
     # every restart or deploy. The cycle is blocking database work, so it runs in a
-    # thread and the loop stays free to handle SIGTERM.
+    # thread and the loop stays free to handle SIGTERM. Between cycles the loop delivers
+    # queued push notifications and SMS every OUTBOX_POLL_SECONDS.
+    next_cycle_at = time.monotonic()
     while True:
-        last_streak_date = await asyncio.to_thread(run_locked_cycle, last_streak_date)
-        await asyncio.sleep(JOBS_INTERVAL_SECONDS)
+        if time.monotonic() >= next_cycle_at:
+            last_streak_date = await asyncio.to_thread(run_locked_cycle, last_streak_date)
+            next_cycle_at = time.monotonic() + JOBS_INTERVAL_SECONDS
+        await asyncio.to_thread(run_outbox_pass)
+        await asyncio.sleep(settings.OUTBOX_POLL_SECONDS)
+
+
+def run_outbox_pass() -> int:
+    """Deliver the push notifications and SMS that are due (``outbox_service``)."""
+    from app.services.outbox_service import drain_outbox
+
+    db = SessionLocal()
+    try:
+        return drain_outbox(db)
+    except Exception as e:
+        logger.error(f"Outbox delivery pass failed: {e}", exc_info=True)
+        db.rollback()
+        return 0
+    finally:
+        db.close()
 
 
 def run_locked_cycle(last_streak_date):

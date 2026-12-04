@@ -293,7 +293,7 @@ async def _auto_assign_new_issue(
     session: AsyncSession, issue_id: uuid.UUID, reporter: User
 ) -> None:
     from app.services.geo_service import auto_assign
-    from app.services.notification_service import notify, send_sms_status_update
+    from app.services.notification_service import notify, queue_status_sms
 
     def assign_and_tell(sync_session: Session) -> None:
         issue = sync_session.get(Issue, issue_id, with_for_update=True, populate_existing=True)
@@ -315,7 +315,8 @@ async def _auto_assign_new_issue(
             fcm_token=worker.fcm_token,
             action_type="view_task",
         )
-        send_sms_status_update(
+        queue_status_sms(
+            sync_session,
             phone=reporter.phone,
             lang=reporter.language,
             sms_key="assigned",

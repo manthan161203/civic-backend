@@ -30,6 +30,8 @@ from app.core.time import now_utc
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.models.notification import Notification
+from app.services.outbox_service import queue_push, queue_sms
+from app.utils.phone_masking import mask_phone
 
 logger = get_logger("notification")
 
@@ -421,18 +423,18 @@ def notify(
     )
     try:
         db.add(notif)
+        if fcm_token:
+            data = {}
+            if location_lat is not None and location_lng is not None:
+                data["location_lat"] = str(location_lat)
+                data["location_lng"] = str(location_lng)
+            # Queued with the notification row; the jobs process sends it (outbox_service).
+            queue_push(db, token=fcm_token, title=title, body=body, data=data, commit=False)
         db.commit()
         logger.info(f"Notification saved for user {user_id}: [{notification_type}] {title}")
     except Exception as e:
         logger.error(f"Failed to save notification for user {user_id}: {e}", exc_info=True)
         raise
-
-    if fcm_token:
-        data = {}
-        if location_lat is not None and location_lng is not None:
-            data["location_lat"] = str(location_lat)
-            data["location_lng"] = str(location_lng)
-        _send_fcm(fcm_token, title, body, data=data or None)
 
     return notif
 
@@ -549,8 +551,9 @@ def notify_ward_subscribers(
             user = db.query(User).filter(User.id == sub.user_id, User.is_active == True).first()
             # Don't notify the reporter themselves (they already know)
             if user and user.fcm_token and str(user.id) != str(issue.reporter_id):
-                _send_fcm(user.fcm_token, title, body)
+                queue_push(db, token=user.fcm_token, title=title, body=body, commit=False)
                 count += 1
+        db.commit()
 
         if count:
             logger.info(
@@ -562,12 +565,12 @@ def notify_ward_subscribers(
         return 0
 
 
-def _send_fcm(token: str, title: str, body: str, data: Optional[dict] = None) -> bool:
+def deliver_push(token: str, title: str, body: str, data: Optional[dict] = None) -> bool:
     """Send a push notification via Firebase Cloud Messaging (FCM v1 API).
 
-    With ``PUSH_BACKEND="console"``, only logs without calling Firebase.
-    Failure is logged and returned — callers are not blocked, because the
-    notification row is written to the database first either way.
+    Called only by the outbox drainer in the jobs process; requests queue pushes with
+    ``outbox_service.queue_push``. With ``PUSH_BACKEND="console"``, only logs.
+    Failure is logged and returned, and the outbox retries it.
 
     Args:
         token: Target device FCM registration token.
@@ -608,70 +611,61 @@ def _send_fcm(token: str, title: str, body: str, data: Optional[dict] = None) ->
 # ── SMS Status Notifications ─────────────────────────────────────────────────
 
 
-def send_sms_status_update(
+def queue_status_sms(
+    db: Session,
     phone: Optional[str],
     lang: Optional[str],
     sms_key: str,
     **kwargs,
 ) -> bool:
-    """Send an SMS status update for key issue lifecycle events.
+    """Queue an SMS status update for key issue lifecycle events. Commits.
 
-    Uses MSG91 via the existing SMS service. Only sends for keys that
-    have SMS templates defined (assigned, in_progress, resolved).
-
-    Args:
-        phone: User's phone number (with country code).
-        lang:  User's preferred language.
-        sms_key: Template key matching _SMS_TEMPLATES.
-        **kwargs: Placeholder values for the template.
+    Only keys with an SMS template are sent (assigned, in_progress, resolved). The jobs
+    process delivers it through MSG91 (``deliver_sms``); requests never call MSG91.
 
     Returns:
-        True if SMS was sent/logged, False otherwise.
+        True if a message was queued.
     """
     if not phone:
         return False
-
     template = _SMS_TEMPLATES.get(sms_key)
     if not template:
         return False
-
     lang = lang if lang in ("en", "hi", "gu") else "en"
-    message = template.get(lang, template["en"]).format(**kwargs)
+    queue_sms(db, phone=phone, message=template.get(lang, template["en"]).format(**kwargs))
+    return True
 
+
+def deliver_sms(phone: str, message: str) -> bool:
+    """Send one text message through MSG91. Called only by the outbox drainer."""
     if settings.SMS_BACKEND == "console":
-        logger.info(f"[console] SMS → {phone}: {message}")
+        logger.info("[console] SMS → %s: %s", mask_phone(phone), message)
         return True
 
     # Not `return True`: an unconfigured MSG91 means the status update was never
-    # delivered, and the caller should be able to tell that from the return value.
+    # delivered, and the outbox should record that and retry.
     if not settings.MSG91_API_KEY or not settings.MSG91_TEMPLATE_ID:
-        logger.error("MSG91 is not configured — cannot send status SMS to %s", phone)
+        logger.error("MSG91 is not configured — cannot send status SMS to %s", mask_phone(phone))
         return False
 
-    try:
-        import httpx
+    import httpx
 
-        headers = {
-            "authkey": settings.MSG91_API_KEY,
-            "accept": "application/json",
-            "content-type": "application/json",
-        }
-        payload = {
-            "flow_id": settings.MSG91_TEMPLATE_ID,
-            "mobiles": phone.lstrip("+"),
-            "message": message,
-        }
-        # Best-effort SMS send — don't block on failure
-        with httpx.Client(timeout=10) as client:
-            resp = client.post(
-                "https://control.msg91.com/api/v5/flow/", json=payload, headers=headers
-            )
-            if resp.status_code == 200:
-                logger.info(f"SMS status update sent to {phone}")
-                return True
-            logger.warning(f"SMS send failed for {phone}: {resp.status_code}")
-    except Exception as e:
-        logger.warning(f"SMS send failed for {phone}: {e}")
+    headers = {
+        "authkey": settings.MSG91_API_KEY,
+        "accept": "application/json",
+        "content-type": "application/json",
+    }
+    payload = {
+        "flow_id": settings.MSG91_TEMPLATE_ID,
+        "mobiles": phone.lstrip("+"),
+        "message": message,
+    }
+    with httpx.Client(timeout=10) as client:
+        resp = client.post("https://control.msg91.com/api/v5/flow/", json=payload, headers=headers)
+    if resp.status_code == 200:
+        logger.info("SMS status update sent to %s", mask_phone(phone))
+        return True
+    logger.warning("SMS send failed for %s: %s", mask_phone(phone), resp.status_code)
     return False
 
 

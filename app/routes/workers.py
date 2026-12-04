@@ -30,7 +30,7 @@ from app.services.ai_service import verify_resolution
 from app.services.notification_service import (
     notify_bookmarkers,
     notify_localized,
-    send_sms_status_update,
+    queue_status_sms,
 )
 from app.core.exceptions import CivicException
 from app.services.storage import upload_image_or_raise
@@ -325,7 +325,8 @@ def accept_task(
                 ward=issue.ward or "your area",
             )
             # SMS notification (#6)
-            send_sms_status_update(
+            queue_status_sms(
+                db,
                 phone=issue.reporter.phone,
                 lang=getattr(issue.reporter, "language", "en"),
                 sms_key="in_progress",
@@ -721,7 +722,8 @@ async def resolve_task(
                 ward=issue.ward or "your area",
             )
             # SMS notification (#6)
-            send_sms_status_update(
+            queue_status_sms(
+                db,
                 phone=issue.reporter.phone,
                 lang=getattr(issue.reporter, "language", "en"),
                 sms_key="resolved",

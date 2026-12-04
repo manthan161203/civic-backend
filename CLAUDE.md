@@ -163,6 +163,10 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   that sweep many rows use `FOR UPDATE SKIP LOCKED`.
 - Background jobs run only in the `jobs` process. They take a Postgres advisory lock so a second
   runner cannot double-process a cycle and double-award rewards.
+- Requests never call Firebase, MSG91 or another push or SMS provider. They queue the message with
+  `outbox_service.queue_push` / `queue_sms` (or `notify`, `queue_status_sms`) in their own
+  transaction, and the jobs process delivers it (`drain_outbox`). Sign-in OTP SMS is the one
+  exception: the user is waiting for it.
 - Router order matters: static paths (`/issues/search`, `/issues/nearby`, `/issues/sla/dashboard`)
   must be registered before `/issues/{issue_id}`. Today that means `features` and
   `citizen_features` are included before `issues` in `app/main.py`.
