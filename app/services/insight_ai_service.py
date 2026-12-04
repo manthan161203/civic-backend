@@ -44,7 +44,12 @@ async def summarise_insights(
         settings.GEMINI_SMART_MODEL,
         [json.dumps(build_insight_facts(payload), default=str)],
         types.GenerateContentConfig(
-            system_instruction=INSIGHTS_SYSTEM_PROMPT, max_output_tokens=settings.AI_MAX_TOKENS
+            system_instruction=INSIGHTS_SYSTEM_PROMPT,
+            max_output_tokens=settings.AI_MAX_TOKENS,
+            # Thinking counts against the output cap. At the model's default level it used
+            # all 1024 tokens and left no summary (checked live 2026-12-04); LOW used about
+            # 300. MINIMAL is not supported by the smart model.
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
         ),
         user_id=user_id,
     )

@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
+from google.genai import types
 from sqlalchemy import delete, select
 
 from app.constants.ai import GEMINI_RETRY_STATUS_CODES, AiFeature
@@ -165,6 +166,8 @@ async def test_the_insight_summary_uses_the_smart_model_and_sends_only_aggregate
     assert summary == "Backlog grew by a third."
     sent = generate.call_args.kwargs
     assert sent["model"] == settings.GEMINI_SMART_MODEL
+    # At the default thinking level the model spent the whole output cap thinking.
+    assert sent["config"].thinking_config.thinking_level == types.ThinkingLevel.LOW
     assert "9876543210" not in str(sent["contents"])
     assert "recent_descriptions" not in str(sent["contents"])
     [event] = await _ledger(user_id)
