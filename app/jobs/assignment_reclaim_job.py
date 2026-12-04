@@ -49,6 +49,10 @@ def run_assignment_reclaim_pass(db, timeout_minutes: int = 60, now=None) -> int:
             Issue.assigned_at < cutoff,
             Issue.is_deleted == False,  # noqa: E712
         )
+        # A request may be changing one of these right now (a worker starting the task);
+        # leave it to them instead of overwriting their change. It is reclaimed next hour
+        # if it is still unstarted.
+        .with_for_update(skip_locked=True)
         .all()
     )
     if not stale:

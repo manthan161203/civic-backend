@@ -12,12 +12,13 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import update
+from sqlalchemy import func, inspect, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueStatus, UserRole
-from app.constants.issues import FINISHED_ISSUE_STATUSES
+from app.constants.issues import DAILY_REPORT_LOCK_NAMESPACE, FINISHED_ISSUE_STATUSES
 from app.core.config import settings
 from app.core.constants import (
     DAILY_ISSUE_LIMIT_CITIZEN,
@@ -26,12 +27,14 @@ from app.core.constants import (
 )
 from app.core.exceptions import (
     AuthorizationError,
+    ConflictError,
     InvalidRequestError,
     ResourceNotFoundError,
     ValidationError,
 )
 from app.core.logger import get_logger
-from app.core.time import now_utc
+from app.core.database import is_lock_timeout
+from app.core.time import local_tz, now_utc
 from app.models.custom_issue_type import CustomIssueType
 from app.models.issue_model import Issue
 from app.models.location_model import Ward
@@ -128,20 +131,61 @@ async def respond_with_issue(
 
 
 async def _run_side_effect(session: AsyncSession, description: str, work) -> None:
-    """Run sync work from an unmoved domain; its failure is logged, never raised."""
+    """Run sync work from an unmoved domain; its failure is logged, never raised.
+
+    That work commits on its own, and some of it swallows its own database errors. A
+    swallowed error leaves the request's transaction aborted, so the response that
+    follows failed with a 500 after the issue was already saved, and the client sent
+    the report again. Afterwards the transaction is checked, rolled back if it is
+    broken, and every object the request still holds is loaded again.
+    """
+    held_objects = list(session.identity_map.values())
     try:
         await session.run_sync(work)
     except Exception:
         logger.exception("Issue side effect failed: %s", description)
+    try:
+        await session.execute(select(1))
+    except DBAPIError:
+        logger.warning("Issue side effect left a broken transaction: %s", description)
+        await session.rollback()
+    for held_object in held_objects:
+        state = inspect(held_object, raiseerr=False)
+        if state is not None and state.persistent and state.expired_attributes:
+            await session.refresh(held_object)
+
+
+async def _find_live_for_update(session: AsyncSession, issue_id: uuid.UUID) -> Optional[Issue]:
+    """The live issue, locked for this transaction; 409 when another change holds it too long."""
+    try:
+        return await IssueRepository(session).find_live_for_update(issue_id)
+    except DBAPIError as error:
+        if not is_lock_timeout(error):
+            raise
+        await session.rollback()
+        raise ConflictError("Someone else is changing this issue right now. Try again.") from error
 
 
 # ── Report ────────────────────────────────────────────────────────────────────
 
 
 async def _ensure_under_daily_limit(session: AsyncSession, reporter: User) -> None:
+    """Refuse the report when the citizen already reached today's limit.
+
+    The count and the insert used to be separate steps, so parallel reports all passed
+    the count. A per-reporter advisory lock, held until the report is committed, makes
+    them count one at a time. The day starts at local midnight, not at 00:00 UTC.
+    """
     if reporter.role != UserRole.CITIZEN:
         return
-    start_of_day = now_utc().replace(hour=0, minute=0, second=0, microsecond=0)
+    await session.execute(
+        select(
+            func.pg_advisory_xact_lock(DAILY_REPORT_LOCK_NAMESPACE, func.hashtext(str(reporter.id)))
+        )
+    )
+    start_of_day = (
+        now_utc().astimezone(local_tz()).replace(hour=0, minute=0, second=0, microsecond=0)
+    )
     reported_today = await IssueRepository(session).count_reported_since(reporter.id, start_of_day)
     if reported_today >= DAILY_ISSUE_LIMIT_CITIZEN:
         raise ValidationError(
@@ -252,8 +296,10 @@ async def _auto_assign_new_issue(
     from app.services.notification_service import notify, send_sms_status_update
 
     def assign_and_tell(sync_session: Session) -> None:
-        issue = sync_session.get(Issue, issue_id)
-        if issue is None or not auto_assign(issue, sync_session):
+        issue = sync_session.get(Issue, issue_id, with_for_update=True, populate_existing=True)
+        if issue is None or not _is_waiting_for_a_worker(issue):
+            return
+        if not auto_assign(issue, sync_session):
             return
         sync_session.commit()
         worker = issue.assigned_worker
@@ -335,6 +381,10 @@ async def _broadcast_sos(session: AsyncSession, issue: Issue) -> None:
     )
 
 
+def _is_waiting_for_a_worker(issue: Issue) -> bool:
+    return issue.status == IssueStatus.OPEN and issue.assigned_worker_id is None
+
+
 async def _award(
     session: AsyncSession,
     description: str,
@@ -400,6 +450,16 @@ def _ensure_may_change_photos(issue: Issue, user: User, kind: str) -> None:
         )
 
 
+def _ensure_room_for_photos(issue: Issue, kind: str, adding: int) -> None:
+    existing = issue.before_photos if kind == PhotoKind.BEFORE else issue.after_photos
+    if len(existing or []) + adding > settings.MAX_PHOTOS_PER_ISSUE:
+        raise ValidationError(
+            "photos",
+            f"Maximum {settings.MAX_PHOTOS_PER_ISSUE} photos allowed per issue. "
+            f"Current: {len(existing or [])}, requesting: {adding}",
+        )
+
+
 async def add_photos(
     session: AsyncSession, user: User, issue_id: uuid.UUID, kind: str, photos: list[UploadedPhoto]
 ) -> IssueResponse:
@@ -413,13 +473,10 @@ async def add_photos(
     _ensure_may_change_photos(issue, user, kind)
     if not photos:
         raise ValidationError("photos", "At least one photo is required")
-    existing = issue.before_photos if kind == PhotoKind.BEFORE else issue.after_photos
-    if len(existing or []) + len(photos) > settings.MAX_PHOTOS_PER_ISSUE:
-        raise ValidationError(
-            "photos",
-            f"Maximum {settings.MAX_PHOTOS_PER_ISSUE} photos allowed per issue. "
-            f"Current: {len(existing or [])}, requesting: {len(photos)}",
-        )
+    _ensure_room_for_photos(issue, kind, len(photos))
+    # Uploads and AI classification are slow; end the read transaction so no database
+    # connection waits on them. The issue is locked and read again before writing.
+    await session.commit()
 
     uploaded_urls = []
     for photo in photos:
@@ -434,23 +491,34 @@ async def add_photos(
         )
         uploaded_urls.append(url)
 
+    classification: dict = {}
     if kind == PhotoKind.BEFORE:
-        issue.before_photos = [*(issue.before_photos or []), *uploaded_urls]
         first = photos[0]
         try:
             classification = await classify_issue(
                 first.content, first.content_type.split(";")[0].strip() or "image/jpeg"
             )
-            issue.ai_issue_type = classification.get("issue_type")
-            issue.ai_severity = classification.get("severity")
-            issue.ai_confidence = classification.get("confidence")
-            issue.ai_suggested_description = classification.get("suggested_description")
         except Exception:
             logger.warning(
                 "AI classification failed for issue %s (not needed to save the photos)", issue_id
             )
+
+    # Parallel uploads each appended to the list they had read, so only the last
+    # request's photos survived and the photo limit could be passed.
+    locked = await _find_live_for_update(session, issue_id)
+    if locked is None:
+        raise ResourceNotFoundError("Issue", issue_id)
+    _ensure_may_change_photos(locked, user, kind)
+    _ensure_room_for_photos(locked, kind, len(uploaded_urls))
+    if kind == PhotoKind.BEFORE:
+        locked.before_photos = [*(locked.before_photos or []), *uploaded_urls]
+        if classification:
+            locked.ai_issue_type = classification.get("issue_type")
+            locked.ai_severity = classification.get("severity")
+            locked.ai_confidence = classification.get("confidence")
+            locked.ai_suggested_description = classification.get("suggested_description")
     else:
-        issue.after_photos = [*(issue.after_photos or []), *uploaded_urls]
+        locked.after_photos = [*(locked.after_photos or []), *uploaded_urls]
     await session.commit()
     logger.info("%d %s photo(s) added to issue %s", len(uploaded_urls), kind, issue_id)
     return await respond_with_issue(session, issue_id, user)
@@ -478,10 +546,17 @@ async def remove_photo(
 # ── Update ────────────────────────────────────────────────────────────────────
 
 
-async def _get_issue_for_admin(session: AsyncSession, issue_id: uuid.UUID, admin: User) -> Issue:
-    """The issue, if it is inside the admin's jurisdiction: 404 if missing, 403 if outside."""
+async def _get_issue_for_admin(
+    session: AsyncSession, issue_id: uuid.UUID, admin: User, *, for_update: bool = False
+) -> Issue:
+    """The issue, if it is inside the admin's jurisdiction: 404 if missing, 403 if outside.
+    With ``for_update`` it is locked for the rest of the transaction."""
     repository = IssueRepository(session)
-    issue = await repository.find_live(issue_id)
+    issue = (
+        await _find_live_for_update(session, issue_id)
+        if for_update
+        else await repository.find_live(issue_id)
+    )
     if issue is None:
         raise ResourceNotFoundError("Issue", issue_id)
     if not await repository.is_within_admin_scope(issue_id, admin):
@@ -500,9 +575,9 @@ async def update_issue(
     """
     is_admin = user.role in ADMIN_ROLES
     if is_admin:
-        issue = await _get_issue_for_admin(session, issue_id, user)
+        issue = await _get_issue_for_admin(session, issue_id, user, for_update=True)
     else:
-        found = await IssueRepository(session).find_live(issue_id)
+        found = await _find_live_for_update(session, issue_id)
         if found is None:
             raise ResourceNotFoundError("Issue", issue_id)
         issue = found
@@ -633,9 +708,9 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     if user.role == UserRole.WORKER:
         raise AuthorizationError("reopen", "issues (workers cannot)")
     if user.role in ADMIN_ROLES:
-        issue = await _get_issue_for_admin(session, issue_id, user)
+        issue = await _get_issue_for_admin(session, issue_id, user, for_update=True)
     else:
-        found = await IssueRepository(session).find_live(issue_id)
+        found = await _find_live_for_update(session, issue_id)
         if found is None:
             raise ResourceNotFoundError("Issue", issue_id)
         issue = found
@@ -673,8 +748,11 @@ async def _reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) -
     from app.services.notification_service import notify_localized
 
     def reassign(sync_session: Session) -> None:
-        issue = sync_session.get(Issue, issue_id)
-        if issue is None or not auto_assign(issue, sync_session):
+        issue = sync_session.get(Issue, issue_id, with_for_update=True, populate_existing=True)
+        # An admin may have assigned someone between the reopen and this moment.
+        if issue is None or not _is_waiting_for_a_worker(issue):
+            return
+        if not auto_assign(issue, sync_session):
             return
         sync_session.commit()
         if issue.assigned_worker is not None:
