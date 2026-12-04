@@ -61,6 +61,10 @@ Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
    builds) one at a time under `nice -n 19 ionice -c3`. Never run several in parallel.
 9. Work only the user can do (cloud consoles, keys, accounts) goes into a numbered task file in
    `~/civic-tasks-for-me/`. Never read secrets from email or type them into web forms.
+10. **Every branch updates `README.md`** so a reader can understand the repo as it is after the
+    merge: fix any section the change makes wrong (layout, commands, settings, the list of domains
+    on `/api/v1`) and add one line for the branch to the "Status and recent changes" table
+    (PR number, branch name, what changed). A PR without its README line is not finished.
 
 ## 4. Architecture (current)
 
@@ -208,10 +212,11 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - Do not add endpoints to `app/routes/` for new work; new endpoints go under `app/api/v1/`.
 - Do not add a second implementation of something that already exists (haversine, leaderboard,
   scoped issue ids). Reuse it, or move it to its target home and reuse it from there.
-- Do not trust `README.md` endpoint counts or the `DEV_MODE` section; both are stale until roadmap P6.
 
 ## 10. Rule history
 
+- 2026-12-04: rule 10 (every branch updates `README.md`), from the user. README rewritten to
+  match the code; the stale endpoint counts and `DEV_MODE` section are gone.
 - 2026-12-03: file created from a full review of the codebase. Git rules (no attribution), naming
   rules, uv + Makefile tooling, async + `/api/v1` + envelope target, and the task-file rule come from
   the user's decisions that day.
