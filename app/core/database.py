@@ -19,6 +19,12 @@ from app.core.config import settings
 from app.core.exceptions import ConflictError
 
 UNIQUE_VIOLATION_SQLSTATE = "23505"
+LOCK_NOT_AVAILABLE_SQLSTATE = "55P03"
+
+
+def is_lock_timeout(error: Exception) -> bool:
+    """Whether a database error is Postgres giving up on a row lock (``lock_timeout``)."""
+    return getattr(getattr(error, "orig", None), "sqlstate", None) == LOCK_NOT_AVAILABLE_SQLSTATE
 
 
 def build_async_database_url(database_url: str) -> str:

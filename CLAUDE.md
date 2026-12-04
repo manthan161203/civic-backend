@@ -158,6 +158,9 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - Phone numbers never appear in base response schemas, nor as a fallback for a missing name.
   `IssueResponse` omits the reporter phone, and only admin variants add it back (`tests/test_issue_reporter_privacy.py`).
 - Use `now_utc()` from `app/core/time.py`; never naive datetimes.
+- A service that changes an existing issue loads it with `find_live_for_update` (a row lock held
+  until commit), never read-then-write without a lock; a lock that times out becomes a 409. Jobs
+  that sweep many rows use `FOR UPDATE SKIP LOCKED`.
 - Background jobs run only in the `jobs` process. They take a Postgres advisory lock so a second
   runner cannot double-process a cycle and double-award rewards.
 - Router order matters: static paths (`/issues/search`, `/issues/nearby`, `/issues/sla/dashboard`)

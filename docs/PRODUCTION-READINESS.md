@@ -207,8 +207,9 @@ Each PR contains:
         (B7), dispose the async engine
   - [x] worker assignment scope, with a migration that fills workers' taluka and district from
         their ward (B4)
-  - [ ] issue write races: row locks, atomic photo append, reclaim job skips locked rows, side
-        effects in a savepoint (B5, B12)
+  - [x] issue write races: row locks, photo append under the lock, reclaim job skips locked rows,
+        side effects cannot break a saved report, daily limit locked and counted from local
+        midnight (B5, B12)
   - [ ] database timeouts, pool size per process, graceful shutdown, jobs runner (B11)
   - [ ] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G)
 - [ ] Many concurrent users:

@@ -61,6 +61,20 @@ class IssueRepository(BaseRepository[Issue]):
             _select_issues().where(Issue.id == issue_id, Issue.is_deleted.is_(False))
         )
 
+    async def find_live_for_update(self, issue_id: uuid.UUID) -> Optional[Issue]:
+        """The live issue, locked until the transaction ends and read fresh from the row.
+
+        Two requests changing one issue used to read it, change it and write it back over
+        each other (a worker's resolution lost under an admin's reassignment). The second
+        request now waits for the first and sees what it saved.
+        """
+        return await self.session.scalar(
+            _select_issues()
+            .where(Issue.id == issue_id, Issue.is_deleted.is_(False))
+            .with_for_update(of=Issue)
+            .execution_options(populate_existing=True)
+        )
+
     async def is_within_admin_scope(self, issue_id: uuid.UUID, admin: User) -> bool:
         statement = restrict_to_readable_issues(select(Issue.id).where(Issue.id == issue_id), admin)
         return await self.session.scalar(statement) is not None
