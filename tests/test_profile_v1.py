@@ -160,3 +160,55 @@ async def test_providers_report_what_is_linked(async_client, async_session):
         "google_linked": True,
         "aadhar_verified": False,
     }
+
+
+# ── Phone number changes need a code ──────────────────────────────────────────
+
+
+async def test_profile_edit_refuses_a_new_phone_number(async_client, async_session):
+    """Setting the phone from the profile skipped the code check: anyone could claim
+    a number nobody had registered yet, and its real owner, signing in with a code
+    later, landed in that account."""
+    user = await make_async_user(async_session)
+    original_phone = user.phone
+
+    versioned = await async_client.patch(
+        "/api/v1/me", headers=auth_header(user), json={"phone": "+919777766666"}
+    )
+    legacy = await async_client.put(
+        "/auth/profile", headers=auth_header(user), json={"phone": "+919777766666"}
+    )
+
+    assert versioned.status_code == 400
+    assert legacy.status_code == 400
+    assert "code" in versioned.json()["message"]
+    assert user.phone == original_phone
+
+
+async def test_profile_edit_accepts_the_current_phone_unchanged(async_client, async_session):
+    """Older app builds send the phone back with every edit; that must keep working."""
+    user = await make_async_user(async_session)
+
+    response = await async_client.patch(
+        "/api/v1/me", headers=auth_header(user), json={"phone": user.phone, "name": "Same Phone"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["name"] == "Same Phone"
+
+
+async def test_a_user_without_a_phone_adds_one_through_the_code_flow(async_client, async_session):
+    from app.services.otp_service import OtpPurpose, issue_otp
+
+    user = await make_async_user(async_session, phone=None, google_id="g-no-phone")
+    new_phone = "+919777755555"
+    code = await issue_otp(async_session, new_phone, OtpPurpose.PHONE_CHANGE)
+
+    response = await async_client.post(
+        "/api/v1/me/phone/verify",
+        headers=auth_header(user),
+        json={"new_phone": new_phone, "code": code},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["phone"] == new_phone

@@ -38,6 +38,9 @@ from app.services.token_service import end_all_sessions
 logger = get_logger(__name__)
 
 PHONE_TAKEN_MESSAGE = "Phone number already registered to another account"
+PHONE_NEEDS_CODE_MESSAGE = (
+    "To change your phone number, verify the new number with a code sent to it."
+)
 
 # Fields a user may set on their own profile without further checks.
 FREELY_EDITABLE_FIELDS = ("name", "ward", "language", "fcm_token", "latitude", "longitude")
@@ -69,10 +72,13 @@ async def update_profile(session: AsyncSession, user: User, request: UpdateProfi
         if await repository.is_email_taken(changes["email"], except_user_id=user.id):
             raise ConflictError("Email already in use by another account")
         user.email = changes["email"]
-    if "phone" in changes:
-        if await repository.is_phone_taken(changes["phone"], except_user_id=user.id):
-            raise ConflictError("Phone number already in use by another account")
-        user.phone = changes["phone"]
+    # The phone is only ever changed by proving the new number with a code
+    # (send_phone_change_code, change_phone). Taking it from here let anyone
+    # claim an unregistered number, and its owner later signed in to that
+    # account. The current number is still accepted, because older app builds
+    # send it back with every edit.
+    if "phone" in changes and changes["phone"] != user.phone:
+        raise InvalidRequestError(PHONE_NEEDS_CODE_MESSAGE)
     for field_name in FREELY_EDITABLE_FIELDS:
         if field_name in changes:
             setattr(user, field_name, changes[field_name])

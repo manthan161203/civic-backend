@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #16 | `fix/phone-change-needs-code` | A profile edit can no longer set a new phone number; only the code-verified change can |
 | #15 | `feat/v1-auth` | `/api/v1/auth` and `/api/v1/me` on async services; fixes: tokens after a reset, Google email linking, export timestamp |
 | #14 | `docs/readme` | README rewritten to match the code; CLAUDE.md rule 10 keeps it current |
 | #13 | `feat/v1-locations` | `/api/v1/locations` on an async service and repository; geocoding moved to `app/integrations`; legacy `/locations` became adapters |
