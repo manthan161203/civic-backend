@@ -37,8 +37,8 @@ def _sent_parts(fake_gemini):
         ("4f6767530002000000000000", "audio/ogg"),
         ("664c61430000002212001200", "audio/flac"),
         ("0000001c667479704d344120", "audio/mp4"),
-        ("1a45dfa39f4286810142f781", "audio/webm"),
-        ("fff15040213ffcde02004c61", "audio/aac"),
+        ("1a45dfa39f4286810142f781", "audio/webm"),  # pragma: allowlist secret
+        ("fff15040213ffcde02004c61", "audio/aac"),  # pragma: allowlist secret
     ],
 )
 async def test_audio_type_is_read_from_the_bytes(header_hex, mime_type):
