@@ -39,7 +39,7 @@ from datetime import datetime
 from typing import Optional, List
 
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from app.core.time import now_local
 from app.core.logger import get_logger
@@ -79,6 +79,7 @@ def find_nearest_worker(
     exclude_worker_ids: Optional[List[uuid.UUID]] = None,
     exclude_worker_id: Optional[uuid.UUID] = None,  # kept for backwards compat
     department: Optional[str] = None,
+    district_id: Optional[uuid.UUID] = None,
 ) -> Optional[object]:
     """Find the best available worker using a composite distance + workload score.
 
@@ -90,6 +91,9 @@ def find_nearest_worker(
         exclude_worker_ids:  List of worker UUIDs to skip (all prior rejecters).
         exclude_worker_id:   Single UUID to skip (backwards-compatible alias).
         department:          Preferred department (water/roads/etc.) for routing.
+        district_id:         Only consider workers in this district (through their ward,
+                             taluka or district). None keeps the whole state, for an issue
+                             that has no ward.
 
     Returns:
         User ORM object of the best worker, or None if no workers available.
@@ -112,6 +116,10 @@ def find_nearest_worker(
         )
         if excluded:
             base_query = base_query.filter(User.id.notin_(excluded))
+        if district_id is not None:
+            from app.core.deps import user_in_area
+
+            base_query = base_query.filter(user_in_area(district_id=district_id))
 
         all_candidates = base_query.all()
         if not all_candidates:
@@ -166,6 +174,30 @@ def find_nearest_worker(
         return None
 
 
+def find_issue_district_id(issue, db: Session) -> Optional[uuid.UUID]:
+    """The district an issue's ward belongs to, or None when the issue has no ward."""
+    if issue.ward_id is None:
+        return None
+    from app.models.location_model import Taluka, Ward
+
+    return db.scalar(
+        select(Taluka.district_id)
+        .join(Ward, Ward.taluka_id == Taluka.id)
+        .where(Ward.id == issue.ward_id)
+    )
+
+
+def rejected_worker_ids(issue) -> List[uuid.UUID]:
+    """The workers who rejected this issue, skipping malformed entries."""
+    rejected = []
+    for worker_id in issue.rejected_by_ids or []:
+        try:
+            rejected.append(uuid.UUID(str(worker_id)))
+        except ValueError:
+            logger.warning("Issue %s has a malformed rejected worker id", issue.id)
+    return rejected
+
+
 def auto_assign(issue, db: Session) -> bool:
     """Find the best worker and assign them to the issue.
 
@@ -183,12 +215,15 @@ def auto_assign(issue, db: Session) -> bool:
     Returns:
         True if a worker was found and assigned, False otherwise.
     """
+    # Stay inside the issue's district and skip anyone who already turned it down.
     worker = find_nearest_worker(
         issue.latitude,
         issue.longitude,
         issue.ward,
         db,
+        exclude_worker_ids=rejected_worker_ids(issue),
         department=getattr(issue, "department", None),
+        district_id=find_issue_district_id(issue, db),
     )
     if not worker:
         logger.warning(

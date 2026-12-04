@@ -102,6 +102,8 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   and `require_role_async(UserRole...)` under `/api/v1`.
 - **Scope:** `get_admin_scope_filter`, `apply_admin_scope` and `user_scope_filter` in
   `app/core/deps.py` limit admins to their district, taluka or ward. They fail closed with `DENY_ALL`.
+  `user_in_area` matches a user through their ward and taluka as well as their own columns, because
+  workers often have only a ward recorded; assigning or routing a worker always goes through it.
 - **Login paths:** phone OTP, password, Google, Aadhaar, worker invitation.
 - **Integrations** have a real backend and a `console` backend that logs instead of sending
   (`SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND`).

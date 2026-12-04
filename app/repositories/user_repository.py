@@ -7,6 +7,7 @@ from typing import Optional
 from sqlalchemy import select
 
 from app.constants.enums import UserRole
+from app.core.deps import user_scope_filter
 from app.models.user_model import User
 from app.repositories.base_repository import BaseRepository
 from app.utils.geo_math import BoundingBox
@@ -65,6 +66,13 @@ class UserRepository(BaseRepository[User]):
             select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True))
         )
         return rows.all()
+
+    async def is_inside_scope_of(self, user_id: uuid.UUID, admin: User) -> bool:
+        """Whether the user's recorded place lies inside the admin's jurisdiction."""
+        found_id = await self.session.scalar(
+            select(User.id).where(User.id == user_id, *user_scope_filter(admin))
+        )
+        return found_id is not None
 
     async def find_active_worker(self, user_id: uuid.UUID) -> Optional[User]:
         return await self.session.scalar(

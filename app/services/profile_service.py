@@ -69,6 +69,11 @@ async def update_profile(session: AsyncSession, user: User, request: UpdateProfi
         if await session.get(Ward, changes["ward_id"]) is None:
             raise ResourceNotFoundError("Ward", changes["ward_id"])
         user.ward_id = changes["ward_id"]
+    # The ward text of a worker routes new issues to them, so only an admin sets it.
+    if "ward" in changes and user.role != UserRole.CITIZEN and changes["ward"] != user.ward:
+        raise ForbiddenError(
+            "Your jurisdiction is assigned by an administrator and cannot be changed here"
+        )
     if "email" in changes:
         if await repository.is_email_taken(changes["email"], except_user_id=user.id):
             raise ConflictError("Email already in use by another account")

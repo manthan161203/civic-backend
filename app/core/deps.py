@@ -14,12 +14,13 @@ Usage in route functions:
     current_user: User = Depends(require_min_role("ward_admin")) # ward_admin or above
 """
 
+import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import false as sql_false, select
+from sqlalchemy import ColumnElement, false as sql_false, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -291,6 +292,38 @@ def apply_admin_scope(query, admin_user: User, model):
     return query
 
 
+def user_in_area(
+    *,
+    district_id: Optional[uuid.UUID] = None,
+    taluka_id: Optional[uuid.UUID] = None,
+    ward_id: Optional[uuid.UUID] = None,
+) -> ColumnElement[bool]:
+    """A condition matching users whose recorded place lies inside one area.
+
+    Workers often have only a ward recorded, so a taluka also matches through its
+    wards and a district through its talukas and their wards. With no area given
+    it matches nothing.
+    """
+    if ward_id is not None:
+        return User.ward_id == ward_id
+    if taluka_id is not None:
+        taluka_ward_ids = select(Ward.id).where(Ward.taluka_id == taluka_id).scalar_subquery()
+        return or_(User.taluka_id == taluka_id, User.ward_id.in_(taluka_ward_ids))
+    if district_id is not None:
+        district_taluka_ids = (
+            select(Taluka.id).where(Taluka.district_id == district_id).scalar_subquery()
+        )
+        district_ward_ids = (
+            select(Ward.id).where(Ward.taluka_id.in_(district_taluka_ids)).scalar_subquery()
+        )
+        return or_(
+            User.district_id == district_id,
+            User.taluka_id.in_(district_taluka_ids),
+            User.ward_id.in_(district_ward_ids),
+        )
+    return sql_false()
+
+
 def user_scope_filter(admin_user: User) -> list:
     """Build SQLAlchemy filter conditions for User queries based on admin scope.
 
@@ -305,11 +338,11 @@ def user_scope_filter(admin_user: User) -> list:
     if admin_user.role == "admin":
         return []
     if admin_user.role == "district_admin" and admin_user.district_id:
-        return [User.district_id == admin_user.district_id]
+        return [user_in_area(district_id=admin_user.district_id)]
     if admin_user.role == "taluka_admin" and admin_user.taluka_id:
-        return [User.taluka_id == admin_user.taluka_id]
+        return [user_in_area(taluka_id=admin_user.taluka_id)]
     if admin_user.role == "ward_admin" and admin_user.ward_id:
-        return [User.ward_id == admin_user.ward_id]
+        return [user_in_area(ward_id=admin_user.ward_id)]
     if admin_user.role in ("district_admin", "taluka_admin", "ward_admin"):
         logger.error(
             "Admin %s has role %s but no scope assigned — denying all scoped access",
