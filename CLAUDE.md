@@ -152,7 +152,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   selects alike), issue reads (`issue_query_service`), issue writes (`issue_command_service`; it calls
   auto-assignment, notifications and rewards through `session.run_sync` until those domains move), ward health (`ward_health_service`, also
   used by the public leaderboard), issue comments (`comment_service`; `can_read_internal_comments` in
-  `issue_access_service`), upvotes, bookmarks and flags (`vote_service`, `bookmark_service`, `flag_service`) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
+  `issue_access_service`), upvotes, bookmarks and flags (`vote_service`, `bookmark_service`, `flag_service`), disputes,
+  surveys and custom issue types (`dispute_service`, `survey_service`, `custom_issue_type_service`) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
   bcrypt and the storage and Google clients are blocking). A sync service owned by a domain that
