@@ -249,9 +249,12 @@ Each PR contains:
       query, one Nominatim call a second across every worker (a Redis slot, or a per-process
       lock without Redis; 503 after 5 s), failures never cached; the centroid lookup uses the
       same path (B27, backend half)
-- [ ] issue comments and feedback, in two PRs:
-  - [ ] comments, votes, flags, bookmarks; `user_bookmarked` on issues (B15, B16, B17, B22);
-        any citizen who can read an issue reads and posts public comments
+- [ ] issue comments and feedback, in three PRs:
+  - [x] comments on `/api/v1/issues/{id}/comments` (`comment_service`, `CommentRepository`): any
+        citizen who can read an issue reads and posts public comments; internal notes are staff
+        only and the count matches what the reader sees; deleted issues are 404; the author or an
+        in-scope admin deletes; replies at most 5 deep; the legacy routes are adapters (B15)
+  - [ ] votes, flags, bookmarks; `user_bookmarked` on issues (B16, B17, B22)
   - [ ] disputes, surveys, custom types (B18, B19, B20)
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,

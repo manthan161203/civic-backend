@@ -151,7 +151,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   `restrict_to_readable_issues` in `app/services/issue_access_service.py`, for sync queries and async
   selects alike), issue reads (`issue_query_service`), issue writes (`issue_command_service`; it calls
   auto-assignment, notifications and rewards through `session.run_sync` until those domains move), ward health (`ward_health_service`, also
-  used by the public leaderboard) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
+  used by the public leaderboard), issue comments (`comment_service`; `can_read_internal_comments` in
+  `issue_access_service`) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
   bcrypt and the storage and Google clients are blocking). A sync service owned by a domain that
