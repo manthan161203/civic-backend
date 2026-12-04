@@ -141,6 +141,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #32 | `refactor/gemini-client` | One Gemini client (async, retries, structured output, monthly budget, cost ledger); photo AI moved off the shut-down `gemini-2.5-flash` |
 | #31 | `perf/indexes-and-bounds` | Indexes for the hot reads and trigram search; nearby returns the 200 closest; SLA lists capped; unique place keys |
 | #30 | `feat/idempotency-keys` | `Idempotency-Key` honoured on `/api/v1` writes: a retried request gets the first response instead of running twice |
 | #29 | `feat/redis-limits-cache` | Rate limits in Redis, shared by every worker and keyed by user; ward health and the public leaderboard cached for 60 s |
