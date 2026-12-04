@@ -14,7 +14,7 @@ from uuid import UUID
 from datetime import datetime
 
 from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.auth_schemas import UserResponse
 
@@ -165,13 +165,15 @@ class CreateGeofenceRequest(BaseModel):
     taluka_id: Optional[UUID] = Field(None, description="Owning taluka (super-admin only)")
     district_id: Optional[UUID] = Field(None, description="Owning district (super-admin only)")
 
-    @validator("name")
+    @field_validator("name")
+    @classmethod
     def name_not_blank(cls, v):
         if not v or not v.strip():
             raise ValueError("name cannot be empty or whitespace")
         return v.strip()
 
-    @validator("radius_km")
+    @field_validator("radius_km")
+    @classmethod
     def radius_valid(cls, v):
         # Enforce practical limits (100m minimum, 100km maximum)
         if v < 0.1:
@@ -197,13 +199,15 @@ class UpdateGeofenceRequest(BaseModel):
         description=f"Radius in km (0.1 to {MAX_GEOFENCE_RADIUS_KM:g})",
     )
 
-    @validator("name")
+    @field_validator("name")
+    @classmethod
     def name_not_blank(cls, v):
         if v is not None and (not v or not v.strip()):
             raise ValueError("name cannot be empty or whitespace")
         return v.strip() if v else None
 
-    @validator("radius_km")
+    @field_validator("radius_km")
+    @classmethod
     def radius_valid(cls, v):
         if v is not None:
             if v < 0.1:
@@ -231,8 +235,7 @@ class GeofenceResponse(BaseModel):
     taluka_id: Optional[UUID] = Field(None, description="Owning taluka, if any")
     district_id: Optional[UUID] = Field(None, description="Owning district, if any")
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class GeofenceListResponse(BaseModel):

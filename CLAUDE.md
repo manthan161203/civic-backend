@@ -230,6 +230,8 @@ Markdown docs are named in UPPER-KEBAB-CASE (`docs/PRODUCTION-READINESS.md`, `RU
 - Helpers in `tests/conftest.py`: `make_user`, `auth_header`, `hierarchy`, and role fixtures
   (`citizen`, `worker`, `ward_admin`, `other_ward_admin`, `taluka_admin`, `super_admin`).
 - A test that returns a value instead of asserting is an error (`pytest.ini`).
+- A `DeprecationWarning` raised from `app` or `tests` is an error (`pytest.ini`): replace the
+  deprecated API when it appears.
 - Every security or bug fix ships with a test that fails before the fix and passes after it.
 - Test names: `test_<subject>_<expected outcome>_<condition>`, e.g.
   `test_issue_timeline_returns_403_for_out_of_scope_admin`.
