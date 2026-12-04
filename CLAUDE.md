@@ -152,7 +152,7 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   selects alike), issue reads (`issue_query_service`), issue writes (`issue_command_service`; it calls
   auto-assignment, notifications and rewards through `session.run_sync` until those domains move), ward health (`ward_health_service`, also
   used by the public leaderboard), issue comments (`comment_service`; `can_read_internal_comments` in
-  `issue_access_service`) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
+  `issue_access_service`), upvotes, bookmarks and flags (`vote_service`, `bookmark_service`, `flag_service`) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
   bcrypt and the storage and Google clients are blocking). A sync service owned by a domain that
@@ -238,6 +238,8 @@ Markdown docs are named in UPPER-KEBAB-CASE (`docs/PRODUCTION-READINESS.md`, `RU
 
 - Tests run against a real throwaway Postgres (`testdb` service, `tmpfs`), never the dev database.
   The suite refuses any database whose name does not contain "test".
+- The suite blanks `GEMINI_API_KEY` unless `RUN_LIVE_AI_TESTS=1` (`tests/conftest.py`), so a real
+  key in `.env` is never spent by ordinary tests; AI tests fake the client.
 - Schema comes from `Base.metadata.create_all`; each test runs inside a SAVEPOINT that is rolled back.
 - Async code is tested with `async_session` / `async_client` from `tests/support/async_db.py`
   (`pytest_plugins = ["tests.support.async_db"]`), rolled back like `db`.

@@ -79,7 +79,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments), `chat`, `ai`. The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks and flags), `chat`, `ai`. The full list and order is in
 [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
@@ -145,6 +145,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #38 | `feat/v1-issue-votes-bookmarks-flags` | Upvotes, bookmarks and flags on `/api/v1`; `user_bookmarked` on issues; fixes: bookmark race 500, repeated and misattributed flags, upvotes on deleted issues, escalation alerting only the state admin, comment notifications that never sent |
 | #37 | `feat/v1-issue-comments` | Issue comments on `/api/v1`; fixes: citizens could not read comments on issues they can see, internal notes counted for citizens, comments on deleted issues, scoped admins could not delete |
 | #36 | `fix/local-tls-interception` | `EXTRA_CA_BUNDLE_PATH` lets a development machine behind a TLS-inspecting firewall reach Nominatim; refused in production |
 | #35 | `feat/v1-geocoding` | `/api/v1/locations/geocode` and `/reverse-geocode`: cached 30 days, one Nominatim call a second across workers, failures never cached |

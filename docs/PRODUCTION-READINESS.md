@@ -254,7 +254,15 @@ Each PR contains:
         citizen who can read an issue reads and posts public comments; internal notes are staff
         only and the count matches what the reader sees; deleted issues are 404; the author or an
         in-scope admin deletes; replies at most 5 deep; the legacy routes are adapters (B15)
-  - [ ] votes, flags, bookmarks; `user_bookmarked` on issues (B16, B17, B22)
+  - [x] upvotes, bookmarks and flags on `/api/v1/issues/{id}/upvote`, `/bookmark` (PUT and
+        DELETE, answering with the state) and `/flags` (`vote_service`, `bookmark_service`,
+        `flag_service`): votes and bookmarks are `INSERT … ON CONFLICT`, the counter moves in
+        SQL, one conditional UPDATE escalates at 10 upvotes and alerts the admins over the
+        issue's ward (not only the state admin), no votes on deleted issues; `user_bookmarked`
+        on every issue response; a reader flags each issue or comment once (409), a comment
+        flag must name a comment of that issue the reader can see and always stores its issue
+        (M5 backfills, removes duplicates, adds the unique partial indexes); legacy routes are
+        adapters (B16, B17, B22)
   - [ ] disputes, surveys, custom types (B18, B19, B20)
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
