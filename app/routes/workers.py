@@ -445,7 +445,7 @@ def reject_task(
             )
 
         # Try to re-assign — exclude ALL workers who have previously rejected this issue
-        from app.services.geo_service import find_nearest_worker
+        from app.services.geo_service import find_issue_district_id, find_nearest_worker
         import uuid as _uuid
 
         excluded_ids = [_uuid.UUID(wid) for wid in prior_rejected_ids if _is_valid_uuid(wid)]
@@ -455,6 +455,7 @@ def reject_task(
             issue.ward,
             db,
             exclude_worker_ids=excluded_ids,
+            district_id=find_issue_district_id(issue, db),
         )
         if next_worker:
             issue.assigned_worker_id = next_worker.id

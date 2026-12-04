@@ -1548,6 +1548,16 @@ async def create_worker(
         elif current_user.role == "district_admin":
             district_id = current_user.district_id
 
+        # The ward decides the worker's taluka and district below, so it must lie inside the
+        # caller's own area; a taluka admin could otherwise create a worker in another taluka.
+        _assert_scope_within_caller(
+            current_user,
+            ward_id=ward_id,
+            taluka_id=taluka_id if current_user.role == "district_admin" else None,
+            district_id=None,
+            db=db,
+        )
+
         # Auto-populate taluka_id and district_id from ward hierarchy
         if ward_id:
             from app.models.location_model import Ward
@@ -1700,6 +1710,9 @@ def update_worker(
         if body.ward is not None:
             worker.ward = body.ward
         if body.ward_id is not None:
+            _assert_scope_within_caller(
+                current_user, ward_id=body.ward_id, taluka_id=None, district_id=None, db=db
+            )
             worker.ward_id = body.ward_id
             # Auto-populate taluka_id and district_id from ward hierarchy
             from app.models.location_model import Ward, Taluka

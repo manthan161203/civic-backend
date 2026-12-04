@@ -549,9 +549,13 @@ async def update_issue(
             issue.resolution_notes = request.resolution_notes
 
     if is_admin and request.assigned_worker_id is not None:
-        # Any user id used to be accepted, a citizen's included.
-        if await UserRepository(session).find_active_worker(request.assigned_worker_id) is None:
+        # Any user id used to be accepted, a citizen's included, and then any worker in the
+        # state: a ward admin could hand an issue to a worker in another district.
+        user_repository = UserRepository(session)
+        if await user_repository.find_active_worker(request.assigned_worker_id) is None:
             raise ValidationError("assigned_worker_id", "is not an active worker")
+        if not await user_repository.is_inside_scope_of(request.assigned_worker_id, user):
+            raise AuthorizationError("assign", "a worker outside your area")
         issue.assigned_worker_id = request.assigned_worker_id
         _set_status(issue, IssueStatus.ASSIGNED)
 

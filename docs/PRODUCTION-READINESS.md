@@ -205,7 +205,7 @@ Each PR contains:
   - [x] OTP attempt race and parallel sends (B1, B2)
   - [x] privacy and conflicts: worker phone (B3), rating an open issue (B6), 409 on duplicates
         (B7), dispose the async engine
-  - [ ] worker assignment scope, with a migration that fills workers' taluka and district from
+  - [x] worker assignment scope, with a migration that fills workers' taluka and district from
         their ward (B4)
   - [ ] issue write races: row locks, atomic photo append, reclaim job skips locked rows, side
         effects in a savepoint (B5, B12)
