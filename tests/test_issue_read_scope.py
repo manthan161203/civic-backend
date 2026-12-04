@@ -40,52 +40,6 @@ def out_of_scope_issue(db, hierarchy, citizen):
     return _issue(db, ward=hierarchy["other_ward"], reporter=citizen, desc="secret other ward")
 
 
-class TestSingleIssueRead:
-    def test_issue_read_returns_404_for_out_of_scope_admin(
-        self, client, ward_admin, out_of_scope_issue
-    ):
-        response = client.get(f"/issues/{out_of_scope_issue.id}", headers=auth_header(ward_admin))
-        assert response.status_code == 404
-
-    def test_issue_read_returns_200_for_citizen_on_any_issue(
-        self, client, db, other_citizen, out_of_scope_issue
-    ):
-        response = client.get(
-            f"/issues/{out_of_scope_issue.id}", headers=auth_header(other_citizen)
-        )
-        assert response.status_code == 200
-
-
-class TestTimeline:
-    def test_issue_timeline_returns_404_for_out_of_scope_admin(
-        self, client, ward_admin, out_of_scope_issue
-    ):
-        response = client.get(
-            f"/issues/{out_of_scope_issue.id}/timeline", headers=auth_header(ward_admin)
-        )
-        assert response.status_code == 404
-
-    def test_issue_timeline_returns_403_for_unassigned_worker(
-        self, client, worker, out_of_scope_issue
-    ):
-        response = client.get(
-            f"/issues/{out_of_scope_issue.id}/timeline", headers=auth_header(worker)
-        )
-        assert response.status_code == 403
-
-    def test_issue_timeline_returns_404_for_deleted_issue(self, client, db, hierarchy, citizen):
-        deleted = _issue(db, ward=hierarchy["ward"], reporter=citizen, is_deleted=True)
-        response = client.get(f"/issues/{deleted.id}/timeline", headers=auth_header(citizen))
-        assert response.status_code == 404
-
-    def test_issue_timeline_returns_200_for_in_scope_admin(
-        self, client, db, hierarchy, citizen, ward_admin
-    ):
-        issue = _issue(db, ward=hierarchy["ward"], reporter=citizen)
-        response = client.get(f"/issues/{issue.id}/timeline", headers=auth_header(ward_admin))
-        assert response.status_code == 200
-
-
 class TestDisputes:
     def test_issue_disputes_returns_404_for_out_of_scope_admin(
         self, client, ward_admin, out_of_scope_issue

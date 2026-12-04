@@ -136,7 +136,10 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   `{items, total, page, size}` in `data`. One global handler renders every `CivicException`.
 - **One implementation per concept:** leaderboard, ward health, SLA thresholds, scoped issue ids,
   photo validation and issue listing each live in exactly one service. `sync.py` calls the same
-  services as the online endpoints.
+  services as the online endpoints. Done so far: issue visibility (`restrict_to_listable_issues` /
+  `restrict_to_readable_issues` in `app/services/issue_access.py`, for sync queries and async
+  selects alike), issue reads (`issue_query_service`), ward health (`ward_health_service`, also
+  used by the public leaderboard) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
   bcrypt and the storage and Google clients are blocking). A sync service owned by a domain that

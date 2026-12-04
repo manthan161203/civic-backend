@@ -473,3 +473,73 @@ class IssueAdminListResponse(IssueListResponse):
     """
 
     items: List[IssueAdminResponse]
+
+
+class IssueTimelineEvent(BaseModel):
+    """One step in an issue's history, derived from its timestamps."""
+
+    event: str
+    label: str
+    at: Optional[datetime] = None
+
+
+class WardHealthResponse(BaseModel):
+    """The ward health score (``app/services/ward_health_service.py``) and its parts."""
+
+    ward: str
+    window_days: int
+    score: float
+    resolution_rate: float
+    speed_score: float
+    rating_score: float
+    total_issues: int
+    open_issues: int
+    resolved_issues: int
+    avg_resolution_hours: Optional[float] = None
+    avg_citizen_rating: Optional[float] = None
+
+
+class SlaIssueSummary(BaseModel):
+    id: UUID
+    id_short: str
+    issue_type: str
+    priority: str
+    status: str
+    ward: Optional[str] = None
+    created_at: datetime
+    sla_hours: int
+    hours_remaining: float
+    is_escalated: bool
+    escalated_at: Optional[datetime] = None
+
+
+class SlaCompliance(BaseModel):
+    total: int
+    compliant: int
+    violated: int
+    compliance_rate: float
+
+
+class SlaDashboardResponse(BaseModel):
+    """Open issues past or near their SLA, within the admin's scope."""
+
+    escalated_count: int
+    escalated_issues: List[SlaIssueSummary]
+    at_risk_count: int
+    at_risk_issues: List[SlaIssueSummary]
+    compliance_by_priority: dict[str, SlaCompliance]
+    updated_at: datetime
+
+
+class IssueSlaResponse(BaseModel):
+    issue_id: UUID
+    priority: str
+    status: str
+    created_at: datetime
+    sla_hours: int
+    time_elapsed_hours: float
+    time_remaining_hours: float
+    sla_breach: bool
+    is_escalated: bool
+    escalated_at: Optional[datetime] = None
+    escalation_reason: str

@@ -77,3 +77,54 @@ async def make_async_user(
     async_session.add(user)
     await async_session.flush()
     return user
+
+
+@pytest_asyncio.fixture
+async def async_hierarchy(async_session: AsyncSession) -> dict:
+    """The async twin of ``hierarchy``: two wards in two talukas of two districts."""
+    from app.models.location import District, Taluka, Ward
+
+    district = District(id=uuid.uuid4(), name="Test District", state_name="Gujarat")
+    other_district = District(id=uuid.uuid4(), name="Other District", state_name="Gujarat")
+    async_session.add_all([district, other_district])
+    await async_session.flush()
+    taluka = Taluka(id=uuid.uuid4(), name="Test Taluka", district_id=district.id)
+    other_taluka = Taluka(id=uuid.uuid4(), name="Other Taluka", district_id=other_district.id)
+    async_session.add_all([taluka, other_taluka])
+    await async_session.flush()
+    ward = Ward(id=uuid.uuid4(), name="Test Ward", ward_number=1, taluka_id=taluka.id)
+    other_ward = Ward(id=uuid.uuid4(), name="Other Ward", ward_number=2, taluka_id=other_taluka.id)
+    async_session.add_all([ward, other_ward])
+    await async_session.flush()
+    return {
+        "district": district,
+        "other_district": other_district,
+        "taluka": taluka,
+        "other_taluka": other_taluka,
+        "ward": ward,
+        "other_ward": other_ward,
+    }
+
+
+async def make_async_issue(async_session: AsyncSession, reporter: User, **fields):
+    """A flushed issue reported by ``reporter``; ``fields`` override the defaults."""
+    from app.models.issue import Issue
+
+    defaults = dict(
+        id=uuid.uuid4(),
+        reporter_id=reporter.id,
+        issue_type="pothole",
+        description="test issue",
+        latitude=22.3,
+        longitude=71.2,
+        status="open",
+        priority="medium",
+        severity="medium",
+        before_photos=[],
+        after_photos=[],
+    )
+    defaults.update(fields)
+    issue = Issue(**defaults)
+    async_session.add(issue)
+    await async_session.flush()
+    return issue

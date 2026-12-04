@@ -19,29 +19,7 @@ import uuid
 import pytest
 
 from app.models.announcement import Announcement
-from app.models.issue import Issue
 from tests.conftest import auth_header, make_user
-
-
-def _issue(db, *, ward, reporter, desc, status="open", assigned_worker=None):
-    issue = Issue(
-        id=uuid.uuid4(),
-        reporter_id=reporter.id,
-        issue_type="pothole",
-        description=desc,
-        latitude=22.3,
-        longitude=71.2,
-        status=status,
-        ward_id=ward.id,
-        assigned_worker_id=assigned_worker.id if assigned_worker else None,
-    )
-    db.add(issue)
-    db.flush()
-    return issue
-
-
-def _descriptions(payload):
-    return {item["description"] for item in payload["items"]}
 
 
 class TestAnnouncementsList:
@@ -67,64 +45,9 @@ class TestAnnouncementsList:
         assert [item["title"] for item in response.json()["items"]] == ["Monsoon drive"]
 
 
-class TestIssueSearch:
-    def test_issue_search_returns_200_and_only_own_issues_for_citizen(
-        self, client, db, hierarchy, citizen, other_citizen
-    ):
-        _issue(db, ward=hierarchy["ward"], reporter=citizen, desc="mine: blocked drain")
-        _issue(db, ward=hierarchy["ward"], reporter=other_citizen, desc="theirs: blocked drain")
-
-        response = client.get("/issues/search", params={"q": "drain"}, headers=auth_header(citizen))
-
-        assert response.status_code == 200
-        assert _descriptions(response.json()) == {"mine: blocked drain"}
-
-    def test_issue_search_excludes_other_wards_for_ward_admin(
-        self, client, db, hierarchy, citizen, ward_admin
-    ):
-        _issue(db, ward=hierarchy["ward"], reporter=citizen, desc="in scope drain")
-        _issue(db, ward=hierarchy["other_ward"], reporter=citizen, desc="out of scope drain")
-
-        response = client.get(
-            "/issues/search", params={"q": "drain"}, headers=auth_header(ward_admin)
-        )
-
-        assert response.status_code == 200
-        assert _descriptions(response.json()) == {"in scope drain"}
-
-    def test_issue_search_returns_nothing_for_ward_admin_without_a_ward(
-        self, client, db, hierarchy, citizen
-    ):
-        """Scope fails closed: an admin whose ward was never set sees nothing, not everything."""
-        unscoped_admin = make_user(db, "ward_admin")
-        _issue(db, ward=hierarchy["ward"], reporter=citizen, desc="any drain")
-
-        response = client.get(
-            "/issues/search", params={"q": "drain"}, headers=auth_header(unscoped_admin)
-        )
-
-        assert response.status_code == 200
-        assert response.json()["items"] == []
-
-    def test_issue_search_sees_every_ward_for_super_admin(
-        self, client, db, hierarchy, citizen, super_admin
-    ):
-        _issue(db, ward=hierarchy["ward"], reporter=citizen, desc="first drain")
-        _issue(db, ward=hierarchy["other_ward"], reporter=citizen, desc="second drain")
-
-        response = client.get(
-            "/issues/search", params={"q": "drain"}, headers=auth_header(super_admin)
-        )
-
-        assert response.status_code == 200
-        assert _descriptions(response.json()) == {"first drain", "second drain"}
-
-
 @pytest.mark.parametrize(
     ("path", "params", "role"),
     [
-        ("/issues", {}, "citizen"),
-        ("/issues/search", {"q": "drain"}, "citizen"),
         ("/public/issues/map", {}, None),
         ("/admin/issues/export", {}, "admin"),
         ("/workers/tasks/history", {}, "worker"),

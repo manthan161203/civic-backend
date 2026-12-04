@@ -114,8 +114,11 @@ Each PR contains:
 
 - [x] locations (geocoding moves to `app/integrations/geocoding`)
 - [x] auth and `/me` (`auth_service`, `token_service`, `profile_service`; `/api/v1/auth`, `/api/v1/me`)
-- [ ] issues core: create, list, get, patch, photos, timeline, search, nearby, SLA, and ward health
-      (one formula, not the two that exist today)
+- [ ] issues core, in two PRs:
+  - [x] reads: list, following, get, timeline, search, nearby, SLA dashboard and per-issue SLA, and
+        ward health (one formula, shared with the public leaderboard). Fixed on the way: the issue
+        list and both SLA views ignored admin scope, and the priority filter could not select urgent
+  - [ ] writes: create, patch, photos, reopen
 - [ ] issue comments and feedback: votes, flags, disputes, surveys, bookmarks, custom types
 - [ ] workers and worker tasks: status and availability merged, shifts, location, complaints
 - [ ] notifications, announcements, rewards (one leaderboard implementation instead of three)
