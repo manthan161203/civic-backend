@@ -210,7 +210,7 @@ Each PR contains:
   - [x] issue write races: row locks, photo append under the lock, reclaim job skips locked rows,
         side effects cannot break a saved report, daily limit locked and counted from local
         midnight (B5, B12)
-  - [ ] database timeouts, pool size per process, graceful shutdown, jobs runner (B11)
+  - [x] database timeouts, pool size per process, graceful shutdown, jobs runner (B11)
   - [ ] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G)
 - [ ] Many concurrent users:
   - [ ] outbox table drained by the jobs process for push, SMS, email and post-upload AI (B8, B13)

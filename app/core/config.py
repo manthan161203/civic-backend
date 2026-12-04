@@ -107,6 +107,12 @@ class Settings(BaseSettings):
 
         DATABASE_URL:               PostgreSQL connection URL.
         DB_POOL_SIZE / DB_MAX_OVERFLOW: Connection pool size per engine, per process.
+        DB_STATEMENT_TIMEOUT_MS:    Postgres cancels any statement running longer (the jobs
+                                    process sets a longer one).
+        DB_LOCK_TIMEOUT_MS:         How long a statement waits for a row lock before giving up.
+        DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: Postgres ends a session left idle inside an open
+                                    transaction, which would otherwise hold its locks.
+        DB_CONNECT_TIMEOUT_SECONDS: How long opening a new database connection may take.
         SECRET_KEY:                 Secret key for JWT signing (keep this private).
         ALGORITHM:                  JWT signing algorithm (default: ``HS256``).
         ACCESS_TOKEN_EXPIRE_MINUTES: Access token lifetime in minutes.
@@ -158,6 +164,12 @@ class Settings(BaseSettings):
     # of this size while both exist (until the async move finishes in P6).
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 2
+    # Without these a slow query or a forgotten open transaction held its connection and
+    # row locks indefinitely; one stuck request could starve the whole pool.
+    DB_STATEMENT_TIMEOUT_MS: int = 15_000
+    DB_LOCK_TIMEOUT_MS: int = 5_000
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = 30_000
+    DB_CONNECT_TIMEOUT_SECONDS: int = 10
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60

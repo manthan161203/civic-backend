@@ -17,6 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
 from app.core.config import settings
+from app.core.database import build_timeout_settings
 from app.core.logger import get_logger
 
 logger = get_logger("database")
@@ -70,7 +71,10 @@ engine = create_engine(
     echo=False,
     connect_args={
         "application_name": "civic_app",
-        "connect_timeout": 10,  # Increased connection timeout
+        "connect_timeout": settings.DB_CONNECT_TIMEOUT_SECONDS,
+        "options": " ".join(
+            f"-c {name}={value}" for name, value in build_timeout_settings().items()
+        ),
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,  # Send keepalive every 10 seconds

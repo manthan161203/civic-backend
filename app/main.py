@@ -98,11 +98,13 @@ class RequestSizeLimitMiddleware:
 
 
 from app.core.config import settings, validate_settings
-from app.core.exceptions import CivicException
+from sqlalchemy.exc import DBAPIError
+
+from app.core.exceptions import CivicException, ConflictError, ServiceUnavailableError
 from app.core.logger import get_logger
 from app.core.rate_limit import limiter
 from app.core.request_context import set_request_id
-from app.core.database import async_engine
+from app.core.database import LOCK_NOT_AVAILABLE_SQLSTATE, async_engine
 from app.database import SessionLocal, check_db_connection, dispose_pool
 from app.routes import (
     admin,
@@ -227,6 +229,28 @@ async def civic_exception_handler(request: Request, exc: CivicException):
         status_code=exc.status_code,
         content={"detail": exc.message, **exc.to_dict()},
     )
+
+
+QUERY_CANCELED_SQLSTATE = "57014"
+
+
+async def database_error_handler(request: Request, exc: DBAPIError):
+    """A database timeout is the server being busy, not broken: tell the client to retry.
+
+    ``statement_timeout`` cancels a slow statement (503) and ``lock_timeout`` gives up
+    waiting for a row another request holds (409). Every other database error is a bug
+    and still becomes a 500.
+    """
+    sqlstate = getattr(exc.orig, "sqlstate", None)
+    if sqlstate == QUERY_CANCELED_SQLSTATE:
+        return await civic_exception_handler(
+            request, ServiceUnavailableError("The server is busy. Try again in a moment.")
+        )
+    if sqlstate == LOCK_NOT_AVAILABLE_SQLSTATE:
+        return await civic_exception_handler(
+            request, ConflictError("Someone else is changing this right now. Try again.")
+        )
+    raise exc
 
 
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
@@ -414,6 +438,7 @@ def create_app() -> FastAPI:
     # pairing below is what guarantees the type at runtime.
     app.add_exception_handler(RateLimitExceeded, rate_limit_handler)  # type: ignore[arg-type]
     app.add_exception_handler(CivicException, civic_exception_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(DBAPIError, database_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
 

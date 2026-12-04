@@ -47,6 +47,15 @@ def build_async_database_url(database_url: str) -> str:
     return urlunsplit((scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
+def build_timeout_settings() -> dict[str, str]:
+    """Postgres session settings every app connection gets, in milliseconds."""
+    return {
+        "statement_timeout": str(settings.DB_STATEMENT_TIMEOUT_MS),
+        "lock_timeout": str(settings.DB_LOCK_TIMEOUT_MS),
+        "idle_in_transaction_session_timeout": str(settings.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS),
+    }
+
+
 async_engine = create_async_engine(
     build_async_database_url(settings.DATABASE_URL),
     pool_size=settings.DB_POOL_SIZE,
@@ -54,7 +63,10 @@ async_engine = create_async_engine(
     pool_pre_ping=True,
     pool_recycle=300,
     pool_timeout=15,
-    connect_args={"server_settings": {"application_name": "civic_app_async"}},
+    connect_args={
+        "server_settings": {"application_name": "civic_app_async", **build_timeout_settings()},
+        "timeout": settings.DB_CONNECT_TIMEOUT_SECONDS,
+    },
 )
 
 AsyncSessionLocal = async_sessionmaker(async_engine, expire_on_commit=False, autoflush=False)

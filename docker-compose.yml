@@ -118,6 +118,9 @@ services:
       --timeout-keep-alive 30
       --proxy-headers
       --forwarded-allow-ips ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+      --timeout-graceful-shutdown 20
+    # Requests in flight get 20 s to finish after SIGTERM (uvicorn), inside compose's 30 s.
+    stop_grace_period: 30s
     depends_on:
       db:
         condition: service_healthy
@@ -145,10 +148,14 @@ services:
     environment:
       <<: *api-env
       RUN_BACKGROUND_JOBS: "true"
+      # Maintenance passes scan many rows; give them longer than an API request gets.
+      DB_STATEMENT_TIMEOUT_MS: "120000"
     volumes:
       - uploads_data:/app/uploads
       - ./credentials:/app/credentials:ro
     command: ["python", "-m", "app.jobs"]
+    # A cycle in progress finishes before the process exits.
+    stop_grace_period: 120s
     depends_on:
       db:
         condition: service_healthy
