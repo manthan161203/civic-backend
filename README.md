@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #24 | `fix/issue-write-races` | Issue writes take a row lock (409 on timeout); parallel photos all kept; reclaim skips locked rows; side effects cannot fail a saved report; daily limit locked, from local midnight |
 | #23 | `fix/worker-assignment-scope` | Workers are assigned, routed and created only inside the admin's or issue's area; migration fills workers' taluka and district from their ward |
 | #22 | `fix/issue-privacy-and-conflicts` | A nameless worker's phone no longer shows on issues; ratings wait for a resolved issue; raced duplicates return 409 |
 | #21 | `fix/otp-attempt-race` | A stale wrong OTP guess can no longer revive a used code; parallel sends give one code |
