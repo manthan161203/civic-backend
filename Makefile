@@ -9,7 +9,7 @@ APP := app.main:app
 IMAGE := civic-backend:local
 LOW_PRIORITY := nice -n 19 ionice -c3
 RUN := uv run --frozen
-# Accepted pip-audit findings. Each needs a reason in docs/production-readiness.md
+# Accepted pip-audit findings. Each needs a reason in docs/PRODUCTION-READINESS.md
 # ("Accepted dependency findings") and leaves this list as soon as a fix can be installed.
 ACCEPTED_VULNERABILITIES := PYSEC-2026-1325 PYSEC-2026-4298
 AUDIT_REQUIREMENTS_FILE := $(shell mktemp -u /tmp/civic-backend-audit-XXXXXX.txt)

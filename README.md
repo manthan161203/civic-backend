@@ -77,7 +77,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   working. They are removed in roadmap P6.
 
 Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues`. The full list and order is in
-[docs/production-readiness.md](docs/production-readiness.md) (P4).
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
 
@@ -111,11 +111,12 @@ Never expose a server running `GOOGLE_AUTH_BACKEND=console` (it accepts any Goog
 ## Status and recent changes
 
 The production-readiness roadmap (P1 tooling → P6 cutover) and its checklist live in
-[docs/production-readiness.md](docs/production-readiness.md). Every branch adds one line here when
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). Every branch adds one line here when
 it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #19 | `chore/node24-ci-roadmap` | CI actions on their Node 24 releases with Dependabot; docs renamed to UPPER-KEBAB-CASE; roadmap v2 recorded |
 | #18 | `feat/v1-issues-writes` | Issue writes on `/api/v1`; fixes: resolved_at never set by PATCH, any user assignable as worker, out-of-scope reopen, deleted duplicates |
 | #17 | `feat/v1-issues-reads` | Issue reads on `/api/v1`; ward health as one formula; fixes: issue list and SLA views ignored admin scope, urgent filter |
 | #16 | `fix/phone-change-needs-code` | A profile edit can no longer set a new phone number; only the code-verified change can |

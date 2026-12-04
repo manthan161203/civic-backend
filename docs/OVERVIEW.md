@@ -11,7 +11,7 @@ Your Civic project now has a comprehensive, production-ready architecture with c
 ### **🚀 START HERE** → `README.md` in the repository root
 Your navigation hub for all documentation and guides. Start here!
 
-### **📌 Quick Reference** → [QUICK_REFERENCE.md](QUICK_REFERENCE.md)  
+### **📌 Quick Reference** → [QUICK-REFERENCE.md](QUICK-REFERENCE.md)  
 One-page cheat sheet. Print it or bookmark it.
 
 ### **📄 Core Documentation** (Read in Order)
@@ -107,7 +107,7 @@ One-page cheat sheet. Print it or bookmark it.
 4. Test everything
 
 ### Step 4: Reference (ongoing)
-1. Bookmark [QUICK_REFERENCE.md](QUICK_REFERENCE.md)
+1. Bookmark [QUICK-REFERENCE.md](QUICK-REFERENCE.md)
 3. Check code comments (JSDoc on all functions)
 
 ---
@@ -171,7 +171,7 @@ import { useLoading, useErrorNotification } from '@/store/uiStore';
 
 | Document | Length | Content | Best For |
 |----------|--------|---------|----------|
-| QUICK_REFERENCE.md | 1 page | Cheat sheet | Quick lookup |
+| QUICK-REFERENCE.md | 1 page | Cheat sheet | Quick lookup |
 | README_IMPROVEMENTS.md | 2 pages | Executive summary | Managers |
 | the repository `README.md` | 10 pages | Technical details | Engineers & architects |
 | `admin/INTEGRATION_GUIDE.md` | 5 pages | Implementation guide | Frontend developers |
@@ -238,7 +238,7 @@ import { useLoading, useErrorNotification } from '@/store/uiStore';
 ## 💡 Pro Tips
 
 ### Tip 1: Bookmark These
-- [QUICK_REFERENCE.md](QUICK_REFERENCE.md) - Your cheat sheet
+- [QUICK-REFERENCE.md](QUICK-REFERENCE.md) - Your cheat sheet
 
 ### Tip 2: Check the Code
 All files have JSDoc comments with examples:

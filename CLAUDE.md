@@ -18,7 +18,7 @@ Two processes run the same code: `api` serves HTTP with `RUN_BACKGROUND_JOBS=fal
 (`python -m app.jobs`) runs the hourly loop.
 
 The repo is in the middle of a planned restructure. The roadmap and its checklist live in
-[docs/production-readiness.md](docs/production-readiness.md). Section 4 describes the code as it
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). Section 4 describes the code as it
 is now; section 5 describes where new code goes.
 
 ## 2. Commands
@@ -180,6 +180,25 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 | Constants, enum members | `UPPER_SNAKE_CASE` | `MAX_PHOTOS_PER_ISSUE` |
 | Private helpers | `_leading_underscore` | `_build_scope_filter` |
 
+**File names say what role a file plays.** Domain names are singular. Files the framework names
+(`alembic/versions/*`, `__init__.py`, `__main__.py`, `conftest.py`) keep their names. Code that has
+not moved yet is renamed in its domain's P4 PR; the P6 sweep renames what is left.
+
+| Role | Pattern | Example |
+|---|---|---|
+| v1 routes | `app/api/v1/routes/<domain>_routes.py` | `issue_routes.py`, `profile_routes.py` (serves `/me`) |
+| v1 admin routes | `app/api/v1/routes/admin/<domain>_routes.py` | `admin/worker_routes.py` |
+| Service | `app/services/<domain>_service.py`, or `<domain>_query_service.py` / `<domain>_command_service.py` | `issue_access_service.py` |
+| Repository | `app/repositories/<domain>_repository.py` | `issue_repository.py` |
+| Schemas | `app/schemas/<domain>_schemas.py` | `issue_schemas.py`, `api_response_schemas.py` |
+| Model | `app/models/<entity>_model.py` | `issue_model.py` |
+| Third-party client | `app/integrations/<area>/<provider>_client.py` | `geocoding/nominatim_client.py` |
+| Job | `app/jobs/<job>_job.py`, plus `job_runner.py` | `escalation_job.py` |
+| Constants, utils, core | `app/constants/<topic>.py`, `app/utils/<topic>.py`, `app/core/<concern>.py` | `constants/sla.py`, `utils/geo_math.py` |
+| Test | `tests/test_<domain>_<topic>.py`; helpers in `tests/support/<topic>.py` | `test_issue_reads.py` |
+
+Markdown docs are named in UPPER-KEBAB-CASE (`docs/PRODUCTION-READINESS.md`, `RUN-LOCALLY.md`).
+
 - **Function prefixes:** `get_` returns one item or raises `ResourceNotFoundError`; `find_` returns one item
   or `None`; `list_` returns many; `create_` / `update_` / `delete_` write; `is_` / `has_` / `can_` /
   `should_` return a bool; `build_` / `parse_` / `validate_` / `calculate_` transform.
@@ -225,6 +244,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 
 ## 10. Rule history
 
+- 2026-12-04: roadmap v2 approved by the user (Gemini only, multi-user hardening, file-naming
+  table in section 7, UPPER-KEBAB-CASE doc names); CI actions moved to their Node 24 releases.
 - 2026-12-04: rule 10 (every branch updates `README.md`), from the user. README rewritten to
   match the code; the stale endpoint counts and `DEV_MODE` section are gone.
 - 2026-12-03: file created from a full review of the codebase. Git rules (no attribution), naming
