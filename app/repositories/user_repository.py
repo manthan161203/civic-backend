@@ -1,12 +1,15 @@
 """Queries for user accounts. Never commits; the calling service does."""
 
 import uuid
+from collections.abc import Sequence
 from typing import Optional
 
 from sqlalchemy import select
 
+from app.constants.enums import UserRole
 from app.models.user import User
 from app.repositories.base_repository import BaseRepository
+from app.utils.geo_math import BoundingBox
 
 
 class UserRepository(BaseRepository[User]):
@@ -44,3 +47,28 @@ class UserRepository(BaseRepository[User]):
         if except_user_id is not None:
             statement = statement.where(User.id != except_user_id)
         return await self.session.scalar(statement.limit(1)) is not None
+
+    async def list_active_citizens_in_box(self, box: BoundingBox) -> Sequence[User]:
+        """Active citizens whose saved home falls inside ``box``; the caller checks the exact radius."""
+        rows = await self.session.scalars(
+            select(User).where(
+                User.role == UserRole.CITIZEN,
+                User.is_active.is_(True),
+                User.latitude.between(box.min_latitude, box.max_latitude),
+                User.longitude.between(box.min_longitude, box.max_longitude),
+            )
+        )
+        return rows.all()
+
+    async def list_active_super_admins(self) -> Sequence[User]:
+        rows = await self.session.scalars(
+            select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True))
+        )
+        return rows.all()
+
+    async def find_active_worker(self, user_id: uuid.UUID) -> Optional[User]:
+        return await self.session.scalar(
+            select(User).where(
+                User.id == user_id, User.role == UserRole.WORKER, User.is_active.is_(True)
+            )
+        )

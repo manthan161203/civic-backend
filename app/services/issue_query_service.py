@@ -77,7 +77,7 @@ def _order(statement: Select[Any], sort: Optional[str]) -> Select[Any]:
     return statement.order_by(Issue.created_at.desc(), Issue.id.desc())
 
 
-async def _to_responses(
+async def to_issue_responses(
     repository: IssueRepository,
     issues: Sequence[Issue],
     user: User,
@@ -112,7 +112,7 @@ async def list_issues(
     repository = IssueRepository(session)
     statement = _order(_apply_filters(repository.select_listable(user), filters), sort)
     issues, total = await repository.list_page(statement, offset=page.offset, limit=page.size)
-    return build_page(await _to_responses(repository, issues, user), total, page)
+    return build_page(await to_issue_responses(repository, issues, user), total, page)
 
 
 async def list_following_issues(
@@ -122,7 +122,7 @@ async def list_following_issues(
     statement = _order(repository.select_following(user.id), IssueSort.NEWEST)
     issues, total = await repository.list_page(statement, offset=page.offset, limit=page.size)
     return build_page(
-        await _to_responses(repository, issues, user, is_all_upvoted=True), total, page
+        await to_issue_responses(repository, issues, user, is_all_upvoted=True), total, page
     )
 
 
@@ -136,7 +136,7 @@ async def search_issues(
     )
     statement = _order(statement, IssueSort.MOST_UPVOTED)
     issues, total = await repository.list_page(statement, offset=page.offset, limit=page.size)
-    return build_page(await _to_responses(repository, issues, user), total, page)
+    return build_page(await to_issue_responses(repository, issues, user), total, page)
 
 
 async def list_nearby_issues(
@@ -157,7 +157,7 @@ async def list_nearby_issues(
         for issue in candidates
         if haversine_km(latitude, longitude, issue.latitude, issue.longitude) <= radius_km
     ]
-    return await _to_responses(repository, nearby, user)
+    return await to_issue_responses(repository, nearby, user)
 
 
 # ── One issue ─────────────────────────────────────────────────────────────────
@@ -174,7 +174,7 @@ async def get_readable_issue(session: AsyncSession, issue_id: uuid.UUID, user: U
 
 async def get_issue(session: AsyncSession, issue_id: uuid.UUID, user: User) -> IssueResponse:
     issue = await get_readable_issue(session, issue_id, user)
-    [response] = await _to_responses(IssueRepository(session), [issue], user)
+    [response] = await to_issue_responses(IssueRepository(session), [issue], user)
     return response
 
 

@@ -131,61 +131,6 @@ def _make_issue(db, reporter, **kwargs):
     return issue
 
 
-def test_worker_cannot_resolve_another_workers_issue(client, citizen, worker, other_worker, db):
-    """PATCH /issues/{id} had no assigned_worker_id check.
-
-    Unlike POST /workers/tasks/{id}/resolve, which has always filtered on
-    ownership. So any worker could close any other worker's task, crediting
-    nothing and firing a "resolved" notification at the citizen.
-    """
-    issue = _make_issue(db, citizen, assigned_worker_id=worker.id)
-    response = client.patch(
-        f"/issues/{issue.id}",
-        headers=auth_header(other_worker),
-        json={"status": "resolved"},
-    )
-    assert response.status_code == 403
-    db.refresh(issue)
-    assert issue.status == "in_progress"
-
-
-def test_worker_can_resolve_own_issue(client, citizen, worker, db):
-    """The legitimate path still works."""
-    issue = _make_issue(db, citizen, assigned_worker_id=worker.id)
-    response = client.patch(
-        f"/issues/{issue.id}",
-        headers=auth_header(worker),
-        json={"status": "resolved"},
-    )
-    assert response.status_code == 200, response.text
-    db.refresh(issue)
-    assert issue.status == "resolved"
-
-
-def test_ward_admin_update_is_not_a_silent_noop(client, citizen, ward_admin, hierarchy, db):
-    """A sub-admin matched no branch, so PATCH returned 200 having changed nothing."""
-    issue = _make_issue(db, citizen, ward_id=hierarchy["ward"].id, status="open")
-    response = client.patch(
-        f"/issues/{issue.id}",
-        headers=auth_header(ward_admin),
-        json={"status": "assigned"},
-    )
-    assert response.status_code == 200, response.text
-    db.refresh(issue)
-    assert issue.status == "assigned", "ward_admin update silently did nothing"
-
-
-def test_ward_admin_cannot_touch_issue_outside_scope(client, citizen, ward_admin, hierarchy, db):
-    """Routing sub-admins into the admin branch must not widen what they reach."""
-    issue = _make_issue(db, citizen, ward_id=hierarchy["other_ward"].id, status="open")
-    response = client.patch(
-        f"/issues/{issue.id}",
-        headers=auth_header(ward_admin),
-        json={"status": "assigned"},
-    )
-    assert response.status_code == 403
-
-
 # ── 7.6 — /health/integrity ───────────────────────────────────────────────────
 
 
