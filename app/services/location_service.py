@@ -13,6 +13,7 @@ from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import LocationLevel, UserRole
+from app.core.database import flush_or_conflict
 from app.core.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -226,7 +227,27 @@ def _apply_centroid(location: District | Taluka | Ward, coordinates: Optional[Co
 async def _geocode_ward(session: AsyncSession, ward: Ward) -> Optional[Coordinates]:
     taluka = await get_taluka(session, ward.taluka_id)
     district = await get_district(session, taluka.district_id)
-    return await geocode_place(f"{ward.name}, {taluka.name}, {district.name}, {COUNTRY_NAME}")
+    return await geocode_outside_transaction(
+        session, f"{ward.name}, {taluka.name}, {district.name}, {COUNTRY_NAME}"
+    )
+
+
+async def geocode_outside_transaction(session: AsyncSession, place: str) -> Optional[Coordinates]:
+    """Geocode ``place`` with no database transaction open.
+
+    Nominatim can take seconds, and the request's read transaction would hold a pooled
+    connection for all of it. Callers change nothing in the session before calling this,
+    so the commit only ends the read transaction.
+    """
+    await session.commit()
+    return await geocode_place(place)
+
+
+def _will_have_centroid(location: District | Taluka | Ward, changes: dict) -> bool:
+    return (
+        changes.get("centroid_lat", location.centroid_lat) is not None
+        and changes.get("centroid_lon", location.centroid_lon) is not None
+    )
 
 
 # ── Districts ─────────────────────────────────────────────────────────────────
@@ -239,9 +260,14 @@ async def create_district(session: AsyncSession, request: DistrictCreateRequest)
     district = District(id=uuid.uuid4(), **request.model_dump())
     if not _has_centroid(district):
         _apply_centroid(
-            district, await geocode_place(f"{district.name}, {district.state_name}, {COUNTRY_NAME}")
+            district,
+            await geocode_outside_transaction(
+                session, f"{district.name}, {district.state_name}, {COUNTRY_NAME}"
+            ),
         )
     session.add(district)
+    # The unique key decides a race the "already exists?" check above cannot.
+    await flush_or_conflict(session, "District already exists")
     await session.commit()
     logger.info("District created: %s (id=%s)", district.name, district.id)
     return district
@@ -257,12 +283,15 @@ async def update_district(
     if (new_name, new_state_name) != (district.name, district.state_name):
         if await DistrictRepository(session).find_by_name(new_name, new_state_name):
             raise ConflictError("District already exists")
+    coordinates = None
+    if not _will_have_centroid(district, changes):
+        coordinates = await geocode_outside_transaction(
+            session, f"{new_name}, {new_state_name}, {COUNTRY_NAME}"
+        )
     for field_name, value in changes.items():
         setattr(district, field_name, value)
-    if not _has_centroid(district):
-        _apply_centroid(
-            district, await geocode_place(f"{district.name}, {district.state_name}, {COUNTRY_NAME}")
-        )
+    _apply_centroid(district, coordinates)
+    await flush_or_conflict(session, "District already exists")
     await session.commit()
     logger.info("District updated: %s (id=%s)", district.name, district.id)
     return district
@@ -289,11 +318,12 @@ async def create_taluka(
     if not _has_centroid(taluka):
         _apply_centroid(
             taluka,
-            await geocode_place(
-                f"{taluka.name}, {district.name}, {district.state_name}, {COUNTRY_NAME}"
+            await geocode_outside_transaction(
+                session, f"{taluka.name}, {district.name}, {district.state_name}, {COUNTRY_NAME}"
             ),
         )
     session.add(taluka)
+    await flush_or_conflict(session, "Taluka already exists in this district")
     await session.commit()
     logger.info("Taluka created: %s in district %s", taluka.name, district_id)
     return taluka
@@ -310,16 +340,16 @@ async def update_taluka(
         taluka.district_id, new_name
     ):
         raise ConflictError("Taluka already exists in this district")
+    coordinates = None
+    if not _will_have_centroid(taluka, changes):
+        district = await get_district(session, taluka.district_id)
+        coordinates = await geocode_outside_transaction(
+            session, f"{new_name}, {district.name}, {district.state_name}, {COUNTRY_NAME}"
+        )
     for field_name, value in changes.items():
         setattr(taluka, field_name, value)
-    if not _has_centroid(taluka):
-        district = await get_district(session, taluka.district_id)
-        _apply_centroid(
-            taluka,
-            await geocode_place(
-                f"{taluka.name}, {district.name}, {district.state_name}, {COUNTRY_NAME}"
-            ),
-        )
+    _apply_centroid(taluka, coordinates)
+    await flush_or_conflict(session, "Taluka already exists in this district")
     await session.commit()
     logger.info("Taluka updated: %s (id=%s)", taluka.name, taluka.id)
     return taluka
@@ -347,6 +377,7 @@ async def create_ward(
     if not _has_centroid(ward):
         _apply_centroid(ward, await _geocode_ward(session, ward))
     session.add(ward)
+    await flush_or_conflict(session, "Ward number already exists in this taluka")
     await session.commit()
     logger.info("Ward created: %s (#%s) in taluka %s", ward.name, ward.ward_number, taluka_id)
     return ward
@@ -356,17 +387,25 @@ async def update_ward(
     session: AsyncSession, admin: User, ward_id: uuid.UUID, request: WardUpdateRequest
 ) -> Ward:
     ward = await get_ward(session, ward_id)
-    _ensure_can_manage_wards_of(admin, await get_taluka(session, ward.taluka_id))
+    taluka = await get_taluka(session, ward.taluka_id)
+    _ensure_can_manage_wards_of(admin, taluka)
     changes = request.model_dump(exclude_unset=True, exclude_none=True)
     new_ward_number = changes.get("ward_number", ward.ward_number)
     if new_ward_number != ward.ward_number and await WardRepository(session).find_by_number(
         ward.taluka_id, new_ward_number
     ):
         raise ConflictError("Ward number already exists in this taluka")
+    coordinates = None
+    if not _will_have_centroid(ward, changes):
+        district = await get_district(session, taluka.district_id)
+        new_name = changes.get("name", ward.name)
+        coordinates = await geocode_outside_transaction(
+            session, f"{new_name}, {taluka.name}, {district.name}, {COUNTRY_NAME}"
+        )
     for field_name, value in changes.items():
         setattr(ward, field_name, value)
-    if not _has_centroid(ward):
-        _apply_centroid(ward, await _geocode_ward(session, ward))
+    _apply_centroid(ward, coordinates)
+    await flush_or_conflict(session, "Ward number already exists in this taluka")
     await session.commit()
     logger.info("Ward updated: %s (id=%s)", ward.name, ward.id)
     return ward

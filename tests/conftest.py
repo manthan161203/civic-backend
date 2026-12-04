@@ -28,7 +28,7 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
@@ -97,6 +97,9 @@ def engine():
     import app.models  # noqa: F401
 
     Base.metadata.drop_all(bind=eng)
+    # The search indexes use pg_trgm; the migration creates the extension in real databases.
+    with eng.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
     Base.metadata.create_all(bind=eng)
     yield eng
     eng.dispose()

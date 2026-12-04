@@ -24,6 +24,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -47,6 +48,38 @@ if TYPE_CHECKING:
 
 class Issue(Base):
     __tablename__ = "issues"
+    # Indexes for the hot reads (migration g5b6c7d8e9): the map and duplicate check search a
+    # bounding box, admin lists filter a ward by status and age, "my issues" and the daily
+    # limit read one reporter's newest, search matches text anywhere in a description or
+    # address, and duplicates point at their parent.
+    __table_args__ = (
+        Index(
+            "ix_issues_live_location",
+            "latitude",
+            "longitude",
+            postgresql_where=text("is_deleted = false"),
+        ),
+        Index("ix_issues_parent_issue_id", "parent_issue_id"),
+        Index("ix_issues_ward_status_created", "ward_id", "status", "created_at"),
+        Index("ix_issues_reporter_created", "reporter_id", "created_at"),
+        Index(
+            "ix_issues_live_upvotes",
+            "upvote_count",
+            postgresql_where=text("is_deleted = false"),
+        ),
+        Index(
+            "ix_issues_description_trgm",
+            "description",
+            postgresql_using="gin",
+            postgresql_ops={"description": "gin_trgm_ops"},
+        ),
+        Index(
+            "ix_issues_address_trgm",
+            "address",
+            postgresql_using="gin",
+            postgresql_ops={"address": "gin_trgm_ops"},
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # RESTRICT, stated explicitly. This was the only user FK in the codebase

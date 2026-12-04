@@ -317,3 +317,31 @@ async def test_legacy_suggest_returns_nothing_for_unknown_type(async_client, loc
     response = await async_client.get("/locations/suggest", params={"q": "ra", "type": "state"})
 
     assert response.json() == []
+
+
+async def test_district_created_twice_at_once_answers_409_not_a_duplicate(
+    async_client, async_session, monkeypatch
+):
+    """The "already exists?" check and the insert raced; without a unique key both inserted."""
+    from unittest.mock import AsyncMock
+
+    from app.repositories.location_repository import DistrictRepository
+
+    admin = await make_async_user(async_session, UserRole.ADMIN)
+    body = {
+        "name": "Race District",
+        "state_name": "Gujarat",
+        "centroid_lat": 22.3,
+        "centroid_lon": 70.8,
+    }
+    first = await async_client.post(
+        "/api/v1/locations/districts", headers=auth_header(admin), json=body
+    )
+    monkeypatch.setattr(DistrictRepository, "find_by_name", AsyncMock(return_value=None))
+
+    second = await async_client.post(
+        "/api/v1/locations/districts", headers=auth_header(admin), json=body
+    )
+
+    assert first.status_code == 201, first.text
+    assert second.status_code == 409, second.text

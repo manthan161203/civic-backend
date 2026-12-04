@@ -225,7 +225,9 @@ Each PR contains:
         leaderboard are cached for 60 s
   - [x] `Idempotency-Key` on `/api/v1` writes (B26): the response is stored for 24 h and replayed
         on a retry; a 5xx releases the key
-  - [ ] indexes and bounded lists, unique keys for districts, talukas and wards (B14)
+  - [x] indexes and bounded lists, unique keys for districts, talukas and wards (B14): nearby
+        returns the 200 closest, the SLA dashboard lists 100 each with exact counts, trigram
+        indexes serve search, location writes geocode with no transaction open
 - [ ] Gemini only (this replaces the old "chat and AI" item):
   - [ ] `app/integrations/ai/gemini_client.py`: async client, timeouts, retries with backoff,
         structured output, token and latency logging without content, one prompts module, PII
@@ -272,8 +274,8 @@ Each PR contains:
       `X-Request-ID`, add CORS headers to 413 and 429 responses; move to sentry-sdk 3.
 - [ ] Indexes on `issues(latitude, longitude)` and `parent_issue_id`; SOS broadcast as a bounded
       SQL query; advisory lock on `/setup/admin`.
-      The SOS part is done (bounding box in SQL, `refactor/geo-math`); the indexes move into P4
-      ("Many concurrent users") and the setup lock into the sync, public, setup PR.
+      The SOS part is done (bounding box in SQL, `refactor/geo-math`) and the indexes are done in P4
+      ("Many concurrent users"); the setup lock goes with the sync, public, setup PR.
 - [ ] Cookie-based tokens for the admin console (designed together with the frontend).
 - [ ] Signed URLs for `/uploads` (decided 2026-12-03).
 - [ ] Load test with k6 (Docker image, scripts in `scripts/loadtest/`) against a branch build on
