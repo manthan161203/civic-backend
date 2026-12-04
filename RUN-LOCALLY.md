@@ -68,7 +68,8 @@ PY
 
 ### Signing in without SMS
 
-`SMS_BACKEND=console` means OTPs are **printed to the logs**, not sent:
+`SMS_BACKEND=console` means OTPs are **printed to the logs**, not sent. (Status SMS and push
+notifications are queued and printed by the jobs process instead: run `make run-jobs`.)
 
 ```bash
 curl -s -X POST localhost:8000/auth/send-otp \

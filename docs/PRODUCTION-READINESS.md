@@ -215,7 +215,9 @@ Each PR contains:
         third-party warnings remain: anyio's pytest plugin (fixed upstream, goes with the
         dependency upgrades) and passlib's argon2 handler (goes with pyjwt + argon2-cffi in P5)
 - [ ] Many concurrent users:
-  - [ ] outbox table drained by the jobs process for push, SMS, email and post-upload AI (B8, B13)
+  - [x] outbox table drained by the jobs process for push and status SMS (B8). Worker-invitation
+        email is already async (aiosmtplib) and stays inline; post-upload AI classification moves
+        with the Gemini client (B13's open transaction was closed in the issue write races PR)
   - [ ] announcement fan-out without the 500 cap, escalation alerts inside the area (B9, B10)
   - [ ] Redis rate limits and cache, keyed by user (B24; was in P5)
   - [ ] `Idempotency-Key` on `/api/v1` writes (B26)

@@ -59,8 +59,15 @@ def run_cleanup_pass(db, now=None) -> dict:
             f"Auto-deactivated {len(expired_workers)} worker(s) past 7-day invitation window"
         )
 
+    from app.services.outbox_service import purge_finished_messages
+
+    purged_messages = purge_finished_messages(db, now=now)
+    if purged_messages:
+        logger.info(f"Cleanup: removed {purged_messages} delivered or dead outbox messages")
+
     return {
         "otps": deleted_otps,
         "tokens": deleted_tokens,
         "lapsed_invitations": len(expired_workers),
+        "outbox_messages": purged_messages,
     }

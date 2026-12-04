@@ -270,6 +270,8 @@ class Settings(BaseSettings):
 
     # ── Operations ────────────────────────────────────────────────────────────
     RUN_BACKGROUND_JOBS: bool = False
+    # How often the jobs process looks for push notifications and SMS to deliver.
+    OUTBOX_POLL_SECONDS: float = 2.0
     LOG_LEVEL: str = ""
     LOG_TO_FILE: Optional[bool] = None
     LOG_DIR: str = "logs"

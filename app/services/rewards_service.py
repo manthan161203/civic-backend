@@ -529,7 +529,7 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
         if inserted:
             logger.info(f"Badge unlocked: user {user_id} earned '{key}'")
             # Send FCM notification for badge
-            _notify_badge(user, key)
+            _notify_badge(db, user, key)
 
     try:
         # ── Citizen badge checks ──────────────────────────────────────────────
@@ -705,17 +705,17 @@ def _get_rank(db: Session, user_id: uuid.UUID, total_points: int, role: str = "c
         return 0
 
 
-def _notify_badge(user, badge_key: str) -> None:
-    """Send FCM push for badge unlock (non-fatal)."""
+def _notify_badge(db: Session, user, badge_key: str) -> None:
+    """Queue a push for a badge unlock (non-fatal); the jobs process sends it."""
     try:
         if not user.fcm_token:
             return
-        from app.services.notification_service import _send_fcm
+        from app.services.outbox_service import queue_push
 
         badge = BADGE_DEFINITIONS.get(badge_key, {})
         icon = badge.get("icon", "badge")
         name = badge.get("name", badge_key)
         desc = badge.get("description", "")
-        _send_fcm(user.fcm_token, f"{icon} Badge Unlocked: {name}", desc)
+        queue_push(db, token=user.fcm_token, title=f"{icon} Badge Unlocked: {name}", body=desc)
     except Exception as e:
         logger.warning(f"Badge FCM push failed: {e}")

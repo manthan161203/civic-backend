@@ -85,6 +85,12 @@ The same code runs as `api` (HTTP, `RUN_BACKGROUND_JOBS=false`) and `jobs` (`pyt
 the hourly loop, which runs its first cycle as soon as it starts). Jobs take a Postgres advisory
 lock on a dedicated connection, so a second runner cannot process a cycle twice.
 
+Requests never call the push or SMS providers. They queue messages in `outbox_messages` in the
+same transaction as the change, and the jobs process delivers them every `OUTBOX_POLL_SECONDS`
+with retries (`app/services/outbox_service.py`). Locally, run `make run-jobs` to see push
+notifications and status SMS arrive (with the `console` backends they are logged there). Sign-in
+codes are the exception and are still sent by the API.
+
 ### Database connections and timeouts
 
 Each process keeps two pools (sync for legacy routes, async for `/api/v1`) of `DB_POOL_SIZE` +
@@ -129,6 +135,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #27 | `feat/outbox` | Push notifications and status SMS are queued in an outbox and delivered by the jobs process, never inside a request |
 | #26 | `chore/no-deprecated-code` | Deprecated Pydantic and SQLAlchemy APIs replaced; a deprecation raised from our code now fails the tests |
 | #25 | `feat/db-timeouts-pools-shutdown` | Statement, lock and idle-transaction timeouts (503/409 instead of 500); graceful shutdown; jobs run at start and no longer leak their lock |
 | #24 | `fix/issue-write-races` | Issue writes take a row lock (409 on timeout); parallel photos all kept; reclaim skips locked rows; side effects cannot fail a saved report; daily limit locked, from local midnight |
