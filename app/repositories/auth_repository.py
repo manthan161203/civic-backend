@@ -4,8 +4,9 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 
+from app.constants.auth import OTP_ISSUE_LOCK_NAMESPACE
 from app.core.time import now_utc
 from app.models.otp_model import OTP
 from app.models.refresh_token_model import RefreshToken
@@ -14,6 +15,17 @@ from app.repositories.base_repository import BaseRepository
 
 class OtpRepository(BaseRepository[OTP]):
     model = OTP
+
+    async def lock_issuance(self, phone: str, purpose: str) -> None:
+        """Make other requests issuing a code for this phone and purpose wait until this
+        transaction ends, so the cooldown check and the insert act as one step."""
+        await self.session.execute(
+            select(
+                func.pg_advisory_xact_lock(
+                    OTP_ISSUE_LOCK_NAMESPACE, func.hashtext(f"{phone}:{purpose}")
+                )
+            )
+        )
 
     async def find_latest_issued_at(
         self, phone: str, purpose: str, since: datetime
@@ -34,32 +46,48 @@ class OtpRepository(BaseRepository[OTP]):
             .values(is_used=True)
         )
 
-    async def find_active(self, phone: str, purpose: str) -> Optional[OTP]:
-        """The newest unused, unexpired code for this phone and purpose."""
+    async def find_active(self, phone: str, purpose: str, *, max_attempts: int) -> Optional[OTP]:
+        """The newest unused, unexpired code for this phone and purpose with guesses left."""
         return await self.session.scalar(
             select(OTP)
             .where(
                 OTP.phone == phone,
                 OTP.purpose == purpose,
                 OTP.is_used.is_(False),
+                OTP.attempt_count < max_attempts,
                 OTP.expires_at > now_utc(),
             )
             .order_by(OTP.created_at.desc())
             .limit(1)
         )
 
-    async def record_wrong_guess(self, otp_id: uuid.UUID, *, should_burn: bool) -> None:
+    async def record_wrong_guess(self, otp_id: uuid.UUID, *, max_attempts: int) -> None:
+        """Count a wrong guess, and burn the code when it was the last one allowed.
+
+        Both values are computed from the row as it is when the UPDATE runs. Writing
+        a value the caller read earlier would let a wrong guess that raced a correct
+        one set ``is_used`` back to false and revive a code that was already used.
+        """
         await self.session.execute(
             update(OTP)
             .where(OTP.id == otp_id)
-            .values(attempt_count=OTP.attempt_count + 1, is_used=should_burn)
+            .values(
+                attempt_count=OTP.attempt_count + 1,
+                is_used=or_(OTP.is_used, OTP.attempt_count + 1 >= max_attempts),
+            )
+            .execution_options(synchronize_session=False)
         )
 
-    async def consume_if_unused(self, otp_id: uuid.UUID) -> bool:
-        """Mark the code used; False when a concurrent request already did."""
+    async def consume_if_unused(self, otp_id: uuid.UUID, *, max_attempts: int) -> bool:
+        """Mark the code used; False when a concurrent request already did, or when
+        concurrent wrong guesses used up its attempts."""
         consumed_id = await self.session.scalar(
             update(OTP)
-            .where(OTP.id == otp_id, OTP.is_used.is_(False))
+            .where(
+                OTP.id == otp_id,
+                OTP.is_used.is_(False),
+                OTP.attempt_count < max_attempts,
+            )
             .values(is_used=True)
             .returning(OTP.id)
         )

@@ -13,7 +13,9 @@ hand, and all of them shared the same weaknesses:
 
 Codes are now stored as an HMAC keyed with ``SECRET_KEY``, scoped to a purpose,
 locked after ``MAX_ATTEMPTS`` wrong guesses, and consumed by a single
-conditional UPDATE.
+conditional UPDATE. Every write that races another request computes its result
+in SQL from the current row, and issuing a code holds a per-phone advisory lock,
+so two parallel sends produce one code and one SMS.
 """
 
 import hashlib
@@ -69,6 +71,7 @@ async def issue_otp(
         OtpCooldownError: a code was issued less than ``OTP_COOLDOWN_SECONDS`` ago.
     """
     repository = OtpRepository(session)
+    await repository.lock_issuance(phone, purpose.value)
     now = now_utc()
     if enforce_cooldown:
         last_issued_at = await repository.find_latest_issued_at(
@@ -100,19 +103,17 @@ async def consume_otp(session: AsyncSession, phone: str, purpose: OtpPurpose, co
     cases, so the counter survives the request failing afterwards.
     """
     repository = OtpRepository(session)
-    otp = await repository.find_active(phone, purpose.value)
+    otp = await repository.find_active(phone, purpose.value, max_attempts=MAX_ATTEMPTS)
     if otp is None:
         return False
 
     if not hmac.compare_digest(otp.code_hash, hash_otp_code(phone, purpose, code)):
-        await repository.record_wrong_guess(
-            otp.id, should_burn=otp.attempt_count + 1 >= MAX_ATTEMPTS
-        )
+        await repository.record_wrong_guess(otp.id, max_attempts=MAX_ATTEMPTS)
         await session.commit()
         return False
 
     # Conditional on is_used still being false: of two concurrent requests with
     # the right code, exactly one updates the row and wins.
-    was_consumed = await repository.consume_if_unused(otp.id)
+    was_consumed = await repository.consume_if_unused(otp.id, max_attempts=MAX_ATTEMPTS)
     await session.commit()
     return was_consumed

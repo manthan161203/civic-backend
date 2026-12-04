@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #21 | `fix/otp-attempt-race` | A stale wrong OTP guess can no longer revive a used code; parallel sends give one code |
 | #20 | `refactor/file-names-moved-domains` | Files of the moved domains named by role (`*_routes`, `*_schemas`, `*_model`, `*_client`); renames only |
 | #19 | `chore/node24-ci-roadmap` | CI actions on their Node 24 releases with Dependabot; docs renamed to UPPER-KEBAB-CASE; roadmap v2 recorded |
 | #18 | `feat/v1-issues-writes` | Issue writes on `/api/v1`; fixes: resolved_at never set by PATCH, any user assignable as worker, out-of-scope reopen, deleted duplicates |
