@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #14 | `docs/readme` | README rewritten to match the code; CLAUDE.md rule 10 keeps it current |
 | #13 | `feat/v1-locations` | `/api/v1/locations` on an async service and repository; geocoding moved to `app/integrations`; legacy `/locations` became adapters |
 | #12 | `refactor/create-app` | The app is built in a `create_app()` factory |
 | #11 | `refactor/jobs-package` | Background jobs moved out of `main.py` into `app/jobs/` |
