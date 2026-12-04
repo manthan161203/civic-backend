@@ -16,7 +16,7 @@ from datetime import datetime
 from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
 from pydantic import BaseModel, Field, validator
 
-from app.schemas.auth import UserResponse
+from app.schemas.auth_schemas import UserResponse
 
 
 class AssignWorker(BaseModel):

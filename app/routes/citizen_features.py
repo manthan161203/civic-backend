@@ -24,15 +24,15 @@ from app.core.deps import (
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.dispute import Dispute
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_bookmark import IssueBookmark
 from app.models.satisfaction_survey import SatisfactionSurvey
-from app.models.user import User
+from app.models.user_model import User
 from app.services.notification_service import notify_localized
 from app.core.exceptions import CivicException
 from app.services.storage import upload_image_or_raise
 from app.services.utils import get_issue_or_404
-from app.services.issue_access import get_readable_issue_or_404
+from app.services.issue_access_service import get_readable_issue_or_404
 
 logger = get_logger("citizen_features")
 

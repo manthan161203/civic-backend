@@ -17,7 +17,7 @@ Three gaps this covers:
 
 import uuid
 
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_comment import IssueComment
 from app.models.reward import RewardTransaction
 from app.models.sync_action import SyncedAction

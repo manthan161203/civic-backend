@@ -23,7 +23,7 @@ from app.core.deps import get_current_user
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.notification import Notification
-from app.models.user import User
+from app.models.user_model import User
 
 logger = get_logger("notifications")
 

@@ -131,10 +131,10 @@ Each fix ships with a test that fails before it and passes after it.
       Pool sizes come from settings.
 - [ ] `app/constants/enums.py` with StrEnums (`UserRole`, `IssueStatus`, `IssuePriority`,
       `IssueSeverity`, ...). Remove the duplicate enum sets in `app/core/constants.py` and
-      `app/schemas/issue.py`.
+      `app/schemas/issue_schemas.py`.
       Added 2026-12-03 (`app/constants/enums.py`); the duplicates go domain by domain in P4,
       because their lowercase members (`IssueStatusEnum.open`) are used across every route.
-- [x] `app/schemas/api_response.py` with `ApiResponse[T]`, `PageResponse[T]` and `ErrorDetail`, plus
+- [x] `app/schemas/api_response_schemas.py` with `ApiResponse[T]`, `PageResponse[T]` and `ErrorDetail`, plus
       one global exception handler.
 - [x] `app/core/pagination.py`, `app/repositories/base_repository.py`, and the
       `app/api/v1/router.py` skeleton. Pagination and the router (with `GET /api/v1/meta`) came
@@ -154,7 +154,7 @@ ones marked *suspected* get that test first and are dropped if it passes.
 |---|---|---|---|
 | B1 | A stale wrong OTP guess can mark a used code unused; parallel wrong guesses can get past `MAX_ATTEMPTS` | `repositories/auth_repository.py:51-56`, `otp_service.py:108-110` | OTP race |
 | B2 | OTP send cooldown is check-then-insert: two parallel sends, two SMS, two valid codes | `otp_service.py:73-91` | OTP race |
-| B3 | `assigned_worker_name` falls back to the worker's phone, which any citizen can read | `models/issue.py:236-238` | privacy and conflicts |
+| B3 | `assigned_worker_name` falls back to the worker's phone, which any citizen can read | `models/issue_model.py:236-238` | privacy and conflicts |
 | B4 | Assignment checks only role and `is_active`, not the worker's area; auto-assign picks from the whole state; a worker can set their own `ward`; legacy worker create/update accepts any `ward_id` | `issue_command_service.py:545-550`, `user_repository.py:69-74`, `geo_service.py:107-116`, `profile_service.py:46`, `routes/admin.py:1536-1563,1702` | worker scope |
 | B5 | Lost updates: no row lock in update, reopen, rating or photos; the reclaim job overwrites a worker's update; parallel photo uploads drop URLs | `issue_command_service.py:437-452,502-552,661-681`, `jobs/assignment_reclaim_job.py:43-77` | issue write races |
 | B6 | Rating an unresolved issue pays rating rewards | `issue_command_service.py:514-517` | privacy and conflicts |
@@ -178,7 +178,7 @@ ones marked *suspected* get that test first and are dropped if it passes.
 | B24 | Rate limits are in memory per process, so two workers double every limit | `core/rate_limit.py:29-32` | Redis |
 | B25 | `/issues/transcribe` accepts any `language`; chat makes two model calls per message | `routes/issues.py:604-691`, `services/ai_service.py` | Gemini PRs |
 | B26 | `Idempotency-Key` is ignored, so a retried `POST /api/v1/issues` creates a duplicate | (no handler exists) | idempotency |
-| B27 | The frontend geocodes in the browser (Google key, Photon); the backend needs a geocoding endpoint | `app/integrations/geocoding.py` | geocoding |
+| B27 | The frontend geocodes in the browser (Google key, Photon); the backend needs a geocoding endpoint | `app/integrations/geocoding/nominatim_client.py` | geocoding |
 
 ## P4. Domain migrations, one PR per domain
 

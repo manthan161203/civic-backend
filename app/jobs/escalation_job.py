@@ -21,8 +21,8 @@ def run_escalation_pass(db, now=None) -> int:
     Returns:
         Number of issues escalated.
     """
-    from app.models.issue import Issue
-    from app.models.location import Ward as WardModel
+    from app.models.issue_model import Issue
+    from app.models.location_model import Ward as WardModel
     from app.services.notification_service import notify_localized
 
     now = now or now_utc()

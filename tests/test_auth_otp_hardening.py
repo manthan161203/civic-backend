@@ -9,7 +9,7 @@ every access token working until it expired.
 import pytest
 from sqlalchemy import select
 
-from app.models.otp import OTP
+from app.models.otp_model import OTP
 from app.services.otp_service import MAX_ATTEMPTS, OtpPurpose, consume_otp, issue_otp
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_user

@@ -48,9 +48,9 @@ from typing import Optional, List, Tuple
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session, Query
 
-from app.models.issue import Issue
-from app.models.user import User
-from app.schemas.issue import IssueStatusEnum
+from app.models.issue_model import Issue
+from app.models.user_model import User
+from app.schemas.issue_schemas import IssueStatusEnum
 from app.core.constants import (
     MAX_PHOTO_SIZE_BYTES,
     ALLOWED_PHOTO_EXTENSIONS,

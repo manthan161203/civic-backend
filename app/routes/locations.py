@@ -11,15 +11,15 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.routes.locations import (
+from app.api.v1.routes.location_routes import (
     require_district_manager,
     require_super_admin,
     require_ward_manager,
 )
 from app.constants.enums import LocationLevel
 from app.core.database import get_async_session
-from app.models.user import User
-from app.schemas.location import (
+from app.models.user_model import User
+from app.schemas.location_schemas import (
     DEFAULT_STATE_NAME,
     DistrictCreateRequest,
     DistrictResponse,

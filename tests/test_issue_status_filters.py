@@ -20,7 +20,7 @@ the filters that make the question answerable.
 
 import uuid
 
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from tests.conftest import auth_header
 
 

@@ -35,7 +35,7 @@ def run_assignment_reclaim_pass(db, timeout_minutes: int = 60, now=None) -> int:
     Returns:
         Number of issues reclaimed.
     """
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
 
     now = now or now_utc()
     cutoff = now - timedelta(minutes=timeout_minutes)

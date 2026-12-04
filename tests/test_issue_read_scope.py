@@ -4,14 +4,14 @@ Each of these let a scoped admin (or a worker) reach an issue outside their
 jurisdiction: the chat context, the squad lookup, the timeline, the dispute list,
 the single-issue read itself, and the AI `team_workload` tool, whose issue counts
 were scoped while its worker list covered the whole state. They all go through
-`app/services/issue_access.py` now.
+`app/services/issue_access_service.py` now.
 """
 
 import uuid
 
 import pytest
 
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_squad import IssueSquad
 from app.services.ai_tools import build_tools
 from tests.conftest import auth_header, make_user

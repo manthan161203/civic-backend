@@ -8,7 +8,7 @@ import pytest_asyncio
 from sqlalchemy import func, select
 
 from app.constants.enums import UserRole
-from app.models.location import District, Taluka, Ward
+from app.models.location_model import District, Taluka, Ward
 from app.models.reward import RewardTransaction
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_user

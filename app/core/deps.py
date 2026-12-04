@@ -28,8 +28,8 @@ from app.core.database import get_async_session
 from app.core.logger import get_logger
 from app.core.security import decode_access_token
 from app.database import get_db
-from app.models.user import User
-from app.models.location import Ward, Taluka
+from app.models.user_model import User
+from app.models.location_model import Ward, Taluka
 from app.services.utils import user_has_role
 
 logger = get_logger("deps")

@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.logger import get_logger  # noqa: E402
 from app.database import SessionLocal, check_db_connection  # noqa: E402
-from app.models.location import District, Taluka, Ward  # noqa: E402
+from app.models.location_model import District, Taluka, Ward  # noqa: E402
 
 logger = get_logger("seed_locations")
 

@@ -58,7 +58,7 @@ MAX_ACTIVE_TASKS = 10
 
 def _active_task_count(worker_id, db: Session) -> int:
     """Return the number of non-terminal tasks currently assigned to a worker."""
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
 
     return (
         db.query(func.count(Issue.id))
@@ -94,7 +94,7 @@ def find_nearest_worker(
     Returns:
         User ORM object of the best worker, or None if no workers available.
     """
-    from app.models.user import User
+    from app.models.user_model import User
 
     # Merge both exclusion params
     excluded = set()
@@ -119,7 +119,7 @@ def find_nearest_worker(
             return None
 
         # Pre-fetch active task counts for all candidates in one query
-        from app.models.issue import Issue
+        from app.models.issue_model import Issue
 
         worker_ids = [w.id for w in all_candidates]
         rows = (
@@ -204,7 +204,7 @@ def auto_assign(issue, db: Session) -> bool:
         # Notify admins for manual assignment
         try:
             from app.services.notification_service import notify_localized
-            from app.models.user import User as UserModel
+            from app.models.user_model import User as UserModel
 
             admins = (
                 db.query(UserModel)

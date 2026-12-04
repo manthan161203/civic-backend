@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants.enums import LocationLevel, UserRole
 from app.core.database import get_async_session
 from app.core.deps import require_role_async
-from app.models.user import User
-from app.schemas.api_response import ApiResponse
-from app.schemas.location import (
+from app.models.user_model import User
+from app.schemas.api_response_schemas import ApiResponse
+from app.schemas.location_schemas import (
     DistrictCreateRequest,
     DistrictResponse,
     DistrictTreeResponse,

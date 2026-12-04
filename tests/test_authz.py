@@ -109,7 +109,7 @@ def test_scoped_admin_without_scope_sees_nothing(db):
 
 
 def _make_issue(db, reporter, **kwargs):
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
 
     defaults = dict(
         id=uuid.uuid4(),

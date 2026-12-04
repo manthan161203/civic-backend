@@ -52,11 +52,11 @@ The code is moving, one domain per pull request, from the original layout to the
 
 ```
 app/main.py                create_app(): middleware, exception handlers, routers
-app/api/v1/router.py       the versioned API; app/api/v1/routes/<domain>.py
+app/api/v1/router.py       the versioned API; app/api/v1/routes/<domain>_routes.py
 app/routes/                the original unversioned routers (legacy paths, removed in P6)
 app/services/              business logic; <domain>_service.py owns the transaction
 app/repositories/          async select() queries per domain; never commit
-app/integrations/          third-party clients (geocoding so far; SMS, email and the rest follow)
+app/integrations/          third-party clients (geocoding, Google sign-in; SMS, email and the rest follow)
 app/schemas/               Pydantic request and response models
 app/models/                SQLAlchemy models
 app/core/                  config, auth and scope dependencies, security, exceptions, logging

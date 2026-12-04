@@ -81,8 +81,8 @@ app/database.py      engine, SessionLocal, get_db, Base
 app/core/database.py   async engine, AsyncSessionLocal, get_async_session (for /api/v1 code)
 app/repositories/      BaseRepository (find_by_id, list_page) + <domain>_repository.py; never commit
 app/utils/geo_math.py  haversine_km / haversine_meters / bounding_box: the only distance math
-app/api/v1/router.py   the /api/v1 router: /meta + app/api/v1/routes/<domain>.py; errors use the envelope
-app/integrations/      third-party clients moved out of services (geocoding so far)
+app/api/v1/router.py   the /api/v1 router: /meta + app/api/v1/routes/<domain>_routes.py; errors use the envelope
+app/integrations/      third-party clients moved out of services (geocoding, google_auth)
 app/constants/enums.py StrEnums for roles, statuses, priorities; new code compares against these
 alembic/             migrations (hand-written revision ids)
 tests/               pytest on real Postgres; helpers in tests/conftest.py
@@ -120,8 +120,8 @@ final cutover.
 app/main.py               create_app() factory only
 app/api/health_routes.py  /health/live, /health/ready (unversioned, no envelope)
 app/api/v1/router.py      mounts every v1 router in the required order
-app/api/v1/routes/        <domain>.py; admin endpoints in app/api/v1/routes/admin/<domain>.py
-app/schemas/              <domain>.py; api_response.py holds ApiResponse[T], PageResponse[T]
+app/api/v1/routes/        <domain>_routes.py; admin endpoints in app/api/v1/routes/admin/<domain>_routes.py
+app/schemas/              <domain>_schemas.py; api_response_schemas.py holds ApiResponse[T], PageResponse[T]
 app/services/             <domain>_service.py: business logic, owns the transaction
 app/repositories/         <domain>_repository.py: async select() queries, never commit
 app/integrations/         sms, email, push, aadhaar, google_auth, storage, geocoding, ai
@@ -137,7 +137,7 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - **One implementation per concept:** leaderboard, ward health, SLA thresholds, scoped issue ids,
   photo validation and issue listing each live in exactly one service. `sync.py` calls the same
   services as the online endpoints. Done so far: issue visibility (`restrict_to_listable_issues` /
-  `restrict_to_readable_issues` in `app/services/issue_access.py`, for sync queries and async
+  `restrict_to_readable_issues` in `app/services/issue_access_service.py`, for sync queries and async
   selects alike), issue reads (`issue_query_service`), issue writes (`issue_command_service`; it calls
   auto-assignment, notifications and rewards through `session.run_sync` until those domains move), ward health (`ward_health_service`, also
   used by the public leaderboard) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
@@ -154,7 +154,7 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - Every issue read by a worker or admin goes through the scope helpers. Never treat an empty scope
   as "no restriction"; scope filters fail closed.
 - Phone numbers never appear in base response schemas. `IssueResponse` omits the reporter phone,
-  and only admin variants add it back (`tests/test_reporter_privacy.py`).
+  and only admin variants add it back (`tests/test_issue_reporter_privacy.py`).
 - Use `now_utc()` from `app/core/time.py`; never naive datetimes.
 - Background jobs run only in the `jobs` process. They take a Postgres advisory lock so a second
   runner cannot double-process a cycle and double-award rewards.

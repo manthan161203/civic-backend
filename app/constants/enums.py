@@ -3,7 +3,7 @@
 Each member's value is exactly the label stored in the matching Postgres enum,
 so these back the existing columns with no data migration. Code compares against
 these members instead of raw strings (CLAUDE.md, conventions). The older
-lowercase-member enums in ``app/schemas/issue.py`` move here domain by domain in
+lowercase-member enums in ``app/schemas/issue_schemas.py`` move here domain by domain in
 roadmap P4.
 """
 

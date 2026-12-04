@@ -19,7 +19,7 @@ from sqlalchemy.pool import NullPool
 from app.constants.enums import UserRole
 from app.core.database import build_async_database_url, get_async_session
 from app.main import app
-from app.models.user import User
+from app.models.user_model import User
 from tests.conftest import TEST_DATABASE_URL
 
 
@@ -82,7 +82,7 @@ async def make_async_user(
 @pytest_asyncio.fixture
 async def async_hierarchy(async_session: AsyncSession) -> dict:
     """The async twin of ``hierarchy``: two wards in two talukas of two districts."""
-    from app.models.location import District, Taluka, Ward
+    from app.models.location_model import District, Taluka, Ward
 
     district = District(id=uuid.uuid4(), name="Test District", state_name="Gujarat")
     other_district = District(id=uuid.uuid4(), name="Other District", state_name="Gujarat")
@@ -108,7 +108,7 @@ async def async_hierarchy(async_session: AsyncSession) -> dict:
 
 async def make_async_issue(async_session: AsyncSession, reporter: User, **fields):
     """A flushed issue reported by ``reporter``; ``fields`` override the defaults."""
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
 
     defaults = dict(
         id=uuid.uuid4(),

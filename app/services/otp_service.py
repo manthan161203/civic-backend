@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.time import now_utc
-from app.models.otp import OTP
+from app.models.otp_model import OTP
 from app.repositories.auth_repository import OtpRepository
 from app.services.token_service import generate_otp
 

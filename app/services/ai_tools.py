@@ -35,10 +35,10 @@ from app.core.deps import user_scope_filter
 from app.core.logger import get_logger
 from app.core.time import now_utc
 from app.models.announcement import Announcement
-from app.models.issue import Issue
-from app.services.issue_access import scoped_issue_query
+from app.models.issue_model import Issue
+from app.services.issue_access_service import scoped_issue_query
 from app.models.reward import RewardTransaction, UserBadge
-from app.models.user import User
+from app.models.user_model import User
 from app.models.worker_shift import WorkerShift
 
 logger = get_logger("ai_tools")

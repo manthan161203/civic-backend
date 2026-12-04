@@ -24,7 +24,7 @@ from tests.conftest import make_user
 
 def _make_issue(db, reporter, *, age_hours, priority="medium", **kwargs):
     """An open issue created ``age_hours`` in the past."""
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
 
     defaults = dict(
         id=uuid.uuid4(),
@@ -107,7 +107,7 @@ def test_urgent_issues_escalate_sooner_than_low(db, citizen):
 
 def test_cleanup_purges_expired_otps(db):
     """The OTP table grew without bound because this code was never reached."""
-    from app.models.otp import OTP
+    from app.models.otp_model import OTP
 
     expired = OTP(
         phone="+919000000001",

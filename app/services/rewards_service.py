@@ -296,7 +296,7 @@ def get_user_summary(db: Session, user_id: uuid.UUID) -> dict:
         .all()
     )
 
-    from app.models.user import User as _User
+    from app.models.user_model import User as _User
 
     user_obj = db.query(_User).filter(_User.id == user_id).first()
     user_role = user_obj.role if user_obj else "citizen"
@@ -362,7 +362,7 @@ def get_leaderboard(
         row claiming Level 4 with 30 points.
     """
     from app.models.reward import RewardTransaction, UserBadge
-    from app.models.user import User
+    from app.models.user_model import User
 
     cutoff = now_utc() - timedelta(days=days) if days else None
 
@@ -411,7 +411,7 @@ def get_leaderboard(
     tasks_map = {}
     rating_map = {}
     if role == "worker" and user_ids:
-        from app.models.issue import Issue
+        from app.models.issue_model import Issue
 
         task_q = db.query(
             Issue.assigned_worker_id,
@@ -434,7 +434,7 @@ def get_leaderboard(
     ward_id_users = [u for u in users_list if not u.ward and u.ward_id]
     ward_name_map = {}
     if ward_id_users:
-        from app.models.location import Ward
+        from app.models.location_model import Ward
 
         ward_ids = [u.ward_id for u in ward_id_users]
         ward_objs = db.query(Ward).filter(Ward.id.in_(ward_ids)).all()
@@ -474,7 +474,7 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
     **Optimization**: Single grouped query instead of N queries per badge check.
     """
     from app.models.reward import RewardTransaction, UserBadge
-    from app.models.user import User
+    from app.models.user_model import User
 
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
@@ -608,7 +608,7 @@ def check_weekly_streaks(db: Session) -> int:
     Returns:
         Number of workers awarded the streak bonus.
     """
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
 
     one_week_ago = now_utc() - timedelta(days=7)
     count = 0
@@ -686,7 +686,7 @@ def _next_level_threshold(current_level: int) -> Optional[int]:
 def _get_rank(db: Session, user_id: uuid.UUID, total_points: int, role: str = "citizen") -> int:
     """Count how many same-role users have more points than this user (1-indexed rank)."""
     from app.models.reward import RewardTransaction
-    from app.models.user import User
+    from app.models.user_model import User
 
     try:
         subq = (

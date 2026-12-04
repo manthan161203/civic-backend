@@ -14,9 +14,9 @@ from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueStatus, UserRol
 from app.core.database import get_async_session
 from app.core.deps import get_current_user_async, require_role_async
 from app.core.pagination import PageParams, get_page_params
-from app.models.user import User
-from app.schemas.api_response import ApiResponse, PageResponse
-from app.schemas.issue import (
+from app.models.user_model import User
+from app.schemas.api_response_schemas import ApiResponse, PageResponse
+from app.schemas.issue_schemas import (
     IssueCreate,
     IssueResponse,
     IssueUpdate,

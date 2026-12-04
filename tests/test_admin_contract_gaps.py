@@ -10,7 +10,7 @@ off unless a process asks for them.
 import uuid
 
 from app.core.config import Settings
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.worker_complaint import WorkerComplaint
 from tests.conftest import auth_header
 

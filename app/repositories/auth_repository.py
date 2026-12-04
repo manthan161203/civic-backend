@@ -7,8 +7,8 @@ from typing import Optional
 from sqlalchemy import select, update
 
 from app.core.time import now_utc
-from app.models.otp import OTP
-from app.models.refresh_token import RefreshToken
+from app.models.otp_model import OTP
+from app.models.refresh_token_model import RefreshToken
 from app.repositories.base_repository import BaseRepository
 
 

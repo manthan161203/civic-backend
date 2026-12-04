@@ -29,8 +29,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.user import User
-from app.schemas.auth import UserResponse
+from app.models.user_model import User
+from app.schemas.auth_schemas import UserResponse
 from app.services.utils import check_resource_exists, get_user_by_phone
 
 logger = get_logger("setup")

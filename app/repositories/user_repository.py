@@ -7,7 +7,7 @@ from typing import Optional
 from sqlalchemy import select
 
 from app.constants.enums import UserRole
-from app.models.user import User
+from app.models.user_model import User
 from app.repositories.base_repository import BaseRepository
 from app.utils.geo_math import BoundingBox
 

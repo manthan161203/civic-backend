@@ -27,8 +27,8 @@ from app.core.config import settings
 from app.core.logger import get_logger
 from app.core.security import create_access_token
 from app.core.time import now_utc
-from app.models.refresh_token import RefreshToken
-from app.models.user import User
+from app.models.refresh_token_model import RefreshToken
+from app.models.user_model import User
 from app.repositories.auth_repository import RefreshTokenRepository
 
 logger = get_logger(__name__)

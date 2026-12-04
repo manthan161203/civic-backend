@@ -53,7 +53,7 @@ def main():
     print("\nConnecting to database...")
     try:
         from app.database import SessionLocal, check_db_connection
-        from app.models.user import User
+        from app.models.user_model import User
         from app.models import __all__ as _  # ensure all models are registered
         from app.services.utils import get_user_by_phone
     except Exception as e:

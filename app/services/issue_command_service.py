@@ -32,12 +32,12 @@ from app.core.exceptions import (
 from app.core.logger import get_logger
 from app.core.time import now_utc
 from app.models.custom_issue_type import CustomIssueType
-from app.models.issue import Issue
-from app.models.location import Ward
-from app.models.user import User
+from app.models.issue_model import Issue
+from app.models.location_model import Ward
+from app.models.user_model import User
 from app.repositories.issue_repository import IssueRepository
 from app.repositories.user_repository import UserRepository
-from app.schemas.issue import IssueCreate, IssueResponse, IssueUpdate
+from app.schemas.issue_schemas import IssueCreate, IssueResponse, IssueUpdate
 from app.services.issue_query_service import to_issue_responses
 from app.services.utils import validate_photo_file
 from app.utils.geo_math import bounding_box, haversine_km

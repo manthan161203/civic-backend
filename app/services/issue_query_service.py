@@ -20,11 +20,11 @@ from app.constants.sla import AT_RISK_HOURS, sla_hours_for
 from app.core.exceptions import ResourceNotFoundError
 from app.core.pagination import PageParams, build_page
 from app.core.time import now_utc
-from app.models.issue import Issue
-from app.models.user import User
+from app.models.issue_model import Issue
+from app.models.user_model import User
 from app.repositories.issue_repository import IssueRepository, matches_search_text
-from app.schemas.api_response import PageResponse
-from app.schemas.issue import (
+from app.schemas.api_response_schemas import PageResponse
+from app.schemas.issue_schemas import (
     IssueResponse,
     IssueSlaResponse,
     IssueTimelineEvent,
@@ -33,7 +33,7 @@ from app.schemas.issue import (
     SlaIssueSummary,
     WardHealthResponse,
 )
-from app.services.issue_access import ensure_worker_may_read
+from app.services.issue_access_service import ensure_worker_may_read
 from app.services.ward_health_service import calculate_ward_health, find_ward_stats
 from app.utils.geo_math import bounding_box, haversine_km
 

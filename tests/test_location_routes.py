@@ -6,8 +6,8 @@ import pytest
 import pytest_asyncio
 
 from app.constants.enums import UserRole
-from app.integrations.geocoding import Coordinates
-from app.models.location import District, Taluka, Ward
+from app.integrations.geocoding.nominatim_client import Coordinates
+from app.models.location_model import District, Taluka, Ward
 from app.services import location_service
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_user

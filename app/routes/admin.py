@@ -47,10 +47,10 @@ from app.database import get_db
 from app.models.announcement import Announcement
 from app.models.geofence import Geofence
 from app.models.geofence_alert import GeofenceAlert
-from app.models.issue import Issue
+from app.models.issue_model import Issue
 from app.models.issue_flag import IssueFlag
-from app.models.location import Taluka, Ward
-from app.models.user import User
+from app.models.location_model import Taluka, Ward
+from app.models.user_model import User
 from app.core.config import settings
 from app.schemas.admin import (
     AssignWorker,
@@ -64,12 +64,12 @@ from app.schemas.admin import (
     UpdateGeofenceRequest,
     WorkerInvitationResult,
 )
-from app.schemas.auth import UserResponse
+from app.schemas.auth_schemas import UserResponse
 
 # Admins get the variants carrying the reporter's phone number. Every other
 # router uses the plain IssueResponse, which has no phone field to emit — see
 # the docstring on IssueReporterInfo.
-from app.schemas.issue import IssueAdminListResponse, IssueAdminResponse
+from app.schemas.issue_schemas import IssueAdminListResponse, IssueAdminResponse
 from app.services.utils import (
     apply_not_deleted_filter,
     apply_active_filter,
@@ -79,7 +79,7 @@ from app.services.token_service import revoke_all_user_tokens
 from app.services.admin_override import (
     log_override_access,
 )
-from app.services.issue_access import get_readable_issue_or_404
+from app.services.issue_access_service import get_readable_issue_or_404
 from app.core.exceptions import ResourceNotFoundError, ValidationError, ProcessingError
 from app.utils.geo_math import bounding_box, haversine_km
 
@@ -698,7 +698,7 @@ def assign_worker(
             query = query.filter(User.ward_id == current_user.ward_id)
         elif current_user.taluka_id:
             # Taluka admin can only assign workers in their taluka's wards
-            from app.models.location import Ward as WardModel
+            from app.models.location_model import Ward as WardModel
 
             taluka_wards = (
                 db.query(WardModel.id)
@@ -708,7 +708,7 @@ def assign_worker(
             query = query.filter(User.ward_id.in_(taluka_wards))
         elif current_user.district_id:
             # District admin can only assign workers in their district's talukas/wards
-            from app.models.location import Taluka as TalukaModel, Ward as WardModel
+            from app.models.location_model import Taluka as TalukaModel, Ward as WardModel
 
             district_talukas = (
                 db.query(TalukaModel.id)
@@ -1295,7 +1295,7 @@ def get_my_scope(
             "ward_id": null, "ward_name": null,
         }
     """
-    from app.models.location import (
+    from app.models.location_model import (
         District as DistrictModel,
         Taluka as TalukaModel,
         Ward as WardModel,
@@ -1550,13 +1550,13 @@ async def create_worker(
 
         # Auto-populate taluka_id and district_id from ward hierarchy
         if ward_id:
-            from app.models.location import Ward
+            from app.models.location_model import Ward
 
             ward_obj = db.query(Ward).filter(Ward.id == ward_id).first()
             if ward_obj:
                 taluka_id = ward_obj.taluka_id
                 # Get district from taluka
-                from app.models.location import Taluka
+                from app.models.location_model import Taluka
 
                 taluka_obj = db.query(Taluka).filter(Taluka.id == taluka_id).first()
                 if taluka_obj:
@@ -1702,7 +1702,7 @@ def update_worker(
         if body.ward_id is not None:
             worker.ward_id = body.ward_id
             # Auto-populate taluka_id and district_id from ward hierarchy
-            from app.models.location import Ward, Taluka
+            from app.models.location_model import Ward, Taluka
 
             ward_obj = db.query(Ward).filter(Ward.id == body.ward_id).first()
             if ward_obj:
@@ -1793,7 +1793,7 @@ def worker_leaderboard(
 
         board = []
         # Pre-load ward names for all workers to avoid N+1
-        from app.models.location import Ward as WardModel
+        from app.models.location_model import Ward as WardModel
 
         ward_ids = {w.ward_id for w in workers if w.ward_id}
         ward_map = {}

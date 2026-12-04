@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.database import build_async_database_url
-from app.models.location import District
+from app.models.location_model import District
 from app.repositories.location_repository import DistrictRepository
 
 pytest_plugins = ["tests.support.async_db"]

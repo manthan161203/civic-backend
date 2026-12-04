@@ -25,7 +25,7 @@ from app.database import Base
 
 if TYPE_CHECKING:
     from app.models.admin_message import AdminMessage
-    from app.models.issue import Issue
+    from app.models.issue_model import Issue
     from app.models.notification import Notification
 
 

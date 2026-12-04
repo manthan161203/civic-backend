@@ -22,9 +22,9 @@ from app.core.time import now_local, now_utc
 from app.core.deps import require_role
 from app.core.logger import get_logger
 from app.database import get_db
-from app.models.issue import Issue
-from app.models.user import User
-from app.schemas.issue import IssueResponse
+from app.models.issue_model import Issue
+from app.models.user_model import User
+from app.schemas.issue_schemas import IssueResponse
 from app.schemas.worker import TaskAcceptReject, WorkerStats, WorkerStatusUpdate, LocationUpdate
 from app.services.ai_service import verify_resolution
 from app.services.notification_service import (
@@ -102,7 +102,7 @@ def worker_leaderboard(
     """
     try:
         from sqlalchemy import func as _func
-        from app.models.issue import Issue as _Issue
+        from app.models.issue_model import Issue as _Issue
 
         # Single aggregated query instead of N+1 per-worker queries
         stats_q = (
