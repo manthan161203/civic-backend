@@ -122,3 +122,32 @@ async def test_admin_survey_stats_are_scoped_and_never_name_the_citizen(
     assert legacy.status_code == 200, legacy.text
     assert len(legacy.json()["all_surveys"]) == 1
     assert str(reporter.id) not in legacy.text
+
+
+async def test_admin_survey_list_filters_on_the_server(async_client, async_session):
+    """The console filtered the full list in the browser; with paging it asks the server."""
+    super_admin = await make_async_user(async_session, UserRole.ADMIN)
+    reporter = await make_async_user(async_session)
+    fast = await make_async_issue(async_session, reporter, status="resolved")
+    slow = await make_async_issue(async_session, reporter, status="resolved")
+    await _survey(async_session, fast, reporter, feedback="quick crew")
+    slow_survey = await _survey(async_session, slow, reporter, feedback="took weeks")
+    slow_survey.speed_rating = 1
+    slow_survey.fully_resolved = False
+    await async_session.flush()
+
+    by_speed = await async_client.get(
+        "/api/v1/admin/surveys", headers=auth_header(super_admin), params={"speed_rating": 1}
+    )
+    by_text = await async_client.get(
+        "/api/v1/admin/surveys", headers=auth_header(super_admin), params={"q": "QUICK"}
+    )
+    by_resolution = await async_client.get(
+        "/api/v1/admin/surveys",
+        headers=auth_header(super_admin),
+        params={"fully_resolved": "false"},
+    )
+
+    assert [item["issue_id"] for item in by_speed.json()["data"]["items"]] == [str(slow.id)]
+    assert [item["issue_id"] for item in by_text.json()["data"]["items"]] == [str(fast.id)]
+    assert [item["issue_id"] for item in by_resolution.json()["data"]["items"]] == [str(slow.id)]

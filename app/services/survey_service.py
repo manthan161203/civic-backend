@@ -9,7 +9,9 @@
 """
 
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +31,13 @@ from app.schemas.api_response_schemas import PageResponse
 from app.schemas.survey_schemas import SurveyCreateRequest, SurveyResponse, SurveyStatsResponse
 
 FINISHED_STATUSES = (IssueStatus.RESOLVED, IssueStatus.CLOSED)
+
+
+@dataclass(frozen=True)
+class SurveyFilters:
+    speed_rating: Optional[int] = None
+    is_fully_resolved: Optional[bool] = None
+    search_text: Optional[str] = None
 
 
 async def submit_survey(
@@ -87,11 +96,20 @@ async def calculate_stats(
 
 
 async def list_in_scope(
-    session: AsyncSession, admin: User, period_days: int, page: PageParams
+    session: AsyncSession,
+    admin: User,
+    period_days: int,
+    page: PageParams,
+    filters: SurveyFilters = SurveyFilters(),
 ) -> PageResponse[SurveyResponse]:
     repository = SurveyRepository(session)
     since = now_utc() - timedelta(days=period_days)
-    surveys, total = await repository.list_page(
-        repository.select_in_scope(admin, since), offset=page.offset, limit=page.size
+    statement = repository.select_in_scope(
+        admin,
+        since,
+        speed_rating=filters.speed_rating,
+        is_fully_resolved=filters.is_fully_resolved,
+        search_text=filters.search_text,
     )
+    surveys, total = await repository.list_page(statement, offset=page.offset, limit=page.size)
     return build_page([SurveyResponse.model_validate(survey) for survey in surveys], total, page)

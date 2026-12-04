@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import Select, String, case, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models.issue_model import Issue
@@ -40,16 +40,36 @@ class SurveyRepository(BaseRepository[SatisfactionSurvey]):
             .order_by(SatisfactionSurvey.created_at.desc(), SatisfactionSurvey.id.desc())
         )
 
-    def select_in_scope(self, admin: User, since: datetime) -> Select[Any]:
-        """Surveys since ``since`` on issues the admin may open, newest first."""
+    def select_in_scope(
+        self,
+        admin: User,
+        since: datetime,
+        *,
+        speed_rating: Optional[int] = None,
+        is_fully_resolved: Optional[bool] = None,
+        search_text: Optional[str] = None,
+    ) -> Select[Any]:
+        """Surveys since ``since`` on issues the admin may open, newest first; ``search_text``
+        matches the feedback or the start of the issue id."""
         readable_issue_ids = restrict_to_readable_issues(select(Issue.id), admin)
-        return (
-            select(SatisfactionSurvey)
-            .where(
-                SatisfactionSurvey.issue_id.in_(readable_issue_ids),
-                SatisfactionSurvey.created_at >= since,
+        statement = select(SatisfactionSurvey).where(
+            SatisfactionSurvey.issue_id.in_(readable_issue_ids),
+            SatisfactionSurvey.created_at >= since,
+        )
+        if speed_rating is not None:
+            statement = statement.where(SatisfactionSurvey.speed_rating == speed_rating)
+        if is_fully_resolved is not None:
+            statement = statement.where(SatisfactionSurvey.fully_resolved.is_(is_fully_resolved))
+        if search_text:
+            escaped = search_text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            statement = statement.where(
+                or_(
+                    SatisfactionSurvey.feedback.ilike(f"%{escaped}%"),
+                    cast(SatisfactionSurvey.issue_id, String).ilike(f"{escaped}%"),
+                )
             )
-            .order_by(SatisfactionSurvey.created_at.desc(), SatisfactionSurvey.id.desc())
+        return statement.order_by(
+            SatisfactionSurvey.created_at.desc(), SatisfactionSurvey.id.desc()
         )
 
     async def calculate_stats(self, admin: User, since: datetime) -> dict[str, Any]:
