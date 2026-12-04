@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from app.core.idempotency import IdempotencyMiddleware
 from app.main import RequestSizeLimitMiddleware, app, create_app
 
 
@@ -25,8 +26,9 @@ def test_middleware_order_matches_the_documented_stack():
     # user_middleware lists the outermost layer first.
     layers = [middleware.cls for middleware in create_app().user_middleware]
 
-    assert layers[-1] is CORSMiddleware
-    assert layers[-2] is RequestSizeLimitMiddleware
+    assert layers[-1] is IdempotencyMiddleware
+    assert layers[-2] is CORSMiddleware
+    assert layers[-3] is RequestSizeLimitMiddleware
 
 
 def test_oversized_body_still_gets_the_request_id_header():

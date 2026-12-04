@@ -223,7 +223,8 @@ Each PR contains:
   - [x] Redis rate limits and cache, keyed by user (B24; was in P5): a signed-in request counts
         against its user, an anonymous one against its address; ward health and the public
         leaderboard are cached for 60 s
-  - [ ] `Idempotency-Key` on `/api/v1` writes (B26)
+  - [x] `Idempotency-Key` on `/api/v1` writes (B26): the response is stored for 24 h and replayed
+        on a retry; a 5xx releases the key
   - [ ] indexes and bounded lists, unique keys for districts, talukas and wards (B14)
 - [ ] Gemini only (this replaces the old "chat and AI" item):
   - [ ] `app/integrations/ai/gemini_client.py`: async client, timeouts, retries with backoff,

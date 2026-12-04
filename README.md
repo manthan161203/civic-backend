@@ -72,6 +72,9 @@ tests/                     pytest against a real Postgres, each test rolled back
 - **`/api/v1/...`** is the new API. Every response uses one envelope:
   `{"success", "data", "message", "errors", "request_id"}`; lists put
   `{items, total, page, size}` in `data`. Routes are async and go route → service → repository.
+  A signed-in write that sends `Idempotency-Key` is done once: a retry with the same key gets the
+  first response back (`Idempotent-Replayed: true`), the same key with a different request gets
+  422, and a key whose first request is still running gets 409.
 - **Unversioned paths** (`/issues`, `/admin/...`) are the original API. Domains that have moved
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
@@ -137,6 +140,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #30 | `feat/idempotency-keys` | `Idempotency-Key` honoured on `/api/v1` writes: a retried request gets the first response instead of running twice |
 | #29 | `feat/redis-limits-cache` | Rate limits in Redis, shared by every worker and keyed by user; ward health and the public leaderboard cached for 60 s |
 | #28 | `fix/fanout-and-escalation-scope` | Announcements reach every citizen in their area once, even after a retry; escalations alert only the issue's own area |
 | #27 | `feat/outbox` | Push notifications and status SMS are queued in an outbox and delivered by the jobs process, never inside a request |
