@@ -3,6 +3,8 @@ refused in production, and never a switch that turns verification off."""
 
 import ssl
 
+import certifi
+
 from app.core.config import Settings, collect_problems
 from app.integrations.http_tls import build_verify
 
@@ -12,8 +14,8 @@ def test_without_an_extra_ca_httpx_keeps_its_default_strict_verification():
 
 
 def test_an_extra_ca_is_trusted_with_verification_still_on():
-    # Any PEM bundle will do; the system's own is always there.
-    context = build_verify(ssl.get_default_verify_paths().cafile)
+    # Any PEM bundle will do; httpx always brings certifi's.
+    context = build_verify(certifi.where())
 
     assert isinstance(context, ssl.SSLContext)
     assert context.verify_mode == ssl.CERT_REQUIRED
