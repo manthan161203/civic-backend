@@ -209,3 +209,13 @@ have running.
 **A stale test database.** The suite drops and recreates its schema each run, so
 a model change is picked up automatically. It refuses to do that against any
 database whose name does not contain "test".
+
+## Behind a firewall that inspects TLS
+
+Some office networks (a FortiGate, for example) re-sign outbound HTTPS with their own CA.
+Python 3.13 rejects those certificates (`Missing Authority Key Identifier`), so address
+lookups through Nominatim answer 503 even though `curl` works. Save the firewall's CA
+certificate (PEM) somewhere outside the repository, or in the git-ignored `credentials/`,
+and point `EXTRA_CA_BUNDLE_PATH` at it in `.env`. Certificates are still verified against
+that CA and the system's own; only the strict format check is relaxed. Production refuses
+to start with this set. Alternatively, `GEOCODING_BACKEND=console` works offline.
