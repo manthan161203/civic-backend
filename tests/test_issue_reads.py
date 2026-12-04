@@ -96,7 +96,7 @@ async def test_issue_list_returns_422_for_unknown_status(async_client, people):
 
 
 async def test_following_lists_upvoted_issues_of_others(async_client, async_session, people):
-    from app.models.issue_vote import IssueVote
+    from app.models.issue_vote_model import IssueVote
 
     followed = await make_async_issue(
         async_session, people["other_citizen"], description="followed"

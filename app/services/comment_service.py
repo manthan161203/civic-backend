@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import ADMIN_ROLES, UserRole
 from app.core.exceptions import AuthorizationError, ResourceNotFoundError, ValidationError
-from app.models.issue_comment import IssueComment
+from app.models.issue_comment_model import IssueComment
 from app.models.user_model import User
 from app.repositories.comment_repository import CommentRepository
 from app.schemas.issue_schemas import (

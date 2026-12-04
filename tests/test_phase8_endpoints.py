@@ -40,49 +40,7 @@ def _make_issue(db, reporter, **kwargs):
 # Comment access moved to tests/test_issue_comments.py with the comments domain (/api/v1).
 
 
-# ── Survey IDOR ───────────────────────────────────────────────────────────────
-
-
-def test_survey_is_not_readable_by_other_citizens(client, citizen, other_citizen, db):
-    """Any citizen could read any other citizen's rating and free-text feedback."""
-    from app.models.satisfaction_survey import SatisfactionSurvey
-
-    issue = _make_issue(db, other_citizen, status="resolved")
-    db.add(
-        SatisfactionSurvey(
-            id=uuid.uuid4(),
-            issue_id=issue.id,
-            citizen_id=other_citizen.id,
-            fully_resolved=True,
-            speed_rating=3,
-            would_report_again=True,
-            feedback="the worker was rude",
-        )
-    )
-    db.flush()
-
-    response = client.get(f"/issues/{issue.id}/survey", headers=auth_header(citizen))
-    assert response.status_code == 404
-    assert "rude" not in response.text
-
-
-def test_reporter_can_read_own_survey(client, citizen, db):
-    from app.models.satisfaction_survey import SatisfactionSurvey
-
-    issue = _make_issue(db, citizen, status="resolved")
-    db.add(
-        SatisfactionSurvey(
-            id=uuid.uuid4(),
-            issue_id=issue.id,
-            citizen_id=citizen.id,
-            fully_resolved=True,
-            speed_rating=3,
-            would_report_again=True,
-            feedback="good",
-        )
-    )
-    db.flush()
-    assert client.get(f"/issues/{issue.id}/survey", headers=auth_header(citizen)).status_code == 200
+# Survey access moved to tests/test_issue_surveys.py with the surveys domain (/api/v1).
 
 
 # ── Pagination metadata ───────────────────────────────────────────────────────
@@ -143,7 +101,7 @@ def test_sync_accept_task_actually_starts_it(client, citizen, worker, db):
 
 def test_sync_replay_does_not_reapply(client, citizen, worker, db):
     """client_id is documented as a dedup key and was never checked."""
-    from app.models.issue_comment import IssueComment
+    from app.models.issue_comment_model import IssueComment
 
     issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
     action = {

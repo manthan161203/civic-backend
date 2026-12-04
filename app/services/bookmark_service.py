@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ResourceNotFoundError
-from app.models.issue_bookmark import IssueBookmark
+from app.models.issue_bookmark_model import IssueBookmark
 from app.models.user_model import User
 from app.repositories.bookmark_repository import BookmarkRepository
 from app.services.issue_query_service import get_readable_issue

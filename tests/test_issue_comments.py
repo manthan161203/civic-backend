@@ -9,7 +9,7 @@ import pytest
 from unittest.mock import AsyncMock
 
 from app.constants.enums import UserRole
-from app.models.issue_comment import IssueComment
+from app.models.issue_comment_model import IssueComment
 from app.services import comment_service
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user

@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models.issue_model import Issue
-from app.models.issue_vote import IssueVote
+from app.models.issue_vote_model import IssueVote
 from app.repositories.base_repository import BaseRepository
 
 

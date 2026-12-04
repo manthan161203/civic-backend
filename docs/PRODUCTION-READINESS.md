@@ -263,7 +263,15 @@ Each PR contains:
         flag must name a comment of that issue the reader can see and always stores its issue
         (M5 backfills, removes duplicates, adds the unique partial indexes); legacy routes are
         adapters (B16, B17, B22)
-  - [ ] disputes, surveys, custom types (B18, B19, B20)
+  - [x] disputes, surveys and custom issue types (`dispute_service`, `survey_service`,
+        `custom_issue_type_service`; admin routes in `app/api/v1/routes/admin/`): only the
+        reporter disputes, only a resolved issue, under the issue's row lock; one active dispute
+        per issue (M6); alerts go to the admins over the issue; admins move a dispute to
+        `under_review`, and a rejection restores the resolution with its time; only the reporter
+        answers the survey, a repeat is a 409; admin survey stats are SQL totals plus a paginated
+        list without the citizen's id; only the state admin approves a custom type, and a new
+        label is counted with one upsert; legacy routes are adapters; the comment, vote, bookmark,
+        flag, dispute, survey and custom-type models renamed to `*_model.py` (B18, B19, B20)
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
         severity and description; nothing is filed until the citizen confirms

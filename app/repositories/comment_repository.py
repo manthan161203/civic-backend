@@ -7,7 +7,7 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.models.issue_comment import IssueComment
+from app.models.issue_comment_model import IssueComment
 from app.repositories.base_repository import BaseRepository
 
 

@@ -7,7 +7,7 @@ from typing import Optional
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.models.issue_bookmark import IssueBookmark
+from app.models.issue_bookmark_model import IssueBookmark
 from app.repositories.base_repository import BaseRepository
 
 

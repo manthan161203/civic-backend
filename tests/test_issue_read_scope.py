@@ -1,8 +1,8 @@
 """Side endpoints that read an issue without the scope check the main ones have.
 
 Each of these let a scoped admin (or a worker) reach an issue outside their
-jurisdiction: the chat context (tested in `test_chat_assistant.py`), the squad lookup, the timeline, the dispute list,
-the single-issue read itself, and the AI `team_workload` tool, whose issue counts
+jurisdiction: the chat context (tested in `test_chat_assistant.py`), the squad lookup, the timeline,
+the single-issue read itself (the dispute list is in `test_issue_disputes.py`), and the AI `team_workload` tool, whose issue counts
 were scoped while its worker list covered the whole state. They all go through
 `app/services/issue_access_service.py` now.
 """
@@ -38,24 +38,6 @@ def _issue(db, *, ward, reporter, desc="issue", assigned_worker=None, is_deleted
 @pytest.fixture
 def out_of_scope_issue(db, hierarchy, citizen):
     return _issue(db, ward=hierarchy["other_ward"], reporter=citizen, desc="secret other ward")
-
-
-class TestDisputes:
-    def test_issue_disputes_returns_404_for_out_of_scope_admin(
-        self, client, ward_admin, out_of_scope_issue
-    ):
-        response = client.get(
-            f"/issues/{out_of_scope_issue.id}/disputes", headers=auth_header(ward_admin)
-        )
-        assert response.status_code == 404
-
-    def test_issue_disputes_returns_403_for_unassigned_worker(
-        self, client, worker, out_of_scope_issue
-    ):
-        response = client.get(
-            f"/issues/{out_of_scope_issue.id}/disputes", headers=auth_header(worker)
-        )
-        assert response.status_code == 403
 
 
 class TestSquad:

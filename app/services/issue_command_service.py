@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
-from sqlalchemy import func, inspect, select, update
+from sqlalchemy import func, inspect, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -35,10 +35,10 @@ from app.core.exceptions import (
 from app.core.logger import get_logger
 from app.core.database import is_lock_timeout
 from app.core.time import local_tz, now_utc
-from app.models.custom_issue_type import CustomIssueType
 from app.models.issue_model import Issue
 from app.models.location_model import Ward
 from app.models.user_model import User
+from app.repositories.custom_issue_type_repository import CustomIssueTypeRepository
 from app.repositories.issue_repository import IssueRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.issue_schemas import IssueCreate, IssueResponse, IssueUpdate
@@ -104,7 +104,7 @@ def validate_status_transition(current_status: str, new_status: str, role: str) 
         )
 
 
-def _set_status(issue: Issue, new_status: str) -> None:
+def set_issue_status(issue: Issue, new_status: str) -> None:
     """Change the status and keep ``resolved_at`` in step with it.
 
     PATCH never set ``resolved_at``, only the worker task route did, so issues
@@ -155,7 +155,7 @@ async def _run_side_effect(session: AsyncSession, description: str, work) -> Non
             await session.refresh(held_object)
 
 
-async def _find_live_for_update(session: AsyncSession, issue_id: uuid.UUID) -> Optional[Issue]:
+async def lock_live_issue(session: AsyncSession, issue_id: uuid.UUID) -> Optional[Issue]:
     """The live issue, locked for this transaction; 409 when another change holds it too long."""
     try:
         return await IssueRepository(session).find_live_for_update(issue_id)
@@ -198,16 +198,8 @@ async def _ensure_under_daily_limit(session: AsyncSession, reporter: User) -> No
 async def _remember_custom_type(session: AsyncSession, label: str, suggested_by: uuid.UUID) -> None:
     """Count a free-text "other" type, so admins can approve the common ones as real types."""
     slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
-    if not slug:
-        return
-    counted = await session.scalar(
-        update(CustomIssueType)
-        .where(CustomIssueType.slug == slug)
-        .values(usage_count=CustomIssueType.usage_count + 1)
-        .returning(CustomIssueType.id)
-    )
-    if counted is None:
-        session.add(CustomIssueType(label=label, slug=slug, suggested_by=suggested_by))
+    if slug:
+        await CustomIssueTypeRepository(session).count_use(slug, label, suggested_by)
 
 
 async def report_issue(
@@ -516,7 +508,7 @@ async def add_photos(
 
     # Parallel uploads each appended to the list they had read, so only the last
     # request's photos survived and the photo limit could be passed.
-    locked = await _find_live_for_update(session, issue_id)
+    locked = await lock_live_issue(session, issue_id)
     if locked is None:
         raise ResourceNotFoundError("Issue", issue_id)
     _ensure_may_change_photos(locked, user, kind)
@@ -564,7 +556,7 @@ async def _get_issue_for_admin(
     With ``for_update`` it is locked for the rest of the transaction."""
     repository = IssueRepository(session)
     issue = (
-        await _find_live_for_update(session, issue_id)
+        await lock_live_issue(session, issue_id)
         if for_update
         else await repository.find_live(issue_id)
     )
@@ -588,7 +580,7 @@ async def update_issue(
     if is_admin:
         issue = await _get_issue_for_admin(session, issue_id, user, for_update=True)
     else:
-        found = await _find_live_for_update(session, issue_id)
+        found = await lock_live_issue(session, issue_id)
         if found is None:
             raise ResourceNotFoundError("Issue", issue_id)
         issue = found
@@ -608,7 +600,7 @@ async def update_issue(
             is_first_rating = issue.citizen_rating is None
             issue.citizen_rating = request.citizen_rating
         if request.status == IssueStatus.CLOSED and issue.status == IssueStatus.RESOLVED:
-            _set_status(issue, IssueStatus.CLOSED)
+            set_issue_status(issue, IssueStatus.CLOSED)
 
     if is_admin:
         if request.priority is not None:
@@ -630,7 +622,7 @@ async def update_issue(
                     f"After-photo is required to resolve a {issue.priority}-priority issue. "
                     "Upload via POST /issues/{id}/photos?photo_type=after first."
                 )
-            _set_status(issue, new_status)
+            set_issue_status(issue, new_status)
         if request.resolution_notes is not None:
             issue.resolution_notes = request.resolution_notes
 
@@ -643,7 +635,7 @@ async def update_issue(
         if not await user_repository.is_inside_scope_of(request.assigned_worker_id, user):
             raise AuthorizationError("assign", "a worker outside your area")
         issue.assigned_worker_id = request.assigned_worker_id
-        _set_status(issue, IssueStatus.ASSIGNED)
+        set_issue_status(issue, IssueStatus.ASSIGNED)
 
     await session.commit()
     worker_id = issue.assigned_worker_id
@@ -721,7 +713,7 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     if user.role in ADMIN_ROLES:
         issue = await _get_issue_for_admin(session, issue_id, user, for_update=True)
     else:
-        found = await _find_live_for_update(session, issue_id)
+        found = await lock_live_issue(session, issue_id)
         if found is None:
             raise ResourceNotFoundError("Issue", issue_id)
         issue = found
@@ -730,7 +722,7 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     if issue.status != IssueStatus.RESOLVED:
         raise InvalidRequestError("Only resolved issues can be reopened")
 
-    _set_status(issue, IssueStatus.OPEN)
+    set_issue_status(issue, IssueStatus.OPEN)
     issue.assigned_worker_id = None
     if issue.resolution_notes:
         issue.resolution_notes = f"{REOPENED_NOTE_PREFIX}{issue.resolution_notes}"
@@ -750,11 +742,11 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
             notification_type="system",
             issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
         )
-    await _reassign_reopened_issue(session, issue_id)
+    await reassign_reopened_issue(session, issue_id)
     return await respond_with_issue(session, issue_id, user)
 
 
-async def _reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
+async def reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
     from app.services.geo_service import auto_assign
     from app.services.notification_service import notify_localized
 

@@ -54,6 +54,18 @@ class FlagStatus(StrEnum):
     DISMISSED = "dismissed"
 
 
+class DisputeStatus(StrEnum):
+    """Postgres ``dispute_status``: open → under_review → accepted or rejected."""
+
+    OPEN = "open"
+    UNDER_REVIEW = "under_review"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
+ACTIVE_DISPUTE_STATUSES = (DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW)
+
+
 class IssuePriority(StrEnum):
     """Postgres ``issue_priority``."""
 

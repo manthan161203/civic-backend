@@ -18,7 +18,7 @@ from app.core.deps import get_current_user
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.issue_model import Issue
-from app.models.issue_comment import IssueComment
+from app.models.issue_comment_model import IssueComment
 from app.models.sync_action import SyncedAction
 from app.models.user_model import User
 
