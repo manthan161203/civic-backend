@@ -232,14 +232,11 @@ class Settings(BaseSettings):
     AI_MONTHLY_BUDGET_USD: float = 50.0
     # Per signed-in user, shared by POST /api/v1/chat and the legacy POST /chat.
     AI_CHAT_TURNS_PER_USER_PER_DAY: int = 30
+    # Per signed-in user, shared by POST /api/v1/ai/transcriptions and /issues/transcribe.
+    AI_TRANSCRIPTIONS_PER_USER_PER_DAY: int = 10
     # Ceilings on every outbound model call. Without a timeout a hung provider
     # holds a worker thread until the client gives up; without a token cap a
     # single reply can run up an unbounded bill.
-    # Whisper audio transcription. Read via a raw os.environ.get() in
-    # issues.py, so it was the one config value in the app that bypassed the
-    # whole Settings layer — absent from .env.example and invisible to
-    # validate_settings, meaning nothing told you the feature was switched off.
-    OPENAI_API_KEY: str = ""
     AI_REQUEST_TIMEOUT_SECONDS: float = 30.0
     AI_MAX_TOKENS: int = 1024
 

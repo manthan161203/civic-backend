@@ -3,6 +3,9 @@ Every prompt sent to an AI model, in one place.
 Edit here to tune AI behaviour without touching service logic.
 """
 
+from app.constants.enums import Language
+
+
 # ── Issue Classification ──────────────────────────────────────────────────────
 # Called when a citizen uploads a before-photo of a civic issue.
 
@@ -163,3 +166,24 @@ Rules:
 - Lead with whatever most needs attention. If nothing does, say so plainly.
 - No preamble, no headings, no bullet points. Plain prose.
 - If the data is too sparse to say anything useful, say exactly that."""
+
+
+# ── Voice transcription ───────────────────────────────────────────────────────
+# Sent with a citizen's voice note (app/services/transcription_service.py).
+
+TRANSCRIPTION_LANGUAGE_NAMES = {
+    Language.ENGLISH: "English",
+    Language.HINDI: "Hindi, written in Devanagari",
+    Language.GUJARATI: "Gujarati, written in Gujarati script",
+}
+
+
+def build_transcription_prompt(language: Language) -> str:
+    """The instruction sent after the audio, naming the language the speaker most likely uses."""
+    return (
+        "Transcribe the speech in this voice note word for word. It describes a civic problem "
+        f"such as a pothole, garbage, a broken streetlight or a blocked drain. The speaker most "
+        f"likely uses {TRANSCRIPTION_LANGUAGE_NAMES[language]}; write any other language in its "
+        "own script. Reply with the transcript only: no preamble, no labels, no translation. "
+        "If there is no speech, reply with nothing."
+    )

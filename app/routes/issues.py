@@ -13,7 +13,7 @@ Frontend Integration Notes:
 import uuid
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -24,7 +24,13 @@ from app.constants.enums import (
     ADMIN_ROLES as ADMIN_ROLE_ENUMS,
     IssuePriority,
     IssueStatus,
+    Language,
     UserRole,
+)
+from app.api.v1.routes.ai_routes import (
+    TRANSCRIPTION_ERRORS,
+    TRANSCRIPTION_RATE_LIMIT_SCOPE,
+    transcription_limit,
 )
 from app.core.database import get_async_session
 from app.core.deps import (
@@ -35,6 +41,7 @@ from app.core.deps import (
     require_role_async,
 )
 from app.core.pagination import PageParams
+from app.core.rate_limit import limiter
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.issue_model import Issue
@@ -53,7 +60,7 @@ from app.services.utils import (
     validate_issue_status_filter,
 )
 from app.schemas.api_response_schemas import PageResponse
-from app.services import issue_command_service, issue_query_service
+from app.services import issue_command_service, issue_query_service, transcription_service
 from app.services.issue_command_service import UploadedPhoto
 from app.services.issue_query_service import IssueFilters
 from app.services.ward_health_service import DEFAULT_WINDOW_DAYS
@@ -598,120 +605,23 @@ async def issue_sla_status(
     return sla.model_dump(mode="json")
 
 
-# ── Multilingual Voice Transcription ─────────────────────────────────────────
+# ── Voice transcription ──────────────────────────────────────────────────────
 
 
-@router.post("/transcribe", response_model=dict)
+@router.post(
+    "/transcribe",
+    response_model=dict,
+    summary="Legacy: use POST /api/v1/ai/transcriptions",
+    responses=TRANSCRIPTION_ERRORS,
+)
+@limiter.shared_limit(transcription_limit, scope=TRANSCRIPTION_RATE_LIMIT_SCOPE)
 async def transcribe_audio(
-    audio: UploadFile = File(..., description="Audio file (.m4a, .wav, .mp3, .ogg)"),
-    language: str = Query("hi", description="Language code (e.g. hi, mr, en, gu, ta)"),
-    current_user: User = Depends(get_current_user),
-):
-    """Transcribe an audio file to text using OpenAI Whisper (or fallback).
-
-    Supports multilingual voice reporting — citizens can speak in their
-    local language and the audio is transcribed to text for issue creation.
-
-    **Roles**: any authenticated user.
-
-    Args:
-        audio: Uploaded audio file.
-        language: BCP-47 language hint for the transcription model.
-
-    Returns:
-        ``{ "text": "transcribed content", "language": "hi", "duration_seconds": 12.5 }``
-    """
-    import os
-
-    ALLOWED_TYPES = {
-        "audio/m4a",
-        "audio/mp4",
-        "audio/mpeg",
-        "audio/wav",
-        "audio/ogg",
-        "audio/x-m4a",
-        "audio/aac",
-    }
-    ALLOWED_EXTENSIONS = {".m4a", ".mp4", ".mp3", ".wav", ".ogg", ".aac"}
-    # The request body cap applies first, so a larger limit here could never be
-    # reached; the old 25 MB promised users something the server refused.
-    MAX_SIZE = settings.MAX_BODY_SIZE
-
-    try:
-        # Validate file type. Both the extension and the declared content type
-        # must be acceptable — this was `ext not in ALLOWED and ctype not in
-        # ALLOWED`, i.e. rejected only when *both* were wrong, so `payload.exe`
-        # with `Content-Type: audio/mpeg` sailed through.
-        ext = os.path.splitext(audio.filename or "")[1].lower()
-        ctype = (audio.content_type or "").split(";")[0].strip()
-        if ext not in ALLOWED_EXTENSIONS or ctype not in ALLOWED_TYPES:
-            raise HTTPException(
-                status_code=400, detail="Unsupported audio format. Use .m4a, .mp3, .wav, or .ogg."
-            )
-
-        # Read audio data
-        audio_data = await audio.read()
-        if len(audio_data) > MAX_SIZE:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Audio file too large. Maximum {MAX_SIZE // (1024 * 1024)} MB.",
-            )
-        if len(audio_data) < 1000:
-            raise HTTPException(status_code=400, detail="Audio file too small or empty.")
-
-        logger.info(
-            f"Transcription request: user={current_user.id}, lang={language}, size={len(audio_data)}"
-        )
-
-        # A feature that is switched off is a 501, not a 200 with an empty
-        # string. Returning `{"text": ""}` is indistinguishable from a
-        # successful transcription of silence, so the client had no way to tell
-        # the difference and would show the user a blank result.
-        if not settings.OPENAI_API_KEY:
-            logger.warning("Transcription requested but OPENAI_API_KEY is not set")
-            raise HTTPException(
-                status_code=status.HTTP_501_NOT_IMPLEMENTED,
-                detail="Audio transcription is not configured on this server.",
-            )
-
-        try:
-            import httpx
-
-            # Bytes straight into the multipart body. This used to write the
-            # upload to a NamedTemporaryFile and read it back — synchronous disk
-            # I/O for up to 25 MB inside an `async def`, blocking the event loop
-            # twice over, purely to hand httpx a file object it did not need.
-            async with httpx.AsyncClient(timeout=settings.AI_REQUEST_TIMEOUT_SECONDS * 2) as client:
-                resp = await client.post(
-                    "https://api.openai.com/v1/audio/transcriptions",
-                    headers={"Authorization": f"Bearer {settings.OPENAI_API_KEY}"},
-                    files={
-                        "file": (audio.filename or "audio.m4a", audio_data, ctype or "audio/m4a")
-                    },
-                    data={"model": "whisper-1", "language": language},
-                )
-
-            if resp.status_code == 200:
-                text = resp.json().get("text", "").strip()
-                logger.info(f"Whisper transcription success: {len(text)} chars")
-                return {"text": text, "language": language, "model": "whisper-1"}
-
-            logger.warning(f"Whisper API error {resp.status_code}: {resp.text[:200]}")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Transcription provider returned an error. Please try again.",
-            )
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f"Whisper transcription failed: {e}", exc_info=True)
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Transcription is temporarily unavailable. Please try again.",
-            )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Transcription error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Transcription failed.")
+    request: Request,
+    audio: UploadFile = File(..., description="WAV, MP3, M4A, AAC, OGG, FLAC or WebM audio"),
+    language: Language = Query(Language.HINDI, description="The language spoken: en, hi or gu"),
+    current_user: User = Depends(get_current_user_async),
+) -> dict:
+    text = await transcription_service.transcribe_audio(
+        await audio.read(), language, user_id=current_user.id
+    )
+    return {"text": text, "language": language, "model": settings.GEMINI_TRANSCRIBE_MODEL}

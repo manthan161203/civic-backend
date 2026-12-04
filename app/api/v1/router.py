@@ -8,6 +8,7 @@ Domains move here one pull request at a time (roadmap P4).
 from fastapi import APIRouter
 
 from app.api.v1.routes import (
+    ai_routes,
     auth_routes,
     chat_routes,
     issue_routes,
@@ -39,3 +40,4 @@ api_v1_router.include_router(profile_routes.router)
 api_v1_router.include_router(location_routes.router)
 api_v1_router.include_router(issue_routes.router)
 api_v1_router.include_router(chat_routes.router)
+api_v1_router.include_router(ai_routes.router)

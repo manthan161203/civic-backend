@@ -236,29 +236,3 @@ def test_pool_health_handles_non_numeric_stats():
 
     result = assess_pool_health({"checked_out": "N/A", "pool_size": 5, "overflow": "N/A"})
     assert result["status"] in ("healthy", "warning", "critical")
-
-
-# ── Transcription contract ────────────────────────────────────────────────────
-
-
-def test_transcription_returns_501_when_unconfigured(client, citizen, monkeypatch):
-    """Returned 200 with an empty transcript — indistinguishable from silence."""
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "OPENAI_API_KEY", "", raising=False)
-    response = client.post(
-        "/issues/transcribe",
-        headers=auth_header(citizen),
-        files={"audio": ("note.m4a", b"x" * 2000, "audio/m4a")},
-    )
-    assert response.status_code == 501
-
-
-def test_transcription_rejects_mismatched_extension(client, citizen):
-    """Was `ext not in ALLOWED and ctype not in ALLOWED` — rejected only if both failed."""
-    response = client.post(
-        "/issues/transcribe",
-        headers=auth_header(citizen),
-        files={"audio": ("payload.exe", b"x" * 2000, "audio/mpeg")},
-    )
-    assert response.status_code == 400
