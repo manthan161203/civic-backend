@@ -59,3 +59,11 @@ class Language(StrEnum):
     ENGLISH = "en"
     HINDI = "hi"
     GUJARATI = "gu"
+
+
+class LocationLevel(StrEnum):
+    """One level of the district → taluka → ward hierarchy."""
+
+    DISTRICT = "district"
+    TALUKA = "taluka"
+    WARD = "ward"

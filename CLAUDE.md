@@ -75,9 +75,10 @@ app/schemas/         6 modules; ~30 more Pydantic models are still defined insid
 app/core/            config, deps (auth + scope), security, exceptions, logger, rate_limit, time
 app/database.py      engine, SessionLocal, get_db, Base
 app/core/database.py   async engine, AsyncSessionLocal, get_async_session (for /api/v1 code)
-app/repositories/      BaseRepository (find_by_id, list_page); repositories never commit
+app/repositories/      BaseRepository (find_by_id, list_page) + <domain>_repository.py; never commit
 app/utils/geo_math.py  haversine_km / haversine_meters / bounding_box: the only distance math
-app/api/v1/router.py   the /api/v1 router (only /meta so far); errors under /api/v1 use the envelope
+app/api/v1/router.py   the /api/v1 router: /meta + app/api/v1/routes/<domain>.py; errors use the envelope
+app/integrations/      third-party clients moved out of services (geocoding so far)
 app/constants/enums.py StrEnums for roles, statuses, priorities; new code compares against these
 alembic/             migrations (hand-written revision ids)
 tests/               pytest on real Postgres; helpers in tests/conftest.py
@@ -86,10 +87,13 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
 - **Middleware, outermost first:** `log_requests` (request id + security headers) → SlowAPI →
   request size limit → CORS → router.
 - **Auth:** HS256 JWT access + refresh (`app/core/security.py`, `app/services/auth_service.py`).
-  `get_current_user` in `app/core/deps.py` checks token type, active user and `tokens_valid_from`.
+  `get_current_user` in `app/core/deps.py` checks token type, active user and `tokens_valid_from`;
+  `/api/v1` routes use `get_current_user_async` / `require_role_async`, the same checks on the
+  async session.
   Refresh tokens are stored hashed and rotated.
 - **Roles:** citizen < worker < ward_admin < taluka_admin < district_admin < admin
-  (`ROLE_HIERARCHY` in `app/core/deps.py`). Route guards: `require_role(...)`, `require_any_admin`.
+  (`ROLE_HIERARCHY` in `app/core/deps.py`). Route guards: `require_role(...)`, `require_any_admin`,
+  and `require_role_async(UserRole...)` under `/api/v1`.
 - **Scope:** `get_admin_scope_filter`, `apply_admin_scope` and `user_scope_filter` in
   `app/core/deps.py` limit admins to their district, taluka or ward. They fail closed with `DENY_ALL`.
 - **Login paths:** phone OTP, password, Google, Aadhaar, worker invitation.
