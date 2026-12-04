@@ -75,7 +75,7 @@ from app.services.utils import (
     apply_active_filter,
     validate_issue_status_filter,
 )
-from app.services.auth_service import revoke_all_user_tokens
+from app.services.token_service import revoke_all_user_tokens
 from app.services.admin_override import (
     log_override_access,
 )

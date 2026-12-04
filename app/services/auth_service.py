@@ -1,233 +1,419 @@
-"""
-Auth Service — OTP Generation and Refresh Token Management
-===========================================================
-Provides cryptographically secure OTP generation and DB-backed JWT refresh
-tokens with per-token revocation support.
+"""Signing in and staying signed in: phone codes, passwords, Google, Aadhaar, refresh and logout.
 
-Refresh Token Design:
-- Tokens are JWTs signed with SECRET_KEY (30-day expiry).
-- A SHA-256 hash of each token is stored in the ``refresh_tokens`` table.
-- On logout, the hash is marked ``is_revoked=True`` — the token is dead even
-  if the JWT signature is still valid.
-- On account deletion, ALL tokens for the user are revoked atomically.
+Every flow that ends signed in returns a ``TokenResponse``. Owns the transaction
+for every write. The messages in the exceptions are shown to users as they are,
+so they never include provider errors, codes or tokens.
 """
 
-import hashlib
-import secrets
-import string
-from datetime import timedelta
+import asyncio
+import re
+import uuid
 from typing import Optional
 
-from jose import JWTError, jwt
-from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.time import now_utc
-from app.core.config import settings
+from app.constants.enums import UserRole
+from app.core.exceptions import (
+    AuthenticationError,
+    ConflictError,
+    ForbiddenError,
+    InvalidRequestError,
+    ServiceUnavailableError,
+    TooManyRequestsError,
+)
 from app.core.logger import get_logger
+from app.core.security import hash_password, verify_password
+from app.models.user import User
+from app.repositories.user_repository import UserRepository
+from app.schemas.auth import RegisterRequest, TokenResponse, UserResponse
+from app.services.otp_service import OtpCooldownError, OtpPurpose, consume_otp, issue_otp
+from app.services.sms_service import send_otp
+from app.services.token_service import (
+    TokenPair,
+    claim_refresh_token,
+    end_all_sessions,
+    issue_token_pair,
+    revoke_refresh_token,
+)
 
-logger = get_logger("auth_service")
+logger = get_logger(__name__)
 
-REFRESH_TOKEN_EXPIRE_DAYS = 30
+DEFAULT_COUNTRY_CODE = "+91"
+PHONE_IDENTIFIER_PATTERN = re.compile(r"^\+?[1-9]\d{9,14}$")
+
+INVALID_CODE_MESSAGE = "Invalid or expired OTP"
+DEACTIVATED_MESSAGE = "Account is deactivated"
+INVALID_CREDENTIALS_MESSAGE = "Invalid credentials"
+SMS_FAILED_MESSAGE = "Failed to send OTP via SMS. Please try again."
 
 
-def generate_otp() -> str:
-    """Generate a cryptographically random 6-digit numeric OTP.
+# ── Helpers ───────────────────────────────────────────────────────────────────
 
-    Uses ``secrets.choice`` (CSPRNG) instead of ``random`` for security.
 
-    Returns:
-        6-digit string, e.g. ``"483920"``.
+def normalize_phone(phone: str) -> str:
+    """``9876543210`` and ``+919876543210`` are the same account."""
+    phone = phone.strip()
+    return phone if phone.startswith("+") else DEFAULT_COUNTRY_CODE + phone
+
+
+def is_phone_identifier(identifier: str) -> bool:
+    return PHONE_IDENTIFIER_PATTERN.match(identifier) is not None
+
+
+async def hash_password_off_loop(password: str) -> str:
+    """bcrypt is deliberately slow; it runs in a thread so the event loop keeps serving."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def is_password_correct(password: str, password_hash: str) -> bool:
+    return await asyncio.to_thread(verify_password, password, password_hash)
+
+
+def is_pending_worker_invitation(user: User) -> bool:
+    """A worker who was invited and has not signed in yet; signing in activates them.
+
+    ``invitation_sent_at`` is what makes this safe: it is set when the invitation
+    goes out and cleared on the first password change and on deactivation, so a
+    deactivated worker cannot sign back in and flip their own account active.
     """
-    return "".join(secrets.choice(string.digits) for _ in range(6))
+    return (
+        user.role == UserRole.WORKER
+        and user.must_change_password
+        and user.invitation_sent_at is not None
+    )
 
 
-def _hash_token(token: str) -> str:
-    """SHA-256 hash a JWT string for safe DB storage.
-
-    Storing the hash instead of the raw token means a DB leak does not
-    expose active tokens.
-
-    Args:
-        token: Raw JWT string.
-
-    Returns:
-        Hex-encoded SHA-256 digest.
-    """
-    return hashlib.sha256(token.encode()).hexdigest()
+def _ensure_can_sign_in(user: User) -> None:
+    """Activate a pending worker; refuse any other inactive account."""
+    if user.is_active:
+        return
+    if is_pending_worker_invitation(user):
+        user.is_active = True
+        logger.info("Activated pending worker %s on first sign-in", user.id)
+        return
+    logger.warning("Sign-in attempt on deactivated account %s", user.id)
+    raise ForbiddenError(DEACTIVATED_MESSAGE)
 
 
-def create_refresh_token(user_id: str, db: Session, commit: bool = True) -> str:
-    """Create a DB-tracked refresh JWT for the given user.
+async def _finish_sign_in(
+    session: AsyncSession, user: User, *, method: str, include_must_change_password: bool = True
+) -> TokenResponse:
+    """Issue tokens, commit everything the flow changed, and build the response."""
+    # A new user's row must exist before the refresh token that points at it;
+    # with no ORM relationship between them, nothing else orders the inserts.
+    await session.flush()
+    tokens: TokenPair = issue_token_pair(session, user.id)
+    await session.commit()
+    await session.refresh(user)
+    logger.info("User %s signed in via %s", user.id, method)
+    return TokenResponse(
+        access_token=tokens.access_token,
+        refresh_token=tokens.refresh_token,
+        user=UserResponse.model_validate(user),
+        must_change_password=user.must_change_password if include_must_change_password else False,
+    )
 
-    Stores a SHA-256 hash of the token in the ``refresh_tokens`` table so it
-    can be individually revoked on logout without invalidating other sessions.
 
-    Args:
-        user_id: User's UUID string.
-        db:      SQLAlchemy database session.
-        commit:  Whether to commit immediately. Pass False when the caller
-                 will manage the transaction (e.g. atomic token rotation).
-
-    Returns:
-        Signed JWT refresh token string.
-
-    Raises:
-        Exception: If the token cannot be saved to the database.
-    """
-    from app.models.refresh_token import RefreshToken
-
-    expires_at = now_utc() + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS)
-    payload = {
-        "sub": str(user_id),
-        "type": "refresh",
-        "exp": expires_at,
-        # Without a unique claim the payload is {sub, type, exp} and `exp` only
-        # has second resolution, so two logins by the same user in the same
-        # second produce a byte-identical JWT. That collided on the token_hash
-        # unique index and returned a 500, and it also meant the two sessions
-        # shared one token — defeating the per-session revocation this table
-        # exists for.
-        "jti": secrets.token_urlsafe(16),
-    }
-    token = jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
-    token_hash = _hash_token(token)
-
+async def send_phone_code(session: AsyncSession, phone: str, purpose: OtpPurpose) -> str:
+    """Issue a code and text it. Raises 429 inside the cooldown and 503 when SMS fails."""
     try:
-        record = RefreshToken(
-            user_id=user_id,
-            token_hash=token_hash,
-            expires_at=expires_at,
+        code = await issue_otp(session, phone, purpose)
+    except OtpCooldownError as cooldown:
+        raise TooManyRequestsError(
+            f"Please wait {cooldown.retry_after_seconds} seconds before requesting another OTP.",
+            cooldown.retry_after_seconds,
+        ) from cooldown
+    if not await send_otp(phone, code):
+        logger.error("SMS delivery failed for a %s code", purpose.value)
+        raise ServiceUnavailableError(SMS_FAILED_MESSAGE)
+    return code
+
+
+# ── Phone code ────────────────────────────────────────────────────────────────
+
+
+async def send_sign_in_code(session: AsyncSession, phone: str) -> str:
+    """Text a sign-in code to ``phone`` and return it (the route echoes it only in development)."""
+    return await send_phone_code(session, phone, OtpPurpose.LOGIN)
+
+
+async def sign_in_with_code(session: AsyncSession, phone: str, code: str) -> TokenResponse:
+    """Check the code; sign in, creating a citizen account on first use."""
+    if not await consume_otp(session, phone, OtpPurpose.LOGIN, code):
+        logger.warning("Wrong or expired sign-in code")
+        raise InvalidRequestError(INVALID_CODE_MESSAGE)
+    user = await UserRepository(session).find_by_phone(phone)
+    if user is None:
+        # is_active explicitly: the column default only applies on insert.
+        user = User(id=uuid.uuid4(), phone=phone, is_active=True)
+        session.add(user)
+        logger.info("New account created by phone sign-in (user_id=%s)", user.id)
+    else:
+        _ensure_can_sign_in(user)
+    return await _finish_sign_in(session, user, method="phone code")
+
+
+async def is_phone_registered(session: AsyncSession, phone: str) -> bool:
+    return await UserRepository(session).is_phone_taken(normalize_phone(phone))
+
+
+# ── Password ──────────────────────────────────────────────────────────────────
+
+
+async def register_citizen(session: AsyncSession, request: RegisterRequest) -> None:
+    """Create a citizen with a password. They sign in afterwards with a phone code."""
+    repository = UserRepository(session)
+    phone = normalize_phone(request.phone)
+    email = request.email.strip()
+    if await repository.is_phone_taken(phone):
+        raise ConflictError("Phone number already registered")
+    if await repository.is_email_taken(email):
+        raise ConflictError("Email address already registered")
+    session.add(
+        User(
+            id=uuid.uuid4(),
+            phone=phone,
+            name=request.name.strip(),
+            email=email,
+            password_hash=await hash_password_off_loop(request.password),
+            role=UserRole.CITIZEN,
         )
-        db.add(record)
-        if commit:
-            db.commit()
-            logger.info(f"Refresh token created for user {user_id}")
-    except Exception as e:
-        logger.error(f"Failed to save refresh token for user {user_id}: {e}", exc_info=True)
-        raise
-
-    return token
+    )
+    await session.commit()
+    logger.info("New citizen registered with a password")
 
 
-def validate_refresh_token(token: str, db: Session) -> Optional[str]:
-    """Validate a refresh token: check JWT signature AND DB revocation status.
+async def _find_by_identifier(session: AsyncSession, identifier: str) -> Optional[User]:
+    """A phone number or an email address, whichever the user typed."""
+    repository = UserRepository(session)
+    identifier = identifier.strip()
+    if is_phone_identifier(identifier):
+        return await repository.find_by_phone(normalize_phone(identifier))
+    return await repository.find_by_email(identifier)
 
-    A token is valid only if:
-    1. The JWT signature is valid and not expired.
-    2. The token type claim is ``"refresh"``.
-    3. A matching non-revoked, non-expired record exists in the DB.
 
-    Implements retry logic for transient database errors with exponential backoff.
+async def sign_in_with_password(
+    session: AsyncSession, identifier: str, password: str
+) -> TokenResponse:
+    user = await _find_by_identifier(session, identifier)
+    if user is None:
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
+    if not user.password_hash:
+        raise InvalidRequestError("This account uses OTP login. Please use the OTP tab.")
+    if not await is_password_correct(password, user.password_hash):
+        logger.warning("Wrong password for user %s", user.id)
+        raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
+    _ensure_can_sign_in(user)
+    return await _finish_sign_in(session, user, method="password")
 
-    Args:
-        token: Raw JWT refresh token string.
-        db:    SQLAlchemy database session.
 
-    Returns:
-        User ID string if valid, None otherwise.
+async def request_password_reset(session: AsyncSession, identifier: str) -> None:
+    """Text a reset code if the account exists. Never says whether it does.
 
-    Raises:
-        Exception: On database errors after all retries exhausted.
+    Inside the cooldown nothing is sent and nothing is raised: a 429 for a known
+    phone and a 200 for an unknown one would reveal which accounts exist.
     """
-    from app.models.refresh_token import RefreshToken
-    from app.services.retry_service import execute_with_retry, STANDARD_RETRY
-
-    # First, validate JWT signature (no DB required, no retry needed)
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        if payload.get("type") != "refresh":
-            logger.warning("Token rejected: type claim is not 'refresh'")
-            return None
-    except JWTError as e:
-        logger.warning(f"Refresh token JWT validation failed: {e}")
-        return None
+        user = await _find_by_identifier(session, identifier)
+        if user is None or not user.phone:
+            return
+        code = await issue_otp(session, user.phone, OtpPurpose.PASSWORD_RESET)
+        if not await send_otp(user.phone, code):
+            logger.error("SMS delivery failed for a password-reset code (user %s)", user.id)
+    except OtpCooldownError:
+        return
+    except Exception:
+        # Still a generic success to the caller; the failure is in the log.
+        logger.exception("Password-reset request failed")
 
-    token_hash = _hash_token(token)
 
-    # Query DB with retry logic for transient errors
-    def query_token_from_db():
-        return (
-            db.query(RefreshToken)
-            .filter(
-                RefreshToken.token_hash == token_hash,
-                RefreshToken.is_revoked == False,
-                RefreshToken.expires_at > now_utc(),
+async def reset_password(
+    session: AsyncSession, phone: str, code: str, new_password: str
+) -> TokenResponse:
+    """Set a new password with a reset code, end every other session, and sign in.
+
+    Ending the other sessions is the point: the user is very likely here because
+    someone else has their credentials.
+    """
+    phone = normalize_phone(phone)
+    # Only a code sent by forgot-password works; a sign-in code does not.
+    if not await consume_otp(session, phone, OtpPurpose.PASSWORD_RESET, code):
+        raise InvalidRequestError(INVALID_CODE_MESSAGE)
+    user = await UserRepository(session).find_by_phone(phone)
+    if user is None:
+        # A reset code is only sent to an existing account, so this is an
+        # account deleted in between; same answer as a wrong code.
+        raise InvalidRequestError(INVALID_CODE_MESSAGE)
+    user.password_hash = await hash_password_off_loop(new_password)
+    user.must_change_password = False
+    user.invitation_sent_at = None
+    await end_all_sessions(session, user.id)
+    return await _finish_sign_in(
+        session, user, method="password reset", include_must_change_password=False
+    )
+
+
+async def change_password(
+    session: AsyncSession, user: User, current_password: Optional[str], new_password: str
+) -> None:
+    """Change the password and end every session, the caller's included.
+
+    A worker on their first sign-in (``must_change_password``) needs no current password.
+    """
+    if not user.must_change_password:
+        if not user.password_hash:
+            raise InvalidRequestError(
+                "This account does not have a password. Please use OTP or another login method."
             )
-            .with_for_update()  # row-level lock prevents concurrent refresh race
-            .first()
-        )
+        if not current_password or not await is_password_correct(
+            current_password, user.password_hash
+        ):
+            logger.warning("Wrong current password for user %s", user.id)
+            raise InvalidRequestError("Current password is incorrect")
+    user.password_hash = await hash_password_off_loop(new_password)
+    user.must_change_password = False
+    user.invitation_sent_at = None
+    await end_all_sessions(session, user.id)
+    await session.commit()
+    logger.info("User %s changed their password; every session ended", user.id)
+
+
+# ── Tokens ────────────────────────────────────────────────────────────────────
+
+
+async def refresh_session(session: AsyncSession, refresh_token: str) -> TokenResponse:
+    """Rotate: the presented refresh token is revoked and a new pair issued, atomically."""
+    user_id = await claim_refresh_token(session, refresh_token)
+    if user_id is None:
+        raise AuthenticationError("Invalid or expired refresh token")
+    user = await UserRepository(session).find_active_by_id(user_id)
+    if user is None:
+        await session.rollback()
+        raise AuthenticationError("User not found or inactive")
+    return await _finish_sign_in(
+        session, user, method="refresh", include_must_change_password=False
+    )
+
+
+async def sign_out(session: AsyncSession, refresh_token: str) -> None:
+    """Revoke one refresh token. The access token runs out on its own."""
+    await revoke_refresh_token(session, refresh_token)
+    await session.commit()
+
+
+# ── Google ────────────────────────────────────────────────────────────────────
+
+
+async def sign_in_with_google(session: AsyncSession, id_token: str) -> TokenResponse:
+    """Sign in with a Google ID token: by Google id, else by verified email, else a new account."""
+    from app.services.google_auth import verify_google_id_token
 
     try:
-        record = execute_with_retry(query_token_from_db, config=STANDARD_RETRY, session=db)
-    except Exception as e:
-        logger.error(f"Failed to validate refresh token after retries: {e}", exc_info=True)
-        raise  # Re-raise so the route handler can catch and return 500
+        # The Google client library makes a blocking HTTP call.
+        google_account = await asyncio.to_thread(verify_google_id_token, id_token)
+    except ValueError as error:
+        # Never the error text: it carries token fragments and client ids.
+        logger.warning("Google sign-in rejected: %s", error)
+        raise AuthenticationError("Google sign-in failed. Please try again.") from error
 
-    if not record:
-        logger.warning("Refresh token not found in DB or already revoked")
-        return None
+    repository = UserRepository(session)
+    google_id = google_account["google_id"]
+    # An unverified email proves nothing about who owns it, so it is neither
+    # used to link to an existing account nor stored on a new one.
+    email = google_account.get("email") if google_account.get("email_verified") else None
 
-    logger.info(f"Refresh token validated successfully for user {payload.get('sub')}")
-    return payload.get("sub")
+    user = await repository.find_by_google_id(google_id)
+    if user is None and email:
+        user = await repository.find_by_email(email)
+        if user is not None:
+            user.google_id = google_id
+            logger.info("Linked a Google account to existing user %s", user.id)
+    if user is None:
+        user = User(
+            id=uuid.uuid4(),
+            google_id=google_id,
+            email=email,
+            name=google_account.get("name"),
+            is_active=True,
+        )
+        session.add(user)
+        try:
+            await session.flush()
+        except IntegrityError:
+            # A concurrent request created this Google user first.
+            await session.rollback()
+            user = await repository.find_by_google_id(google_id)
+            if user is None:
+                raise
+    _ensure_can_sign_in(user)
+    return await _finish_sign_in(session, user, method="Google")
 
 
-def revoke_refresh_token(token: str, db: Session, commit: bool = True) -> bool:
-    """Revoke a single refresh token by marking it as revoked in the DB.
+# ── Aadhaar ───────────────────────────────────────────────────────────────────
 
-    Args:
-        token:  Raw JWT refresh token to revoke.
-        db:     SQLAlchemy database session.
-        commit: Whether to commit immediately. Pass False when the caller
-                will manage the transaction (e.g. atomic token rotation).
 
-    Returns:
-        True if the token was found and revoked, False if not found.
+async def send_aadhaar_code(session: AsyncSession, aadhaar_number: str) -> dict:
+    """Ask the KYC provider to text a code to the Aadhaar-linked mobile."""
+    from app.services.aadhar_service import send_aadhar_otp, validate_aadhar_format
+
+    if not validate_aadhar_format(aadhaar_number):
+        raise InvalidRequestError("Invalid Aadhaar number format")
+    try:
+        return await send_aadhar_otp(aadhaar_number, session)
+    except RuntimeError as error:
+        logger.warning("Aadhaar KYC provider error: %s", error)
+        raise ServiceUnavailableError(
+            "Aadhaar verification is temporarily unavailable. Please try again."
+        ) from error
+
+
+async def sign_in_with_aadhaar(
+    session: AsyncSession, aadhaar_number: str, code: str, transaction_id: str
+) -> TokenResponse:
+    """Verify the Aadhaar code and sign in; first verification earns a one-time reward.
+
+    Only the SHA-256 of the Aadhaar number is stored, never the number.
     """
-    from app.models.refresh_token import RefreshToken
-
-    token_hash = _hash_token(token)
-    try:
-        updated = (
-            db.query(RefreshToken)
-            .filter(
-                RefreshToken.token_hash == token_hash,
-            )
-            .update({"is_revoked": True})
-        )
-        if commit:
-            db.commit()
-        if updated:
-            logger.info("Refresh token revoked successfully")
-        else:
-            logger.warning("Revoke attempted on non-existent token hash")
-        return updated > 0
-    except Exception as e:
-        logger.error(f"Error revoking refresh token: {e}", exc_info=True)
-        return False
-
-
-def revoke_all_user_tokens(user_id: str, db: Session) -> None:
-    """Revoke all active refresh tokens for a user.
-
-    Used on account deletion or forced logout from all devices.
-
-    Args:
-        user_id: User's UUID string.
-        db:      SQLAlchemy database session.
-    """
-    from app.models.refresh_token import RefreshToken
+    from app.services.aadhar_service import hash_aadhar, verify_aadhar_otp
+    from app.services.rewards_service import award_event
 
     try:
-        count = (
-            db.query(RefreshToken)
-            .filter(
-                RefreshToken.user_id == user_id,
-                RefreshToken.is_revoked == False,
+        verified = await verify_aadhar_otp(aadhaar_number, code, transaction_id, session)
+    except RuntimeError as error:
+        logger.warning("Aadhaar KYC provider error: %s", error)
+        raise ServiceUnavailableError(
+            "Aadhaar verification is temporarily unavailable. Please try again."
+        ) from error
+    if not verified:
+        raise InvalidRequestError("Invalid or expired Aadhaar OTP")
+
+    aadhar_hash = hash_aadhar(aadhaar_number)
+    user = await UserRepository(session).find_by_aadhar_hash(aadhar_hash)
+    is_first_verification = user is None or not user.aadhar_verified
+    if user is None:
+        user = User(id=uuid.uuid4(), aadhar_hash=aadhar_hash, aadhar_verified=True, is_active=True)
+        session.add(user)
+        logger.info("New account created by Aadhaar sign-in (user_id=%s)", user.id)
+    else:
+        user.aadhar_verified = True
+    _ensure_can_sign_in(user)
+    response = await _finish_sign_in(session, user, method="Aadhaar")
+
+    if is_first_verification:
+        user_id = user.id
+        try:
+            # The rewards service is still sync; run_sync lends it this session's
+            # connection. reference_id = the user, so it is awarded once per lifetime.
+            await session.run_sync(
+                lambda sync_session: award_event(
+                    sync_session,
+                    user_id,
+                    "aadhar_verified",
+                    reference_id=user_id,
+                    note="Aadhaar KYC completed",
+                )
             )
-            .update({"is_revoked": True})
-        )
-        db.commit()
-        logger.info(f"Revoked {count} refresh token(s) for user {user_id}")
-    except Exception as e:
-        logger.error(f"Error revoking all tokens for user {user_id}: {e}", exc_info=True)
-        raise
+        except Exception:
+            logger.exception("Aadhaar verification reward failed for user %s", user_id)
+    return response

@@ -20,15 +20,14 @@ import hashlib
 import hmac
 from datetime import timedelta
 from enum import StrEnum
-from typing import Optional
 
-from sqlalchemy import update
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.time import now_utc
 from app.models.otp import OTP
-from app.services.auth_service import generate_otp
+from app.repositories.auth_repository import OtpRepository
+from app.services.token_service import generate_otp
 
 OTP_EXPIRY_MINUTES = 10
 OTP_COOLDOWN_SECONDS = 60
@@ -58,8 +57,8 @@ def hash_otp_code(phone: str, purpose: OtpPurpose, code: str) -> str:
     return hmac.new(settings.SECRET_KEY.encode(), message, hashlib.sha256).hexdigest()
 
 
-def issue_otp(
-    db: Session, phone: str, purpose: OtpPurpose, *, enforce_cooldown: bool = True
+async def issue_otp(
+    session: AsyncSession, phone: str, purpose: OtpPurpose, *, enforce_cooldown: bool = True
 ) -> str:
     """Create a code for ``phone`` and ``purpose`` and return it for sending.
 
@@ -69,29 +68,19 @@ def issue_otp(
     Raises:
         OtpCooldownError: a code was issued less than ``OTP_COOLDOWN_SECONDS`` ago.
     """
+    repository = OtpRepository(session)
     now = now_utc()
     if enforce_cooldown:
-        recent = (
-            db.query(OTP.created_at)
-            .filter(
-                OTP.phone == phone,
-                OTP.purpose == purpose.value,
-                OTP.created_at > now - timedelta(seconds=OTP_COOLDOWN_SECONDS),
-            )
-            .order_by(OTP.created_at.desc())
-            .first()
+        last_issued_at = await repository.find_latest_issued_at(
+            phone, purpose.value, since=now - timedelta(seconds=OTP_COOLDOWN_SECONDS)
         )
-        if recent is not None:
-            elapsed_seconds = (now - recent.created_at).total_seconds()
+        if last_issued_at is not None:
+            elapsed_seconds = (now - last_issued_at).total_seconds()
             raise OtpCooldownError(max(1, int(OTP_COOLDOWN_SECONDS - elapsed_seconds)))
 
-    db.execute(
-        update(OTP)
-        .where(OTP.phone == phone, OTP.purpose == purpose.value, OTP.is_used.is_(False))
-        .values(is_used=True)
-    )
+    await repository.retire_unused(phone, purpose.value)
     code = generate_otp()
-    db.add(
+    session.add(
         OTP(
             phone=phone,
             purpose=purpose.value,
@@ -99,52 +88,31 @@ def issue_otp(
             expires_at=now + timedelta(minutes=OTP_EXPIRY_MINUTES),
         )
     )
-    db.commit()
+    await session.commit()
     return code
 
 
-def _find_active_otp(db: Session, phone: str, purpose: OtpPurpose) -> Optional[OTP]:
-    return (
-        db.query(OTP)
-        .filter(
-            OTP.phone == phone,
-            OTP.purpose == purpose.value,
-            OTP.is_used.is_(False),
-            OTP.expires_at > now_utc(),
-        )
-        .order_by(OTP.created_at.desc())
-        .first()
-    )
-
-
-def consume_otp(db: Session, phone: str, purpose: OtpPurpose, code: str) -> bool:
+async def consume_otp(session: AsyncSession, phone: str, purpose: OtpPurpose, code: str) -> bool:
     """Check ``code`` and mark it used. True only for the first correct attempt.
 
     A wrong code counts against the active code; after ``MAX_ATTEMPTS`` it is
     burned and the user must request a new one. The write is committed in both
     cases, so the counter survives the request failing afterwards.
     """
-    otp = _find_active_otp(db, phone, purpose)
+    repository = OtpRepository(session)
+    otp = await repository.find_active(phone, purpose.value)
     if otp is None:
         return False
 
-    if not hmac.compare_digest(str(otp.code_hash), hash_otp_code(phone, purpose, code)):
-        attempts = otp.attempt_count + 1
-        db.execute(
-            update(OTP)
-            .where(OTP.id == otp.id)
-            .values(attempt_count=OTP.attempt_count + 1, is_used=attempts >= MAX_ATTEMPTS)
+    if not hmac.compare_digest(otp.code_hash, hash_otp_code(phone, purpose, code)):
+        await repository.record_wrong_guess(
+            otp.id, should_burn=otp.attempt_count + 1 >= MAX_ATTEMPTS
         )
-        db.commit()
+        await session.commit()
         return False
 
     # Conditional on is_used still being false: of two concurrent requests with
     # the right code, exactly one updates the row and wins.
-    consumed_id = db.execute(
-        update(OTP)
-        .where(OTP.id == otp.id, OTP.is_used.is_(False))
-        .values(is_used=True)
-        .returning(OTP.id)
-    ).scalar_one_or_none()
-    db.commit()
-    return consumed_id is not None
+    was_consumed = await repository.consume_if_unused(otp.id)
+    await session.commit()
+    return was_consumed

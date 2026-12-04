@@ -55,6 +55,14 @@ from app.models.location import District, Taluka, Ward  # noqa: E402
 from app.models.user import User  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limits():
+    """Rate-limit counters live in memory for the whole run; each test starts from zero."""
+    from app.core.rate_limit import limiter
+
+    limiter.reset()
+
+
 @pytest.fixture(scope="session")
 def engine():
     """Session-wide engine, with the schema rebuilt from the models.

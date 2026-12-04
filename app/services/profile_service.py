@@ -1,0 +1,176 @@
+"""The signed-in user's own account: profile edits, photo, phone change, deletion and data export.
+
+Owns the transaction for every write.
+"""
+
+import asyncio
+import uuid
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.constants.enums import UserRole
+from app.core.exceptions import (
+    ConflictError,
+    ForbiddenError,
+    InvalidRequestError,
+    ResourceNotFoundError,
+)
+from app.core.logger import get_logger
+from app.core.time import now_utc
+from app.models.location import Ward
+from app.models.user import User
+from app.repositories.account_repository import AccountRepository
+from app.repositories.user_repository import UserRepository
+from app.schemas.auth import AuthProvidersResponse, UpdateProfileRequest
+from app.schemas.profile import (
+    ExportedBadge,
+    ExportedIssue,
+    ExportedNotification,
+    ExportedProfile,
+    ExportedRewardTransaction,
+    MyDataExport,
+)
+from app.services.auth_service import INVALID_CODE_MESSAGE, send_phone_code
+from app.services.otp_service import OtpPurpose, consume_otp
+from app.services.storage import upload_image_or_raise
+from app.services.token_service import end_all_sessions
+
+logger = get_logger(__name__)
+
+PHONE_TAKEN_MESSAGE = "Phone number already registered to another account"
+
+# Fields a user may set on their own profile without further checks.
+FREELY_EDITABLE_FIELDS = ("name", "ward", "language", "fcm_token", "latitude", "longitude")
+
+
+def describe_auth_providers(user: User) -> AuthProvidersResponse:
+    return AuthProvidersResponse(
+        phone=user.phone,
+        email=user.email,
+        google_linked=user.google_id is not None,
+        aadhar_verified=user.aadhar_verified,
+    )
+
+
+async def update_profile(session: AsyncSession, user: User, request: UpdateProfileRequest) -> User:
+    """Change the fields that were sent. A home ward is for citizens only: for
+    every other role ``ward_id`` is the jurisdiction an admin assigns."""
+    repository = UserRepository(session)
+    changes = request.model_dump(exclude_none=True)
+    if "ward_id" in changes:
+        if user.role != UserRole.CITIZEN:
+            raise ForbiddenError(
+                "Your jurisdiction is assigned by an administrator and cannot be changed here"
+            )
+        if await session.get(Ward, changes["ward_id"]) is None:
+            raise ResourceNotFoundError("Ward", changes["ward_id"])
+        user.ward_id = changes["ward_id"]
+    if "email" in changes:
+        if await repository.is_email_taken(changes["email"], except_user_id=user.id):
+            raise ConflictError("Email already in use by another account")
+        user.email = changes["email"]
+    if "phone" in changes:
+        if await repository.is_phone_taken(changes["phone"], except_user_id=user.id):
+            raise ConflictError("Phone number already in use by another account")
+        user.phone = changes["phone"]
+    for field_name in FREELY_EDITABLE_FIELDS:
+        if field_name in changes:
+            setattr(user, field_name, changes[field_name])
+    await session.commit()
+    await session.refresh(user)
+    logger.info("Profile updated for user %s", user.id)
+    return user
+
+
+async def update_profile_photo(
+    session: AsyncSession, user: User, file_bytes: bytes, filename: str
+) -> User:
+    """Store the photo and point the profile at it. ``upload_image_or_raise`` checks
+    that the bytes are an image and raises when storage fails."""
+    photo_url = await asyncio.to_thread(
+        upload_image_or_raise, file_bytes=file_bytes, filename=filename, user_id=str(user.id)
+    )
+    user.profile_photo_url = photo_url
+    await session.commit()
+    await session.refresh(user)
+    logger.info("Profile photo updated for user %s", user.id)
+    return user
+
+
+async def send_phone_change_code(session: AsyncSession, user: User, new_phone: str) -> str:
+    """Text a code to the new number, to prove the user has it."""
+    if await UserRepository(session).is_phone_taken(new_phone, except_user_id=user.id):
+        raise ConflictError(PHONE_TAKEN_MESSAGE)
+    return await send_phone_code(session, new_phone, OtpPurpose.PHONE_CHANGE)
+
+
+async def change_phone(session: AsyncSession, user: User, new_phone: str, code: str) -> User:
+    """Switch to the new number with its code and end every session on every device."""
+    if await UserRepository(session).is_phone_taken(new_phone, except_user_id=user.id):
+        raise ConflictError(PHONE_TAKEN_MESSAGE)
+    if not await consume_otp(session, new_phone, OtpPurpose.PHONE_CHANGE, code):
+        raise InvalidRequestError(INVALID_CODE_MESSAGE)
+    user.phone = new_phone
+    await end_all_sessions(session, user.id)
+    await session.commit()
+    await session.refresh(user)
+    logger.info("User %s changed their phone number; every session ended", user.id)
+    return user
+
+
+async def delete_account(session: AsyncSession, user: User) -> None:
+    """Deactivate the account, end every session and delete what is personal.
+
+    Issues the user reported stay, for the audit trail; their unfinished work
+    assignments go back to the open pool.
+    """
+    repository = AccountRepository(session)
+    await end_all_sessions(session, user.id)
+    deleted_counts = await repository.delete_personal_records(user.id)
+    released_issue_count = await repository.release_open_assignments(user.id)
+    user.is_active = False
+    user.must_change_password = False
+    user.invitation_sent_at = None
+    await session.commit()
+    logger.info(
+        "Account %s deleted: %s rows removed, %d assignments released",
+        user.id,
+        deleted_counts,
+        released_issue_count,
+    )
+
+
+async def export_my_data(session: AsyncSession, user: User) -> MyDataExport:
+    """Everything held about the user, for the right of access."""
+    repository = AccountRepository(session)
+    user_id: uuid.UUID = user.id
+    return MyDataExport(
+        exported_at=now_utc(),
+        profile=ExportedProfile(
+            id=user.id,
+            phone=user.phone,
+            email=user.email,
+            name=user.name,
+            role=user.role,
+            ward=user.ward,
+            language=user.language,
+            aadhar_verified=user.aadhar_verified,
+            google_linked=user.google_id is not None,
+            created_at=user.created_at,
+        ),
+        issues_reported=[
+            ExportedIssue.model_validate(issue)
+            for issue in await repository.list_reported_issues(user_id)
+        ],
+        notifications=[
+            ExportedNotification.model_validate(notification)
+            for notification in await repository.list_recent_notifications(user_id)
+        ],
+        reward_transactions=[
+            ExportedRewardTransaction.model_validate(transaction)
+            for transaction in await repository.list_reward_transactions(user_id)
+        ],
+        badges_earned=[
+            ExportedBadge.model_validate(badge) for badge in await repository.list_badges(user_id)
+        ],
+    )

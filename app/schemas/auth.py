@@ -571,3 +571,9 @@ class AuthProvidersResponse(BaseModel):
     email: Optional[str] = None
     google_linked: bool
     aadhar_verified: bool
+
+
+class PhoneRegistrationResponse(BaseModel):
+    """Whether a phone number already has an account."""
+
+    is_registered: bool

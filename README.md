@@ -76,7 +76,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`. The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`. The full list and order is in
 [docs/production-readiness.md](docs/production-readiness.md) (P4).
 
 ### Two processes
@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #15 | `feat/v1-auth` | `/api/v1/auth` and `/api/v1/me` on async services; fixes: tokens after a reset, Google email linking, export timestamp |
 | #14 | `docs/readme` | README rewritten to match the code; CLAUDE.md rule 10 keeps it current |
 | #13 | `feat/v1-locations` | `/api/v1/locations` on an async service and repository; geocoding moved to `app/integrations`; legacy `/locations` became adapters |
 | #12 | `refactor/create-app` | The app is built in a `create_app()` factory |

@@ -113,14 +113,15 @@ Each PR contains:
 - regenerated `@civic/api-types`
 
 - [x] locations (geocoding moves to `app/integrations/geocoding`)
-- [ ] auth and `/me`
+- [x] auth and `/me` (`auth_service`, `token_service`, `profile_service`; `/api/v1/auth`, `/api/v1/me`)
 - [ ] issues core: create, list, get, patch, photos, timeline, search, nearby, SLA, and ward health
       (one formula, not the two that exist today)
 - [ ] issue comments and feedback: votes, flags, disputes, surveys, bookmarks, custom types
 - [ ] workers and worker tasks: status and availability merged, shifts, location, complaints
 - [ ] notifications, announcements, rewards (one leaderboard implementation instead of three)
 - [ ] admin 1: dashboard, analytics, insights, issues
-- [ ] admin 2: workers, citizens, sub-admins, overrides
+- [ ] admin 2: workers, citizens, sub-admins, overrides; then delete the sync
+      `token_service.revoke_all_user_tokens`, which only the legacy admin routes use
 - [ ] admin 3: messages, announcements, geofences, bulk notifications
 - [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS, heatmap
 - [ ] chat and AI (`app/integrations/ai`)

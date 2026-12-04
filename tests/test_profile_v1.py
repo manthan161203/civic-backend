@@ -1,0 +1,162 @@
+"""/api/v1/me and the legacy /auth profile paths: profile edits, scope safety, deletion, export."""
+
+import uuid
+from datetime import datetime
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import func, select
+
+from app.constants.enums import UserRole
+from app.models.location import District, Taluka, Ward
+from app.models.reward import RewardTransaction
+from tests.conftest import auth_header
+from tests.support.async_db import make_async_user
+
+pytest_plugins = ["tests.support.async_db"]
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest_asyncio.fixture
+async def wards(async_session):
+    district = District(id=uuid.uuid4(), name="Profile District", state_name="Gujarat")
+    async_session.add(district)
+    await async_session.flush()
+    taluka = Taluka(id=uuid.uuid4(), name="Profile Taluka", district_id=district.id)
+    async_session.add(taluka)
+    await async_session.flush()
+    home = Ward(id=uuid.uuid4(), name="Home Ward", ward_number=1, taluka_id=taluka.id)
+    other = Ward(id=uuid.uuid4(), name="Other Ward", ward_number=2, taluka_id=taluka.id)
+    async_session.add_all([home, other])
+    await async_session.flush()
+    return {"home": home, "other": other}
+
+
+# ── Scope safety (moved from test_authz) ──────────────────────────────────────
+
+
+async def test_ward_admin_cannot_reassign_own_ward(async_client, async_session, wards):
+    """ward_id on an admin is their jurisdiction; a self-service edit would let a
+    ward admin take over another ward with one request."""
+    ward_admin = await make_async_user(async_session, UserRole.WARD_ADMIN, ward_id=wards["home"].id)
+
+    legacy = await async_client.put(
+        "/auth/profile", headers=auth_header(ward_admin), json={"ward_id": str(wards["other"].id)}
+    )
+    versioned = await async_client.patch(
+        "/api/v1/me", headers=auth_header(ward_admin), json={"ward_id": str(wards["other"].id)}
+    )
+
+    assert legacy.status_code == 403
+    assert versioned.status_code == 403
+    assert ward_admin.ward_id == wards["home"].id
+
+
+async def test_taluka_and_district_are_not_accepted_from_profile(async_client, async_session):
+    citizen = await make_async_user(async_session)
+
+    response = await async_client.put(
+        "/auth/profile",
+        headers=auth_header(citizen),
+        json={"taluka_id": str(uuid.uuid4()), "district_id": str(uuid.uuid4())},
+    )
+
+    # Unknown fields are ignored; what matters is that nothing was written.
+    assert response.status_code == 200
+    assert response.json().get("taluka_id") is None
+    assert response.json().get("district_id") is None
+
+
+async def test_citizen_can_set_home_ward_and_unknown_ward_returns_404(
+    async_client, async_session, wards
+):
+    citizen = await make_async_user(async_session)
+
+    set_home = await async_client.patch(
+        "/api/v1/me", headers=auth_header(citizen), json={"ward_id": str(wards["home"].id)}
+    )
+    unknown = await async_client.patch(
+        "/api/v1/me", headers=auth_header(citizen), json={"ward_id": str(uuid.uuid4())}
+    )
+
+    assert set_home.status_code == 200
+    assert set_home.json()["data"]["ward_id"] == str(wards["home"].id)
+    assert unknown.status_code == 404
+
+
+async def test_profile_rejects_an_email_another_account_uses(async_client, async_session):
+    await make_async_user(async_session, email="taken@example.com")
+    citizen = await make_async_user(async_session)
+
+    response = await async_client.patch(
+        "/api/v1/me", headers=auth_header(citizen), json={"email": "taken@example.com"}
+    )
+
+    assert response.status_code == 409
+
+
+# ── Account deletion (moved from test_phase8_endpoints) ───────────────────────
+
+
+async def test_account_deletion_deactivates_and_retires_the_session(async_client, async_session):
+    user = await make_async_user(async_session)
+    header = auth_header(user)
+
+    response = await async_client.delete("/auth/account", headers=header)
+
+    assert response.status_code == 200, response.text
+    assert user.is_active is False
+    assert user.tokens_valid_from is not None
+    assert (await async_client.get("/api/v1/me", headers=header)).status_code == 401
+
+
+async def test_account_deletion_removes_reward_rows(async_client, async_session):
+    from app.services.rewards_service import award_event
+
+    user = await make_async_user(async_session)
+    user_id = user.id
+    await async_session.run_sync(
+        lambda sync_session: award_event(
+            sync_session, user_id, "report_issue", reference_id=uuid.uuid4()
+        )
+    )
+
+    response = await async_client.delete("/api/v1/me", headers=auth_header(user))
+
+    remaining = await async_session.scalar(
+        select(func.count())
+        .select_from(RewardTransaction)
+        .where(RewardTransaction.user_id == user_id)
+    )
+    assert response.status_code == 200
+    assert remaining == 0
+
+
+# ── Export and providers ──────────────────────────────────────────────────────
+
+
+async def test_export_has_a_parseable_timestamp(async_client, async_session):
+    """`exported_at` was built as isoformat() + "Z", giving "+00:00Z", which no parser accepts."""
+    user = await make_async_user(async_session)
+
+    response = await async_client.get("/auth/me/export", headers=auth_header(user))
+
+    assert response.status_code == 200, response.text
+    exported_at = response.json()["exported_at"]
+    assert not exported_at.endswith("+00:00Z")
+    assert datetime.fromisoformat(exported_at.replace("Z", "+00:00"))
+    assert response.json()["profile"]["id"] == str(user.id)
+
+
+async def test_providers_report_what_is_linked(async_client, async_session):
+    user = await make_async_user(async_session, google_id="g-123")
+
+    response = await async_client.get("/api/v1/me/providers", headers=auth_header(user))
+
+    assert response.json()["data"] == {
+        "phone": user.phone,
+        "email": None,
+        "google_linked": True,
+        "aadhar_verified": False,
+    }
