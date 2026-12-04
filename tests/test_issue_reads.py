@@ -385,7 +385,7 @@ async def test_sla_dashboard_is_for_admins_only(async_client, people):
 # ── Ward health: one formula ──────────────────────────────────────────────────
 
 
-def test_ward_health_formula_weights_and_neutral_parts():
+async def test_ward_health_formula_weights_and_neutral_parts():
     nothing_resolved = calculate_ward_health(
         WardStats(
             total_issues=4,

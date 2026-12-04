@@ -211,7 +211,9 @@ Each PR contains:
         side effects cannot break a saved report, daily limit locked and counted from local
         midnight (B5, B12)
   - [x] database timeouts, pool size per process, graceful shutdown, jobs runner (B11)
-  - [ ] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G)
+  - [x] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G). Two
+        third-party warnings remain: anyio's pytest plugin (fixed upstream, goes with the
+        dependency upgrades) and passlib's argon2 handler (goes with pyjwt + argon2-cffi in P5)
 - [ ] Many concurrent users:
   - [ ] outbox table drained by the jobs process for push, SMS, email and post-upload AI (B8, B13)
   - [ ] announcement fan-out without the 500 cap, escalation alerts inside the area (B9, B10)
