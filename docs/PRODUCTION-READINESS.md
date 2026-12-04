@@ -11,6 +11,34 @@ Decisions taken with the project owner:
 - uv for dependencies and a `Makefile` for every common task
 - phased delivery; old unversioned paths keep working until the final cutover
 
+Roadmap v2, approved 2026-12-04 (the full plan, with its research sources, was reviewed with the
+owner that day). It adds these workstreams to P4-P6, woven into the order below:
+- **A. CI on Node 24:** every GitHub Action on its Node 24 release; Dependabot keeps them current.
+- **B. One naming convention for files** (CLAUDE.md section 7) and UPPER-KEBAB-CASE doc names.
+- **C. One home for shared values:** `app/constants/`; settings only from `app.core.config`.
+- **D. UI redesign** (frontend; the backend serves it, for example the geocoding endpoint).
+- **E. Correct under many concurrent users:** scope checks, races, unique constraints, bounded
+  lists, indexes, no blocking calls in `async def`, short transactions, `Idempotency-Key`, database
+  timeouts, Redis, an outbox for push/SMS/email, and a load test.
+- **F. Gemini as the only AI provider:** LangChain, Groq and OpenAI Whisper are removed; then new
+  AI features, one PR each, each behind its own setting and working without a key.
+- **G. No deprecated code:** DeprecationWarnings raised from `app` or `tests` fail the suite.
+
+Facts this rests on (checked 2026-12-04):
+- `gemini-2.5-flash`, our `GEMINI_MODEL` default, was shut down on 2026-12-01; Google now routes
+  its calls to `gemini-3.5-flash-lite`. Models chosen per task: `gemini-3.5-flash-lite`
+  (classify, moderate, translate, report assist, citizen chat), `gemini-4-hydrogen` (insights,
+  digests, resolution comparison), `gemini-3.5-transcribe` (voice), `gemini-embedding-2`
+  (duplicates). Each is a setting.
+- Node 20 is end of life; GitHub forces Node 20 actions onto Node 24.
+- Nominatim allows 1 request per second and no autocomplete; production geocoding needs a paid
+  or self-hosted provider behind `GEOCODING_BACKEND`.
+
+Waiting for the owner (the items that depend on them say so): which citizens may read and post
+comments; AI monthly budget and per-user limits; realtime (SSE) or not; the hosting target (worker
+count, pool sizes, load-test numbers); rewards backfill and clawback; who approves custom issue
+types; whether the daily report limit resets at midnight IST.
+
 ## Accepted dependency findings
 
 `make audit` ignores these advisories, listed in `ACCEPTED_VULNERABILITIES` in the `Makefile`. Each
@@ -96,14 +124,49 @@ Each fix ships with a test that fails before it and passes after it.
       because their lowercase members (`IssueStatusEnum.open`) are used across every route.
 - [x] `app/schemas/api_response.py` with `ApiResponse[T]`, `PageResponse[T]` and `ErrorDetail`, plus
       one global exception handler.
-- [ ] `app/core/pagination.py`, `app/repositories/base_repository.py`, and the
-      `app/api/v1/router.py` skeleton. Pagination and the router (with `GET /api/v1/meta`) are
-      in; the base repository lands with the async session.
+- [x] `app/core/pagination.py`, `app/repositories/base_repository.py`, and the
+      `app/api/v1/router.py` skeleton. Pagination and the router (with `GET /api/v1/meta`) came
+      first; the base repository landed with the async session (#10).
 - [x] Move the jobs from `app/main.py` into `app/jobs/` (one file per job plus `job_runner.py`).
       Update the Dockerfile, compose, `run.py` and the tests that import `app.main.run_*`.
 - [x] `app/utils/geo_math.py` replaces the 7 haversine copies and 3 bounding-box approximations.
 - [x] Async test infrastructure in `tests/support/`: pytest-asyncio, `httpx.AsyncClient`, SAVEPOINT
       isolation.
+
+## Bugs found on 2026-12-04
+
+Found by reading `development` at `46c41e1`. Each fix ships with a test that fails before it. The
+ones marked *suspected* get that test first and are dropped if it passes.
+
+| ID | Bug | Where | Fixed in |
+|---|---|---|---|
+| B1 | A stale wrong OTP guess can mark a used code unused; parallel wrong guesses can get past `MAX_ATTEMPTS` | `repositories/auth_repository.py:51-56`, `otp_service.py:108-110` | OTP race |
+| B2 | OTP send cooldown is check-then-insert: two parallel sends, two SMS, two valid codes | `otp_service.py:73-91` | OTP race |
+| B3 | `assigned_worker_name` falls back to the worker's phone, which any citizen can read | `models/issue.py:236-238` | privacy and conflicts |
+| B4 | Assignment checks only role and `is_active`, not the worker's area; auto-assign picks from the whole state; a worker can set their own `ward`; legacy worker create/update accepts any `ward_id` | `issue_command_service.py:545-550`, `user_repository.py:69-74`, `geo_service.py:107-116`, `profile_service.py:46`, `routes/admin.py:1536-1563,1702` | worker scope |
+| B5 | Lost updates: no row lock in update, reopen, rating or photos; the reclaim job overwrites a worker's update; parallel photo uploads drop URLs | `issue_command_service.py:437-452,502-552,661-681`, `jobs/assignment_reclaim_job.py:43-77` | issue write races |
+| B6 | Rating an unresolved issue pays rating rewards | `issue_command_service.py:514-517` | privacy and conflicts |
+| B7 | A duplicate register, email change or phone change answers 500 | `auth_service.py:164-184`, `profile_service.py:71-74,115-121` | privacy and conflicts |
+| B8 | Push and SMS run on the event loop through `run_sync`; one SOS stalls an API worker | `notification_service.py:600,665` | outbox |
+| B9 | Announcement push stops after 500 recipients; a retry re-sends to the first ones | `jobs/announcement_push_job.py:54,80` | fan-out |
+| B10 | Escalation alerts go to admins outside the issue's area | `jobs/escalation_job.py:67-72,93` | fan-out |
+| B11 | The async engine is never disposed; no database timeouts; jobs wait an hour after a restart; the advisory lock may unlock on another connection (*suspected*) | `main.py:331`, `core/database.py`, `jobs/job_runner.py:78,100,118-122` | DB timeouts |
+| B12 | A failing side effect is swallowed without a rollback, so the client may get a 500 after the issue was saved (*suspected*) | `issue_command_service.py:129-134` | issue write races |
+| B13 | Photo upload holds a transaction open through storage and Gemini (up to 30 s) | `issue_command_service.py:427-453` | outbox |
+| B14 | `/issues/nearby` and the SLA dashboard are unbounded; no lat/lng, `parent_issue_id` or trigram indexes | `issue_repository.py:127-146` | indexes |
+| B15 | Comments: a citizen who can read an issue gets 403 on its comments; citizens never see worker comments but are notified of them; counts include hidden comments; deleted issues not filtered; scoped admins cannot delete | `routes/issues.py:299-312,476,491-497,549`, `issue_repository.py:148-157` | comments and votes |
+| B16 | Bookmarks are check-then-insert (a race is a 500) and there is no bookmarked flag | `routes/citizen_features.py:597-626` | comments and votes |
+| B17 | Flags: unlimited duplicates; `comment_id` not checked against `issue_id`; comment flags stored without `issue_id` are hidden from scoped admins | `routes/features.py:229-261`, `routes/admin.py:3275,3306` | comments and votes |
+| B18 | Disputes reopen without a transition check and notify every admin; rejecting forces `resolved` with no `resolved_at`; `under_review` never set | `routes/citizen_features.py:131-187,297-332` | disputes and surveys |
+| B19 | The super admin can submit a survey on any issue; check-then-insert; survey stats return every survey with `citizen_id`, unpaginated | `routes/citizen_features.py:398-423,510-577` | disputes and surveys |
+| B20 | Any admin approves a custom type globally; the new-slug race fails the report with a 500 | `routes/citizen_features.py:728-747`, `issue_command_service.py:153-165` | disputes and surveys |
+| B21 | Worker "points" mean the ledger sum on some screens and tasks x rating on others; "completed" has four meanings; three rank methods; resolving through PATCH awards nothing | `rewards_service.py`, `routes/workers.py:84-173,668-689`, `routes/admin.py:1779-1876` | rewards |
+| B22 | Upvote escalation is read-modify-write and alerts only the state admin; upvotes on deleted issues | `routes/features.py:82,129-140` | comments and votes |
+| B23 | `fcm_token` is never cleared on sign-out (*suspected*) | notifications | notifications |
+| B24 | Rate limits are in memory per process, so two workers double every limit | `core/rate_limit.py:29-32` | Redis |
+| B25 | `/issues/transcribe` accepts any `language`; chat makes two model calls per message | `routes/issues.py:604-691`, `services/ai_service.py` | Gemini PRs |
+| B26 | `Idempotency-Key` is ignored, so a retried `POST /api/v1/issues` creates a duplicate | (no handler exists) | idempotency |
+| B27 | The frontend geocodes in the browser (Google key, Photon); the backend needs a geocoding endpoint | `app/integrations/geocoding.py` | geocoding |
 
 ## P4. Domain migrations, one PR per domain
 
@@ -111,6 +174,9 @@ Each PR contains:
 - v1 routes, a service, an async repository, schemas (inline schemas deleted) and tests
 - the old path kept as a thin adapter that returns the old shape
 - regenerated `@civic/api-types`
+- file names from CLAUDE.md section 7 for everything it touches
+- the workstream E audit of that domain (scope, races, constraints, bounds, blocking calls)
+- deprecated code in the touched files fixed
 
 - [x] locations (geocoding moves to `app/integrations/geocoding`)
 - [x] auth and `/me` (`auth_service`, `token_service`, `profile_service`; `/api/v1/auth`, `/api/v1/me`)
@@ -121,28 +187,80 @@ Each PR contains:
   - [x] writes: create, patch, photos, reopen (`issue_command_service`). Fixed on the way: PATCH
         never set `resolved_at`, an admin could assign any user as the worker, any admin could
         reopen any issue, and deleted issues counted as duplicates
-- [ ] issue comments and feedback: votes, flags, disputes, surveys, bookmarks, custom types
-- [ ] workers and worker tasks: status and availability merged, shifts, location, complaints
-- [ ] notifications, announcements, rewards (one leaderboard implementation instead of three)
-- [ ] admin 1: dashboard, analytics, insights, issues
-- [ ] admin 2: workers, citizens, sub-admins, overrides; then delete the sync
+- [ ] CI on Node 24, doc renames, this roadmap (`chore/node24-ci-roadmap`)
+- [ ] File renames for the domains that already moved (`refactor/file-names-moved-domains`)
+- [ ] Fixes in the moved domains:
+  - [ ] OTP attempt race and parallel sends (B1, B2)
+  - [ ] privacy and conflicts: worker phone (B3), rating an open issue (B6), 409 on duplicates
+        (B7), dispose the async engine
+  - [ ] worker assignment scope, with a migration that fills workers' taluka and district from
+        their ward (B4)
+  - [ ] issue write races: row locks, atomic photo append, reclaim job skips locked rows, side
+        effects in a savepoint (B5, B12)
+  - [ ] database timeouts, pool size per process, graceful shutdown, jobs runner (B11)
+  - [ ] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G)
+- [ ] Many concurrent users:
+  - [ ] outbox table drained by the jobs process for push, SMS, email and post-upload AI (B8, B13)
+  - [ ] announcement fan-out without the 500 cap, escalation alerts inside the area (B9, B10)
+  - [ ] Redis rate limits and cache, keyed by user (B24; was in P5)
+  - [ ] `Idempotency-Key` on `/api/v1` writes (B26)
+  - [ ] indexes and bounded lists, unique keys for districts, talukas and wards (B14)
+- [ ] Gemini only (this replaces the old "chat and AI" item):
+  - [ ] `app/integrations/ai/gemini_client.py`: async client, timeouts, retries with backoff,
+        structured output, token and latency logging without content, one prompts module, PII
+        redaction, an AI usage ledger and a monthly budget
+  - [ ] `/api/v1/chat` and the scoped agent on Gemini function calling over the typed tools in
+        `ai_tools.py`; remove `langchain`, `langchain-core`, `langchain-groq`, `GROQ_API_KEY`,
+        `GROQ_MODEL`. Citizen chat about their own issues comes with it
+  - [ ] transcription on Gemini; remove the Whisper call and `OPENAI_API_KEY` (B25)
+- [ ] geocoding endpoint `/api/v1/locations/geocode` behind `GEOCODING_BACKEND`, cached, 1 rps
+      for Nominatim (B27)
+- [ ] issue comments and feedback, in two PRs:
+  - [ ] comments, votes, flags, bookmarks; `user_bookmarked` on issues (B15, B16, B17, B22)
+        (waiting for the owner: who may read and post comments)
+  - [ ] disputes, surveys, custom types (B18, B19, B20)
+- [ ] AI features, one PR each, each behind its own setting:
+  - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
+        severity and description; nothing is filed until the citizen confirms
+  - [ ] resolution check comparing the before and after photos; a mismatch goes to admin review
+  - [ ] moderation of comments and descriptions into the moderation queue, never a silent drop
+  - [ ] translation of issue text and comments for workers and admins, keeping the original
+  - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule
+- [ ] workers and worker tasks: status and availability merged, shifts, location, complaints; one
+      resolution path that always awards points; auto-assign locks worker rows
+- [ ] notifications, announcements, rewards (one leaderboard implementation instead of three;
+      one meaning of points and completed tasks, B21; clear `fcm_token` on sign-out, B23)
+- [ ] admin 1: dashboard, analytics, insights, issues; AI ward digest and an explained SLA-breach
+      risk list
+- [ ] admin 2: workers, citizens, sub-admins, overrides; worker-assignment suggestions ranked by
+      distance, workload and scope (Gemini only explains the ranking); then delete the sync
       `token_service.revoke_all_user_tokens`, which only the legacy admin routes use
 - [ ] admin 3: messages, announcements, geofences, bulk notifications
-- [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS, heatmap
-- [ ] chat and AI (`app/integrations/ai`)
+- [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS,
+      heatmap; bulk assign and `auto-assign-open` inside the admin's scope; `create_squad` checks
+      its assistants
 - [ ] sync (calls the same services as the online endpoints), public, setup
 
 ## P5. Hardening
 
-- [ ] Redis-backed rate limiting, with `FORWARDED_ALLOW_IPS` documented.
-- [ ] Refresh-token reuse detection.
+- [ ] Redis-backed rate limiting, with `FORWARDED_ALLOW_IPS` documented. Moved into P4 ("Many
+      concurrent users").
+- [ ] Refresh-token reuse detection, with a short grace for two refreshes at the same moment.
 - [ ] Replace `python-jose` and `passlib` with `pyjwt` and `argon2-cffi`.
 - [ ] Mask phone numbers in logs (31 calls), send Sentry breadcrumbs only at WARNING, validate
-      `X-Request-ID`, add CORS headers to 413 and 429 responses.
+      `X-Request-ID`, add CORS headers to 413 and 429 responses; move to sentry-sdk 3.
 - [ ] Indexes on `issues(latitude, longitude)` and `parent_issue_id`; SOS broadcast as a bounded
       SQL query; advisory lock on `/setup/admin`.
-      The SOS part is done (bounding box in SQL, `refactor/geo-math`); the indexes are not.
+      The SOS part is done (bounding box in SQL, `refactor/geo-math`); the indexes move into P4
+      ("Many concurrent users") and the setup lock into the sync, public, setup PR.
 - [ ] Cookie-based tokens for the admin console (designed together with the frontend).
+- [ ] Signed URLs for `/uploads` (decided 2026-12-03).
+- [ ] Load test with k6 (Docker image, scripts in `scripts/loadtest/`) against a branch build.
+      Proposed target, to be set once the hosting target is known: 500 concurrent users, read p95
+      under 300 ms, write p95 under 600 ms, report with photo p95 under 2 s, errors under 0.5%.
+- [ ] Realtime issue and notification updates over SSE with Redis pub/sub (only if the owner
+      wants it).
+- [ ] Upgrade dependencies within the lock: fastapi, sqlalchemy 2.1, uvicorn, pydantic, pytest-cov.
 - [ ] Remove unused dependencies after checking imports (`langchain-community`,
       `langchain-classic`, `tenacity`, `orjson`, ...).
 
@@ -151,6 +269,7 @@ Each PR contains:
 - [ ] Remove the legacy unversioned routes and adapters, once the mobile release on `/api/v1` is out.
 - [ ] Remove the sync engine and `psycopg2`.
 - [ ] Raise the coverage floor.
+- [ ] Rename every file the P4 PRs did not reach to the CLAUDE.md section 7 names.
 - [ ] Rewrite the stale docs:
   - ~~README: endpoint counts and the `DEV_MODE` section~~ done early (`docs/readme`); every
     branch now keeps the README current (CLAUDE.md rule 10)
