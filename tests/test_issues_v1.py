@@ -1,0 +1,449 @@
+"""Reading issues: /api/v1/issues and the legacy adapters over the same service.
+
+Includes the read-scope and reporter-privacy tests that moved here from
+test_issue_read_scope, test_list_endpoint_errors and test_reporter_privacy when
+these routes moved onto the async session.
+"""
+
+from datetime import timedelta
+
+import pytest
+import pytest_asyncio
+
+from app.constants.enums import UserRole
+from app.core.time import now_utc
+from app.services.ward_health_service import WardStats, calculate_ward_health
+from tests.conftest import auth_header
+from tests.support.async_db import make_async_issue, make_async_user
+
+pytest_plugins = ["tests.support.async_db"]
+
+pytestmark = pytest.mark.asyncio
+
+REPORTER_PHONE = "+919812345678"
+
+
+@pytest_asyncio.fixture
+async def people(async_session, async_hierarchy):
+    return {
+        "citizen": await make_async_user(async_session),
+        "other_citizen": await make_async_user(async_session),
+        "worker": await make_async_user(async_session, UserRole.WORKER),
+        "ward_admin": await make_async_user(
+            async_session, UserRole.WARD_ADMIN, ward_id=async_hierarchy["ward"].id
+        ),
+        "super_admin": await make_async_user(async_session, UserRole.ADMIN),
+    }
+
+
+def descriptions(items) -> set[str]:
+    return {item["description"] for item in items}
+
+
+# ── Lists and scope ───────────────────────────────────────────────────────────
+
+
+async def test_issue_list_returns_only_the_ward_for_a_ward_admin(
+    async_client, async_session, async_hierarchy, people
+):
+    """GET /issues applied no admin scope: a ward admin listed every issue in the state."""
+    await make_async_issue(
+        async_session, people["citizen"], ward_id=async_hierarchy["ward"].id, description="in ward"
+    )
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward_id=async_hierarchy["other_ward"].id,
+        description="other ward",
+    )
+
+    legacy = await async_client.get("/issues", headers=auth_header(people["ward_admin"]))
+    versioned = await async_client.get("/api/v1/issues", headers=auth_header(people["ward_admin"]))
+
+    assert descriptions(legacy.json()["items"]) == {"in ward"}
+    assert descriptions(versioned.json()["data"]["items"]) == {"in ward"}
+    assert versioned.json()["data"]["total"] == 1
+
+
+async def test_issue_list_filters_urgent_priority(async_client, async_session, people):
+    """The filter accepted "critical", which is not a priority, so urgent issues could not be filtered."""
+    await make_async_issue(
+        async_session, people["citizen"], priority="urgent", description="urgent one"
+    )
+    await make_async_issue(async_session, people["citizen"], priority="low", description="low one")
+
+    legacy = await async_client.get(
+        "/issues", params={"priority": "urgent"}, headers=auth_header(people["citizen"])
+    )
+    versioned = await async_client.get(
+        "/api/v1/issues", params={"priority": "urgent"}, headers=auth_header(people["citizen"])
+    )
+
+    assert descriptions(legacy.json()["items"]) == {"urgent one"}
+    assert descriptions(versioned.json()["data"]["items"]) == {"urgent one"}
+
+
+async def test_issue_list_returns_422_for_unknown_status(async_client, people):
+    legacy = await async_client.get(
+        "/issues", params={"status": "escalated"}, headers=auth_header(people["citizen"])
+    )
+    versioned = await async_client.get(
+        "/api/v1/issues", params={"status": "escalated"}, headers=auth_header(people["citizen"])
+    )
+
+    assert legacy.status_code == 422
+    assert versioned.status_code == 422
+
+
+async def test_following_lists_upvoted_issues_of_others(async_client, async_session, people):
+    from app.models.issue_vote import IssueVote
+
+    followed = await make_async_issue(
+        async_session, people["other_citizen"], description="followed"
+    )
+    await make_async_issue(async_session, people["other_citizen"], description="not followed")
+    async_session.add(IssueVote(issue_id=followed.id, user_id=people["citizen"].id))
+    await async_session.flush()
+
+    response = await async_client.get(
+        "/api/v1/issues/following", headers=auth_header(people["citizen"])
+    )
+
+    items = response.json()["data"]["items"]
+    assert descriptions(items) == {"followed"}
+    assert items[0]["user_upvoted"] is True
+
+
+# ── Search (moved from test_list_endpoint_errors) ─────────────────────────────
+
+
+async def test_issue_search_returns_only_own_issues_for_citizen(
+    async_client, async_session, people
+):
+    await make_async_issue(async_session, people["citizen"], description="mine: blocked drain")
+    await make_async_issue(
+        async_session, people["other_citizen"], description="theirs: blocked drain"
+    )
+
+    response = await async_client.get(
+        "/issues/search", params={"q": "drain"}, headers=auth_header(people["citizen"])
+    )
+
+    assert response.status_code == 200
+    assert descriptions(response.json()["items"]) == {"mine: blocked drain"}
+
+
+async def test_issue_search_excludes_other_wards_for_ward_admin(
+    async_client, async_session, async_hierarchy, people
+):
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward_id=async_hierarchy["ward"].id,
+        description="in scope drain",
+    )
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward_id=async_hierarchy["other_ward"].id,
+        description="out of scope drain",
+    )
+
+    response = await async_client.get(
+        "/api/v1/issues/search", params={"q": "drain"}, headers=auth_header(people["ward_admin"])
+    )
+
+    assert descriptions(response.json()["data"]["items"]) == {"in scope drain"}
+
+
+async def test_issue_search_returns_nothing_for_ward_admin_without_a_ward(
+    async_client, async_session, people
+):
+    """Scope fails closed: an admin whose ward was never set sees nothing, not everything."""
+    unscoped_admin = await make_async_user(async_session, UserRole.WARD_ADMIN)
+    await make_async_issue(async_session, people["citizen"], description="any drain")
+
+    response = await async_client.get(
+        "/issues/search", params={"q": "drain"}, headers=auth_header(unscoped_admin)
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+
+
+async def test_issue_search_sees_every_ward_for_super_admin(
+    async_client, async_session, async_hierarchy, people
+):
+    for ward_key, text in (("ward", "first drain"), ("other_ward", "second drain")):
+        await make_async_issue(
+            async_session, people["citizen"], ward_id=async_hierarchy[ward_key].id, description=text
+        )
+
+    response = await async_client.get(
+        "/issues/search", params={"q": "drain"}, headers=auth_header(people["super_admin"])
+    )
+
+    assert descriptions(response.json()["items"]) == {"first drain", "second drain"}
+
+
+async def test_issue_search_returns_422_for_unknown_status(async_client, people):
+    response = await async_client.get(
+        "/issues/search",
+        params={"q": "drain", "status": "escalated"},
+        headers=auth_header(people["citizen"]),
+    )
+
+    assert response.status_code == 422
+
+
+# ── One issue and its timeline (moved from test_issue_read_scope) ─────────────
+
+
+@pytest_asyncio.fixture
+async def out_of_scope_issue(async_session, async_hierarchy, people):
+    return await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward_id=async_hierarchy["other_ward"].id,
+        description="secret other ward",
+    )
+
+
+async def test_issue_read_returns_404_for_out_of_scope_admin(
+    async_client, people, out_of_scope_issue
+):
+    for path in (f"/issues/{out_of_scope_issue.id}", f"/api/v1/issues/{out_of_scope_issue.id}"):
+        response = await async_client.get(path, headers=auth_header(people["ward_admin"]))
+        assert response.status_code == 404
+
+
+async def test_issue_read_returns_200_for_citizen_on_any_issue(
+    async_client, people, out_of_scope_issue
+):
+    response = await async_client.get(
+        f"/issues/{out_of_scope_issue.id}", headers=auth_header(people["other_citizen"])
+    )
+
+    assert response.status_code == 200
+
+
+async def test_issue_timeline_returns_404_for_out_of_scope_admin(
+    async_client, people, out_of_scope_issue
+):
+    response = await async_client.get(
+        f"/issues/{out_of_scope_issue.id}/timeline", headers=auth_header(people["ward_admin"])
+    )
+
+    assert response.status_code == 404
+
+
+async def test_issue_timeline_returns_403_for_unassigned_worker(
+    async_client, people, out_of_scope_issue
+):
+    response = await async_client.get(
+        f"/api/v1/issues/{out_of_scope_issue.id}/timeline", headers=auth_header(people["worker"])
+    )
+
+    assert response.status_code == 403
+
+
+async def test_issue_timeline_returns_404_for_deleted_issue(async_client, async_session, people):
+    deleted = await make_async_issue(async_session, people["citizen"], is_deleted=True)
+
+    response = await async_client.get(
+        f"/issues/{deleted.id}/timeline", headers=auth_header(people["citizen"])
+    )
+
+    assert response.status_code == 404
+
+
+async def test_issue_timeline_lists_steps_oldest_first_for_in_scope_admin(
+    async_client, async_session, async_hierarchy, people
+):
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward_id=async_hierarchy["ward"].id,
+        status="resolved",
+        resolved_at=now_utc() + timedelta(hours=1),
+    )
+
+    response = await async_client.get(
+        f"/api/v1/issues/{issue.id}/timeline", headers=auth_header(people["ward_admin"])
+    )
+
+    assert response.status_code == 200
+    events = [step["event"] for step in response.json()["data"]]
+    assert events[0] == "reported"
+    assert events[-1] == "resolved"
+
+
+# ── Reporter privacy (moved from test_reporter_privacy) ───────────────────────
+
+
+async def test_nearby_does_not_leak_reporter_phones(async_client, async_session, people):
+    reporter = await make_async_user(async_session, phone=REPORTER_PHONE, name="Reporter Rita")
+    await make_async_issue(async_session, reporter, latitude=23.02, longitude=72.57)
+
+    legacy = await async_client.get(
+        "/issues/nearby",
+        params={"lat": 23.02, "lng": 72.57, "radius_km": 5},
+        headers=auth_header(people["other_citizen"]),
+    )
+    versioned = await async_client.get(
+        "/api/v1/issues/nearby",
+        params={"latitude": 23.02, "longitude": 72.57, "radius_km": 5},
+        headers=auth_header(people["other_citizen"]),
+    )
+
+    assert legacy.status_code == 200, legacy.text
+    assert len(versioned.json()["data"]) == 1
+    assert REPORTER_PHONE not in legacy.text
+    assert REPORTER_PHONE not in versioned.text
+
+
+async def test_issue_detail_does_not_leak_reporter_phone(async_client, async_session, people):
+    reporter = await make_async_user(async_session, phone=REPORTER_PHONE, name="Reporter Rita")
+    issue = await make_async_issue(async_session, reporter)
+
+    response = await async_client.get(
+        f"/issues/{issue.id}", headers=auth_header(people["other_citizen"])
+    )
+
+    assert response.status_code == 200, response.text
+    assert REPORTER_PHONE not in response.text
+    assert response.json()["reporter"]["name"] == "Reporter Rita"
+
+
+async def test_nearby_leaves_out_issues_beyond_the_radius(async_client, async_session, people):
+    await make_async_issue(
+        async_session, people["citizen"], latitude=23.02, longitude=72.57, description="near"
+    )
+    await make_async_issue(
+        async_session, people["citizen"], latitude=23.30, longitude=72.57, description="far"
+    )
+
+    response = await async_client.get(
+        "/api/v1/issues/nearby",
+        params={"latitude": 23.02, "longitude": 72.57, "radius_km": 2},
+        headers=auth_header(people["citizen"]),
+    )
+
+    assert descriptions(response.json()["data"]) == {"near"}
+
+
+# ── SLA ───────────────────────────────────────────────────────────────────────
+
+
+async def test_sla_dashboard_counts_only_the_admins_ward(
+    async_client, async_session, async_hierarchy, people
+):
+    """The dashboard counted every open issue in the state for any admin."""
+    overdue = now_utc() - timedelta(hours=200)
+    await make_async_issue(
+        async_session, people["citizen"], ward_id=async_hierarchy["ward"].id, created_at=overdue
+    )
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward_id=async_hierarchy["other_ward"].id,
+        created_at=overdue,
+    )
+
+    response = await async_client.get(
+        "/api/v1/issues/sla/dashboard", headers=auth_header(people["ward_admin"])
+    )
+
+    compliance = response.json()["data"]["compliance_by_priority"]
+    assert compliance["medium"]["total"] == 1
+    assert compliance["medium"]["violated"] == 1
+
+
+async def test_issue_sla_returns_404_for_out_of_scope_admin(
+    async_client, people, out_of_scope_issue
+):
+    """The per-issue SLA view looked issues up with no scope check at all."""
+    legacy = await async_client.get(
+        f"/issues/sla/{out_of_scope_issue.id}", headers=auth_header(people["ward_admin"])
+    )
+    versioned = await async_client.get(
+        f"/api/v1/issues/sla/{out_of_scope_issue.id}", headers=auth_header(people["ward_admin"])
+    )
+
+    assert legacy.status_code == 404
+    assert versioned.status_code == 404
+
+
+async def test_sla_dashboard_is_for_admins_only(async_client, people):
+    response = await async_client.get(
+        "/issues/sla/dashboard", headers=auth_header(people["citizen"])
+    )
+
+    assert response.status_code == 403
+
+
+# ── Ward health: one formula ──────────────────────────────────────────────────
+
+
+def test_ward_health_formula_weights_and_neutral_parts():
+    nothing_resolved = calculate_ward_health(
+        WardStats(
+            total_issues=4,
+            open_issues=4,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+        )
+    )
+    all_fast_and_happy = calculate_ward_health(
+        WardStats(
+            total_issues=2,
+            open_issues=0,
+            resolved_issues=2,
+            average_resolution_hours=10,
+            average_rating=5,
+        )
+    )
+    empty = calculate_ward_health(
+        WardStats(
+            total_issues=0,
+            open_issues=0,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+        )
+    )
+
+    assert nothing_resolved.score == 30.0  # 0 * 0.4 + 50 * 0.3 + 50 * 0.3
+    assert all_fast_and_happy.score == 100.0
+    assert empty.score == 100.0
+
+
+async def test_ward_health_endpoint_uses_the_shared_formula(async_client, async_session, people):
+    """The banner and the leaderboard used two formulas; both now call calculate_ward_health."""
+    for hours, rating in ((30, 4), (80, 3), (None, None)):
+        await make_async_issue(
+            async_session,
+            people["citizen"],
+            ward="Score Ward",
+            status="resolved" if hours else "open",
+            created_at=now_utc() - timedelta(hours=100),
+            resolved_at=(now_utc() - timedelta(hours=100 - hours)) if hours else None,
+            citizen_rating=rating,
+        )
+
+    health = await async_client.get(
+        "/api/v1/issues/ward-health",
+        params={"ward": "Score Ward"},
+        headers=auth_header(people["citizen"]),
+    )
+
+    assert health.status_code == 200
+    stats = WardStats(
+        total_issues=3,
+        open_issues=1,
+        resolved_issues=2,
+        average_resolution_hours=55.0,
+        average_rating=3.5,
+    )
+    assert health.json()["data"]["score"] == calculate_ward_health(stats).score

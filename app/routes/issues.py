@@ -11,17 +11,28 @@ Frontend Integration Notes:
 """
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy import func
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 
 from app.core.time import now_utc
 from app.core.config import settings
-from app.core.deps import ADMIN_ROLES, apply_admin_scope, get_current_user, require_role
+from app.constants.enums import ADMIN_ROLES as ADMIN_ROLE_ENUMS, IssuePriority, IssueStatus
+from app.core.database import get_async_session
+from app.core.deps import (
+    ADMIN_ROLES,
+    apply_admin_scope,
+    get_current_user,
+    get_current_user_async,
+    require_role,
+    require_role_async,
+)
+from app.core.pagination import PageParams
 from app.core.logger import get_logger
 from app.core.exceptions import (
     ValidationError,
@@ -42,7 +53,6 @@ from app.core.constants import (
 from app.database import get_db
 from app.models.issue import Issue
 from app.models.issue_comment import IssueComment
-from app.models.issue_vote import IssueVote
 from app.models.user import User
 from app.schemas.issue import (
     IssueCommentCreate,
@@ -62,9 +72,11 @@ from app.services.utils import (
     batch_commit,
     validate_issue_status_filter,
 )
-from app.services.issue_access import get_readable_issue_or_404
+from app.schemas.api_response import PageResponse
+from app.services import issue_query_service
+from app.services.issue_query_service import IssueFilters
+from app.services.ward_health_service import DEFAULT_WINDOW_DAYS
 from app.utils.geo_math import bounding_box, haversine_km
-from app.constants.sla import DEFAULT_SLA_HOURS, SLA_HOURS_BY_PRIORITY
 
 logger = get_logger("issues")
 
@@ -72,6 +84,30 @@ logger = get_logger("issues")
 SOS_RADIUS_KM = 0.5
 
 router = APIRouter(prefix="/issues", tags=["Issues"])
+
+require_any_admin_async = require_role_async(*ADMIN_ROLE_ENUMS)
+
+
+def _legacy_filters(
+    status_filter: Optional[str],
+    priority: Optional[str],
+    issue_type: Optional[str],
+    ward: Optional[str],
+) -> IssueFilters:
+    """Old query parameters as filters: an unknown status is a 422, an unknown priority is ignored."""
+    validate_issue_status_filter(status_filter)
+    return IssueFilters(
+        status=IssueStatus(status_filter) if status_filter else None,
+        priority=IssuePriority(priority)
+        if priority in IssuePriority.__members__.values()
+        else None,
+        issue_type=issue_type,
+        ward=ward,
+    )
+
+
+def _as_issue_list(page: PageResponse[IssueResponse]) -> IssueListResponse:
+    return IssueListResponse(items=page.items, total=page.total, page=page.page, size=page.size)
 
 
 # ───────────────────────────────────────────────────────────────────────────────
@@ -83,27 +119,6 @@ def _get_comment_count(db: Session, issue_id: uuid.UUID) -> int:
     """Get the number of comments for a single issue."""
     count = db.query(func.count(IssueComment.id)).filter(IssueComment.issue_id == issue_id).scalar()
     return count or 0
-
-
-def _populate_comment_counts(db: Session, responses: List[IssueResponse]) -> None:
-    """Populate comment_count for a list of IssueResponse objects in-place."""
-    if not responses:
-        return
-
-    issue_ids = [r.id for r in responses]
-    comment_counts = {}
-
-    if issue_ids:
-        rows = (
-            db.query(IssueComment.issue_id, func.count(IssueComment.id))
-            .filter(IssueComment.issue_id.in_(issue_ids))
-            .group_by(IssueComment.issue_id)
-            .all()
-        )
-        comment_counts = {row[0]: row[1] for row in rows}
-
-    for resp in responses:
-        resp.comment_count = comment_counts.get(resp.id, 0)
 
 
 def _validate_status_transition(current_status: str, new_status: str, user_role: str) -> None:
@@ -822,296 +837,74 @@ def delete_photo(
     return result
 
 
-@router.get("/nearby", response_model=List[IssueResponse])
-def get_nearby_issues(
+@router.get(
+    "/nearby",
+    response_model=List[IssueResponse],
+    summary="Legacy: use GET /api/v1/issues/nearby",
+)
+async def get_nearby_issues(
     lat: float = Query(..., description="Latitude of the center point"),
     lng: float = Query(..., description="Longitude of the center point"),
-    radius_km: float = Query(2.0, le=20.0, description="Search radius in kilometers (max 20)"),
+    radius_km: float = Query(2.0, gt=0, le=20.0, description="Search radius in km (max 20)"),
     issue_type: Optional[str] = Query(None, description="Filter by issue type"),
-    db: Session = Depends(get_db),
-    _current_user: User = Depends(get_current_user),
-):
-    """Get issues within a radius of given coordinates.
-
-    Returns all non-closed issues within ``radius_km`` of the provided lat/lng.
-    Uses Haversine formula for distance calculation.
-
-    **Params**:
-        - ``lat``, ``lng``: Center coordinates.
-        - ``radius_km``: Search radius in km (default 2.0, max 20.0).
-        - ``issue_type``: Optional filter (e.g. ``"pothole"``).
-
-    Returns:
-        List of ``IssueResponse`` objects within the radius.
-
-    Raises:
-        401: Not authenticated.
-    """
-    try:
-        # Pre-filter with a bounding box in SQL to avoid full table scan in Python
-        box = bounding_box(lat, lng, radius_km)
-        candidates = (
-            db.query(Issue)
-            .filter(
-                Issue.status != "closed",
-                Issue.is_deleted == False,
-                Issue.latitude.between(box.min_latitude, box.max_latitude),
-                Issue.longitude.between(box.min_longitude, box.max_longitude),
-            )
-            .all()
-        )
-
-        nearby = []
-        for issue in candidates:
-            if haversine_km(lat, lng, issue.latitude, issue.longitude) <= radius_km:
-                if issue_type is None or issue.issue_type == issue_type:
-                    nearby.append(issue)
-    except Exception as e:
-        logger.error(f"Error fetching nearby issues at ({lat}, {lng}): {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch nearby issues.",
-        )
-
-    logger.info(f"Found {len(nearby)} issues within {radius_km}km of ({lat}, {lng})")
-    response_items = [IssueResponse.model_validate(i) for i in nearby]
-    _populate_comment_counts(db, response_items)
-    return response_items
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> List[IssueResponse]:
+    return await issue_query_service.list_nearby_issues(
+        session, current_user, lat, lng, radius_km, issue_type
+    )
 
 
-@router.get("", response_model=IssueListResponse)
-def list_issues(
+@router.get("", response_model=IssueListResponse, summary="Legacy: use GET /api/v1/issues")
+async def list_issues(
     page: int = Query(1, ge=1, description="Page number (1-indexed)"),
     size: int = Query(20, ge=1, le=100, description="Items per page (max 100)"),
     status_filter: Optional[str] = Query(None, alias="status", description="Filter by status"),
     issue_type: Optional[str] = Query(None, description="Filter by issue type"),
     ward: Optional[str] = Query(None, description="Filter by ward"),
     priority: Optional[str] = Query(
-        None, description="Filter by priority (critical, high, medium, low)"
+        None, description="Filter by priority (urgent, high, medium, low)"
     ),
     sort: Optional[str] = Query(
         None, description="Sort order: newest (default), oldest, most_upvoted"
     ),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """List issues with optional filters and pagination.
-
-    Role-based visibility:
-    - **Citizens**: see only their own reported issues.
-    - **Workers**: see only their assigned issues.
-    - **Admins**: see all issues.
-
-    **Query params**: ``status``, ``issue_type``, ``ward``, ``priority``, ``sort``, ``page``, ``size``.
-
-    Returns:
-        ``IssueListResponse`` with items, total count, page, and size.
-
-    Raises:
-        401: Not authenticated.
-    """
-    # Before the try: its `except Exception` would turn the 422 into a 500.
-    validate_issue_status_filter(status_filter)
-
-    try:
-        query = db.query(Issue).filter(Issue.is_deleted == False)
-
-        if current_user.role == "citizen":
-            query = query.filter(Issue.reporter_id == current_user.id)
-        elif current_user.role == "worker":
-            query = query.filter(Issue.assigned_worker_id == current_user.id)
-
-        if status_filter:
-            query = query.filter(Issue.status == status_filter)
-        if issue_type:
-            query = query.filter(Issue.issue_type == issue_type)
-        if ward:
-            query = query.filter(Issue.ward == ward)
-        if priority and priority in ("critical", "high", "medium", "low"):
-            query = query.filter(Issue.priority == priority)
-
-        total = query.count()
-        if sort == "oldest":
-            order = Issue.created_at.asc()
-        elif sort == "most_upvoted":
-            order = Issue.upvote_count.desc()
-        else:
-            order = Issue.created_at.desc()
-        items = query.order_by(order, Issue.id.desc()).offset((page - 1) * size).limit(size).all()
-    except Exception as e:
-        logger.error(f"Error listing issues for user {current_user.id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch issues.",
-        )
-
-    # Batch-check which issues the current user has upvoted
-    user_voted_ids = set()
-    if items:
-        voted_rows = (
-            db.query(IssueVote.issue_id)
-            .filter(
-                IssueVote.issue_id.in_([i.id for i in items]),
-                IssueVote.user_id == current_user.id,
-            )
-            .all()
-        )
-        user_voted_ids = {row[0] for row in voted_rows}
-
-    # Batch fetch comment counts for all issues
-    comment_counts = {}
-    if items:
-        from app.models.issue_comment import IssueComment
-
-        comment_rows = (
-            db.query(IssueComment.issue_id, func.count(IssueComment.id))
-            .filter(IssueComment.issue_id.in_([i.id for i in items]))
-            .group_by(IssueComment.issue_id)
-            .all()
-        )
-        comment_counts = {row[0]: row[1] for row in comment_rows}
-
-    response_items = []
-    for i in items:
-        resp = IssueResponse.model_validate(i)
-        resp.user_upvoted = i.id in user_voted_ids
-        resp.comment_count = comment_counts.get(i.id, 0)
-        response_items.append(resp)
-
-    return IssueListResponse(
-        items=response_items,
-        total=total,
-        page=page,
-        size=size,
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueListResponse:
+    filters = _legacy_filters(status_filter, priority, issue_type, ward)
+    issues = await issue_query_service.list_issues(
+        session, current_user, filters, PageParams(page=page, size=size), sort
     )
+    return _as_issue_list(issues)
 
 
-@router.get("/following", response_model=IssueListResponse)
-def list_following_issues(
+@router.get(
+    "/following",
+    response_model=IssueListResponse,
+    summary="Legacy: use GET /api/v1/issues/following",
+)
+async def list_following_issues(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Return issues the current user has upvoted (following)."""
-    try:
-        voted_issue_ids = (
-            db.query(IssueVote.issue_id).filter(IssueVote.user_id == current_user.id).subquery()
-        )
-
-        query = db.query(Issue).filter(
-            Issue.id.in_(voted_issue_ids),
-            Issue.is_deleted == False,
-            Issue.reporter_id != current_user.id,  # own issues are in "My Issues" tab
-        )
-        total = query.count()
-        items = (
-            query.order_by(Issue.created_at.desc(), Issue.id.desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
-    except Exception as e:
-        logger.error(
-            f"Error listing following issues for user {current_user.id}: {e}", exc_info=True
-        )
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch following issues.",
-        )
-
-    from app.models.issue_comment import IssueComment
-
-    comment_counts = {}
-    if items:
-        comment_rows = (
-            db.query(IssueComment.issue_id, func.count(IssueComment.id))
-            .filter(IssueComment.issue_id.in_([i.id for i in items]))
-            .group_by(IssueComment.issue_id)
-            .all()
-        )
-        comment_counts = {row[0]: row[1] for row in comment_rows}
-
-    response_items = []
-    for i in items:
-        resp = IssueResponse.model_validate(i)
-        resp.user_upvoted = True  # all are upvoted by definition
-        resp.comment_count = comment_counts.get(i.id, 0)
-        response_items.append(resp)
-
-    return IssueListResponse(items=response_items, total=total, page=page, size=size)
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueListResponse:
+    issues = await issue_query_service.list_following_issues(
+        session, current_user, PageParams(page=page, size=size)
+    )
+    return _as_issue_list(issues)
 
 
-@router.get("/ward-health", response_model=dict)
-def ward_health_score(
+@router.get(
+    "/ward-health", response_model=dict, summary="Legacy: use GET /api/v1/issues/ward-health"
+)
+async def ward_health_score(
     ward: str = Query(..., description="Ward name/number to calculate health score for"),
-    db: Session = Depends(get_db),
-    _current_user: User = Depends(get_current_user),
-):
-    """Compute a 0-100 health score for a ward.
-
-    The score is a weighted combination of:
-    - **50%** resolution rate (resolved / total issues).
-    - **30%** resolution speed (0h = perfect, 72h+ = zero).
-    - **20%** citizen satisfaction (average rating / 5).
-
-    Returns:
-        ``{"ward", "score", "total_issues", "open_issues", "resolved_issues",
-        "avg_resolution_hours", "avg_citizen_rating"}``
-
-    Raises:
-        401: Not authenticated.
-    """
-    try:
-        base = db.query(Issue).filter(Issue.ward == ward, Issue.is_deleted == False)
-        total = base.count()
-        if not total:
-            return {"ward": ward, "score": 100, "total_issues": 0, "open_issues": 0}
-
-        open_count = base.filter(Issue.status.in_(["open", "assigned", "in_progress"])).count()
-        resolved_count = base.filter(Issue.status.in_(["resolved", "closed"])).count()
-
-        # Resolution rate factor (0-1)
-        resolution_rate = resolved_count / total
-
-        # Speed factor computed in SQL
-        from sqlalchemy import extract
-
-        avg_resolution_secs = (
-            base.filter(Issue.status.in_(["resolved", "closed"]), Issue.resolved_at.isnot(None))
-            .with_entities(
-                func.avg(extract("epoch", Issue.resolved_at) - extract("epoch", Issue.created_at))
-            )
-            .scalar()
-        )
-        avg_hours_val = float(avg_resolution_secs) / 3600 if avg_resolution_secs else None
-        speed_factor = max(0.0, 1.0 - (avg_hours_val / 72.0)) if avg_hours_val is not None else 0.5
-
-        # Rating factor in SQL
-        avg_rating_val = (
-            base.filter(Issue.status.in_(["resolved", "closed"]), Issue.citizen_rating.isnot(None))
-            .with_entities(func.avg(Issue.citizen_rating))
-            .scalar()
-        )
-        rating_factor = (float(avg_rating_val) / 5.0) if avg_rating_val else 0.5
-
-        score = round((resolution_rate * 0.5 + speed_factor * 0.3 + rating_factor * 0.2) * 100, 1)
-    except Exception as e:
-        logger.error(f"Error calculating ward health for '{ward}': {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to calculate ward health score.",
-        )
-
-    return {
-        "ward": ward,
-        "score": score,
-        "total_issues": total,
-        "open_issues": open_count,
-        "resolved_issues": resolved_count,
-        "avg_resolution_hours": round(avg_hours_val, 1) if avg_hours_val else None,
-        "avg_citizen_rating": round(float(avg_rating_val), 2) if avg_rating_val else None,
-    }
+    _current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    health = await issue_query_service.get_ward_health(session, ward, days=DEFAULT_WINDOW_DAYS)
+    return health.model_dump(mode="json")
 
 
 @router.post("/{issue_id}/reopen", response_model=IssueResponse)
@@ -1213,88 +1006,29 @@ def reopen_issue(
     return result
 
 
-@router.get("/{issue_id}/timeline", response_model=list[dict])
-def get_issue_timeline(
+@router.get(
+    "/{issue_id}/timeline",
+    response_model=list[dict],
+    summary="Legacy: use GET /api/v1/issues/{issue_id}/timeline",
+)
+async def get_issue_timeline(
     issue_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Get a chronological timeline of status events for an issue.
-
-    Derived from stored timestamps — no separate event table.
-    Events include: reported, assigned, in_progress, escalated, blocked, resolved.
-
-    Returns:
-        List of ``{"event": str, "label": str, "at": datetime}`` sorted chronologically.
-
-    Raises:
-        404: Issue not found.
-    """
-    issue = get_readable_issue_or_404(db, issue_id, current_user)
-
-    events = [{"event": "reported", "label": "Issue reported", "at": issue.created_at}]
-
-    if issue.assigned_worker_id:
-        events.append(
-            {"event": "assigned", "label": "Assigned to a worker", "at": issue.updated_at}
-        )
-
-    if issue.status in ("in_progress", "resolved", "closed"):
-        events.append(
-            {"event": "in_progress", "label": "Worker started working", "at": issue.updated_at}
-        )
-
-    if issue.is_escalated and issue.escalated_at:
-        events.append({"event": "escalated", "label": "Issue escalated", "at": issue.escalated_at})
-
-    if issue.is_blocked:
-        events.append(
-            {
-                "event": "blocked",
-                "label": f"Blocked: {issue.blocked_reason}",
-                "at": issue.updated_at,
-            }
-        )
-
-    if issue.status in ("resolved", "closed") and issue.resolved_at:
-        events.append({"event": "resolved", "label": "Issue resolved", "at": issue.resolved_at})
-
-    events.sort(key=lambda e: e["at"] or issue.created_at)
-    return events
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> list[dict]:
+    events = await issue_query_service.get_issue_timeline(session, issue_id, current_user)
+    return [event.model_dump(mode="json") for event in events]
 
 
-@router.get("/{issue_id}", response_model=IssueResponse)
-def get_issue(
+@router.get(
+    "/{issue_id}", response_model=IssueResponse, summary="Legacy: use GET /api/v1/issues/{issue_id}"
+)
+async def get_issue(
     issue_id: uuid.UUID,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """Get a single issue by its UUID.
-
-    Citizens can view any issue. Workers can only view their assigned issues. Admins can view issues inside their jurisdiction.
-
-    Returns:
-        ``IssueResponse`` with all fields including AI analysis and photos.
-
-    Raises:
-        404: Issue not found.
-    """
-    issue = get_readable_issue_or_404(db, issue_id, current_user)
-
-    user_voted = (
-        db.query(IssueVote)
-        .filter(
-            IssueVote.issue_id == issue_id,
-            IssueVote.user_id == current_user.id,
-        )
-        .first()
-        is not None
-    )
-
-    result = IssueResponse.model_validate(issue)
-    result.user_upvoted = user_voted
-    result.comment_count = _get_comment_count(db, issue.id)
-    return result
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueResponse:
+    return await issue_query_service.get_issue(session, issue_id, current_user)
 
 
 @router.patch("/{issue_id}", response_model=IssueResponse)
@@ -1814,178 +1548,27 @@ def delete_comment(
 # ───────────────────────────────────────────────────────────────────────────────
 
 
-@router.get("/sla/dashboard", response_model=dict)
-def sla_dashboard(
-    current_user: User = Depends(
-        require_role("admin", "district_admin", "taluka_admin", "ward_admin")
-    ),
-    db: Session = Depends(get_db),
-):
-    """SLA Dashboard: overview of issues violating or approaching SLA Thresholds.
-
-    Provides metrics on:
-    - Escalated issues count and details
-    - Issues approaching SLA breach
-    - SLA compliance rate by priority
-
-    **Roles**: admin only.
-
-    Returns:
-        {
-            "escalated_count": int,
-            "escalated_issues": [...],
-            "at_risk_count": int,
-            "at_risk_issues": [...],
-            "compliance_by_priority": {...},
-            "updated_at": ISO timestamp
-        }
-    """
-    try:
-        now = datetime.now(timezone.utc)
-
-        # Fetch all open/assigned/in_progress issues
-        open_issues = (
-            db.query(Issue)
-            .filter(
-                Issue.status.in_(["open", "assigned", "in_progress"]), Issue.is_deleted == False
-            )
-            .all()
-        )
-
-        escalated_issues = []
-        at_risk_issues = []
-
-        for issue in open_issues:
-            sla_hours = SLA_HOURS_BY_PRIORITY.get(issue.priority, DEFAULT_SLA_HOURS)
-            cutoff = issue.created_at + timedelta(hours=sla_hours)
-            time_remaining = cutoff - now
-            hours_remaining = time_remaining.total_seconds() / 3600
-
-            issue_data = {
-                "id": str(issue.id),
-                "id_short": str(issue.id)[:8],
-                "issue_type": issue.issue_type,
-                "priority": issue.priority,
-                "status": issue.status,
-                "ward": issue.ward,
-                "created_at": issue.created_at.isoformat() if issue.created_at else None,
-                "sla_hours": sla_hours,
-                "hours_remaining": round(hours_remaining, 1),
-                "is_escalated": issue.is_escalated,
-                "escalated_at": issue.escalated_at.isoformat() if issue.escalated_at else None,
-            }
-
-            if issue.is_escalated:
-                escalated_issues.append(issue_data)
-            elif hours_remaining < 2:  # Less than 2 hours until breach
-                at_risk_issues.append(issue_data)
-
-        # Compliance by priority
-        compliance_by_priority = {}
-        for priority in ["urgent", "high", "medium", "low"]:
-            priority_issues = [i for i in open_issues if i.priority == priority]
-            if priority_issues:
-                sla_hours = SLA_HOURS_BY_PRIORITY[priority]
-                compliant = sum(
-                    1
-                    for i in priority_issues
-                    if (now - i.created_at).total_seconds() / 3600 <= sla_hours
-                )
-                compliance_by_priority[priority] = {
-                    "total": len(priority_issues),
-                    "compliant": compliant,
-                    "violated": len(priority_issues) - compliant,
-                    "compliance_rate": round((compliant / len(priority_issues) * 100), 1),
-                }
-
-        return {
-            "escalated_count": len(escalated_issues),
-            "escalated_issues": sorted(escalated_issues, key=lambda x: x["created_at"]),
-            "at_risk_count": len(at_risk_issues),
-            "at_risk_issues": sorted(at_risk_issues, key=lambda x: x["hours_remaining"]),
-            "compliance_by_priority": compliance_by_priority,
-            "updated_at": now.isoformat(),
-        }
-    except Exception as e:
-        logger.error(f"Error computing SLA dashboard: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch SLA dashboard.",
-        )
+@router.get(
+    "/sla/dashboard", response_model=dict, summary="Legacy: use GET /api/v1/issues/sla/dashboard"
+)
+async def sla_dashboard(
+    admin: User = Depends(require_any_admin_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    dashboard = await issue_query_service.get_sla_dashboard(session, admin)
+    return dashboard.model_dump(mode="json")
 
 
-@router.get("/sla/{issue_id}", response_model=dict)
-def issue_sla_status(
+@router.get(
+    "/sla/{issue_id}", response_model=dict, summary="Legacy: use GET /api/v1/issues/sla/{issue_id}"
+)
+async def issue_sla_status(
     issue_id: uuid.UUID,
-    current_user: User = Depends(
-        require_role("admin", "district_admin", "taluka_admin", "ward_admin")
-    ),
-    db: Session = Depends(get_db),
-):
-    """Get detailed SLA status for a specific issue.
-
-    Shows:
-    - SLA threshold based on priority
-    - Time spent vs. SLA
-    - Escalation history
-
-    **Roles**: admin only.
-
-    Returns:
-        {
-            "issue_id": str,
-            "priority": str,
-            "status": str,
-            "created_at": ISO timestamp,
-            "sla_hours": int,
-            "time_elapsed_hours": float,
-            "time_remaining_hours": float,
-            "sla_breach": bool,
-            "is_escalated": bool,
-            "escalated_at": ISO timestamp | null,
-            "escalation_reason": str
-        }
-    """
-    try:
-        issue = db.query(Issue).filter(Issue.id == issue_id).first()
-        if not issue:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
-
-        now = datetime.now(timezone.utc)
-        sla_hours = SLA_HOURS_BY_PRIORITY.get(issue.priority, DEFAULT_SLA_HOURS)
-        sla_cutoff = issue.created_at + timedelta(hours=sla_hours)
-        time_elapsed = (now - issue.created_at).total_seconds() / 3600
-        time_remaining = (sla_cutoff - now).total_seconds() / 3600
-        sla_breach = now > sla_cutoff
-
-        escalation_reason = ""
-        if issue.is_escalated and sla_breach:
-            hours_overdue = (now - sla_cutoff).total_seconds() / 3600
-            escalation_reason = (
-                f"SLA violated by {round(hours_overdue, 1)}h ({sla_hours}h threshold)"
-            )
-
-        return {
-            "issue_id": str(issue.id),
-            "priority": issue.priority,
-            "status": issue.status,
-            "created_at": issue.created_at.isoformat() if issue.created_at else None,
-            "sla_hours": sla_hours,
-            "time_elapsed_hours": round(time_elapsed, 1),
-            "time_remaining_hours": round(time_remaining, 1),
-            "sla_breach": sla_breach,
-            "is_escalated": issue.is_escalated,
-            "escalated_at": issue.escalated_at.isoformat() if issue.escalated_at else None,
-            "escalation_reason": escalation_reason,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching SLA status for issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to fetch SLA status.",
-        )
+    admin: User = Depends(require_any_admin_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    sla = await issue_query_service.get_issue_sla(session, issue_id, admin)
+    return sla.model_dump(mode="json")
 
 
 # ── Multilingual Voice Transcription ─────────────────────────────────────────

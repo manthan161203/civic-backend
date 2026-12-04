@@ -15,10 +15,11 @@ Key design decisions:
 """
 
 import uuid
+from datetime import datetime
+from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import (
     Boolean,
-    Column,
     DateTime,
     Enum,
     Float,
@@ -31,16 +32,22 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSON, UUID
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import now_utc
 from app.database import Base
+
+if TYPE_CHECKING:
+    from app.models.issue_comment import IssueComment
+    from app.models.issue_vote import IssueVote
+    from app.models.notification import Notification
+    from app.models.user import User
 
 
 class Issue(Base):
     __tablename__ = "issues"
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     # RESTRICT, stated explicitly. This was the only user FK in the codebase
     # with no `ondelete` at all — every sibling declares one (Notification
     # CASCADE, IssueVote CASCADE, Geofence SET NULL, even Issue.blocked_by_id
@@ -50,33 +57,35 @@ class Issue(Base):
     # is a civic record and must outlive its reporter's account, so a hard
     # DELETE of a user who has reported anything is refused. Account removal is
     # a soft delete (DELETE /auth/account), which is what the erasure path uses.
-    reporter_id = Column(
+    reporter_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
     )
-    assigned_worker_id = Column(
+    assigned_worker_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True
     )
-    parent_issue_id = Column(UUID(as_uuid=True), ForeignKey("issues.id"), nullable=True)
+    parent_issue_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("issues.id"), nullable=True
+    )
 
-    issue_type = Column(
+    issue_type: Mapped[str] = mapped_column(
         String(100),
         nullable=False,
         index=True,
     )
-    severity = Column(
+    severity: Mapped[str] = mapped_column(
         Enum("high", "medium", "low", name="issue_severity"),
         nullable=False,
         default="medium",
     )
-    priority = Column(
+    priority: Mapped[str] = mapped_column(
         Enum("urgent", "high", "medium", "low", name="issue_priority"),
         nullable=False,
         default="medium",
     )
-    status = Column(
+    status: Mapped[str] = mapped_column(
         Enum("open", "assigned", "in_progress", "resolved", "closed", name="issue_status"),
         nullable=False,
         default="open",
@@ -84,80 +93,88 @@ class Issue(Base):
     )
 
     # Custom label when issue_type is "other" (citizen-provided)
-    custom_issue_type_label = Column(String(100), nullable=True)
+    custom_issue_type_label: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
 
     # Department routing: matches worker department for targeted assignment
-    department = Column(String(50), nullable=True, index=True)
+    department: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
 
-    description = Column(Text, nullable=True)
-    latitude = Column(Float, nullable=False)
-    longitude = Column(Float, nullable=False)
-    address = Column(String, nullable=True)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    latitude: Mapped[float] = mapped_column(Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    address: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
     # Legacy string ward (display / backward compat)
-    ward = Column(String, nullable=True, index=True)
+    ward: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
 
     # Structured FK to Ward (used for hierarchy scoping)
-    ward_id = Column(
+    ward_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("wards.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
 
-    before_photos = Column(JSON, default=list, nullable=False)
-    after_photos = Column(JSON, default=list, nullable=False)
+    before_photos: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    after_photos: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
 
     # AI classification results (before photo)
-    ai_issue_type = Column(String, nullable=True)
-    ai_severity = Column(String, nullable=True)
-    ai_confidence = Column(Float, nullable=True)
-    ai_suggested_description = Column(Text, nullable=True)
+    ai_issue_type: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    ai_severity: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    ai_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    ai_suggested_description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     # AI resolution verification results (after photo)
-    ai_is_resolved = Column(Boolean, nullable=True)
-    ai_resolution_quality = Column(String, nullable=True)  # good / partial / poor
-    ai_resolution_notes = Column(Text, nullable=True)
+    ai_is_resolved: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    ai_resolution_quality: Mapped[Optional[str]] = mapped_column(
+        String, nullable=True
+    )  # good / partial / poor
+    ai_resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    resolution_notes = Column(Text, nullable=True)
-    citizen_rating = Column(Integer, nullable=True)
+    resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    citizen_rating: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     # Upvotes (denormalized counter, incremented by trigger logic in app)
-    upvote_count = Column(Integer, server_default="0", nullable=False)
+    upvote_count: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
 
-    is_duplicate = Column(Boolean, default=False, nullable=False)
+    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     # Escalation
-    is_escalated = Column(Boolean, default=False, nullable=False)
-    escalated_at = Column(DateTime(timezone=True), nullable=True)
-    escalation_level = Column(
+    is_escalated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    escalated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalation_level: Mapped[int] = mapped_column(
         Integer, server_default="0", nullable=False
     )  # 0=none, 1=ward, 2=taluka, 3=district
     # SOS / Emergency Hazard
-    is_sos = Column(Boolean, default=False, nullable=False)
-    sos_radius_notified = Column(
+    is_sos: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    sos_radius_notified: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False
     )  # True once nearby citizens alerted
 
     # Blocked by worker — with admin resolution tracking
-    is_blocked = Column(Boolean, default=False, nullable=False, index=True)
-    blocked_reason = Column(Text, nullable=True)
-    blocked_at = Column(DateTime(timezone=True), nullable=True, index=True)  # When worker blocked
-    blocked_by_id = Column(
+    is_blocked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    blocked_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    blocked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )  # When worker blocked
+    blocked_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )  # Worker who blocked
 
     # Admin unblock tracking
-    unblocked_at = Column(DateTime(timezone=True), nullable=True)  # When admin unblocked
-    unblocked_by_id = Column(
+    unblocked_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )  # When admin unblocked
+    unblocked_by_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )  # Admin who unblocked
-    admin_unblock_note = Column(Text, nullable=True)  # Admin's reason for unblocking
-    block_resolved_by = Column(
+    admin_unblock_note: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True
+    )  # Admin's reason for unblocking
+    block_resolved_by: Mapped[Optional[str]] = mapped_column(
         String(50), nullable=True
     )  # 'reassign' | 'unblock' | 'resolve' | 'other'
 
     # Rejection tracking — auto-escalates after 3 rejections
-    reassignment_count = Column(Integer, server_default="0", nullable=False)
+    reassignment_count: Mapped[int] = mapped_column(Integer, server_default="0", nullable=False)
 
     # When the current worker was assigned. Stamped by the event listener at the
     # bottom of this module so no assignment path can forget it.
@@ -169,7 +186,9 @@ class Issue(Base):
     # reward measures elapsed work from here — it previously measured from
     # updated_at, which `onupdate=func.now()` had just set to the same instant
     # as resolved_at, so every resolution scored 0.0 hours and earned the bonus.
-    assigned_at = Column(DateTime(timezone=True), nullable=True, index=True)
+    assigned_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     # JSON list of worker UUIDs (as strings) who have rejected this issue — used to
     # exclude all prior rejecters when finding the next worker, not just the last one.
     # server_default must be a text() clause, not a plain string. As a string,
@@ -178,32 +197,40 @@ class Issue(Base):
     # live table was created by a migration so the app never hit this, but it
     # made Base.metadata.create_all() fail outright, which is how the test suite
     # builds its schema. The database's actual default is `'[]'::json`.
-    rejected_by_ids = Column(JSON, default=list, nullable=False, server_default=text("'[]'::json"))
+    rejected_by_ids: Mapped[list[str]] = mapped_column(
+        JSON, default=list, nullable=False, server_default=text("'[]'::json")
+    )
 
     # Soft-delete — admin can remove an issue without destroying citizen records
-    is_deleted = Column(Boolean, server_default="false", nullable=False)
-    deleted_at = Column(DateTime(timezone=True), nullable=True)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    created_at = Column(
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
-    updated_at = Column(
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
-    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    reporter = relationship("User", foreign_keys=[reporter_id], back_populates="reported_issues")
-    assigned_worker = relationship(
+    reporter: Mapped["User"] = relationship(
+        "User", foreign_keys=[reporter_id], back_populates="reported_issues"
+    )
+    assigned_worker: Mapped[Optional["User"]] = relationship(
         "User", foreign_keys=[assigned_worker_id], back_populates="assigned_issues"
     )
-    notifications = relationship("Notification", back_populates="issue")
-    comments = relationship(
+    notifications: Mapped[list["Notification"]] = relationship(
+        "Notification", back_populates="issue"
+    )
+    comments: Mapped[list["IssueComment"]] = relationship(
         "IssueComment",
         back_populates="issue",
         cascade="all, delete-orphan",
         order_by="IssueComment.created_at",
     )
-    votes = relationship("IssueVote", back_populates="issue", cascade="all, delete-orphan")
+    votes: Mapped[list["IssueVote"]] = relationship(
+        "IssueVote", back_populates="issue", cascade="all, delete-orphan"
+    )
 
     @property
     def assigned_worker_name(self) -> str | None:

@@ -76,7 +76,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`. The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, and issue reads (writes next). The full list and order is in
 [docs/production-readiness.md](docs/production-readiness.md) (P4).
 
 ### Two processes

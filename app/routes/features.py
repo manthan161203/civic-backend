@@ -27,17 +27,19 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
-from app.core.deps import apply_admin_scope, get_current_user, require_role
+from app.constants.enums import IssuePriority, IssueStatus
+from app.core.database import get_async_session
+from app.core.deps import get_current_user, get_current_user_async, require_role
+from app.core.pagination import PageParams
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.announcement import Announcement
 from app.services.utils import (
-    apply_not_deleted_filter,
     apply_pagination,
     validate_issue_status_filter,
 )
@@ -48,6 +50,8 @@ from app.models.location import Ward
 from app.models.user import User
 from app.models.ward_subscription import WardSubscription
 from app.models.worker_shift import WorkerShift
+from app.services import issue_query_service
+from app.services.issue_query_service import IssueFilters
 
 logger = get_logger("features")
 
@@ -278,8 +282,8 @@ def flag_issue(
 # ── Issue search ──────────────────────────────────────────────────────────────
 
 
-@router.get("/issues/search")
-def search_issues(
+@router.get("/issues/search", summary="Legacy: use GET /api/v1/issues/search")
+async def search_issues(
     q: str = Query(..., min_length=2, max_length=200, description="Search keyword"),
     issue_type: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
@@ -287,67 +291,28 @@ def search_issues(
     priority: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Full-text keyword search across issue descriptions and addresses.
-
-    Searches ``description`` and ``address`` fields (case-insensitive).
-    Results are ordered by upvote count (descending), then creation date.
-
-    **Roles**: any authenticated user.
-    """
-    # Before the try: its `except Exception` would turn the 422 into a 500.
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    """Keyword search over description, address and ward, within what the caller may list."""
     validate_issue_status_filter(status_filter)
-
-    try:
-        query = db.query(Issue)
-        query = apply_not_deleted_filter(query)
-
-        # Role-based visibility. Admins go through the scope helper like every
-        # other issue read: a ward admin searches their ward, and an admin with
-        # no scope assigned gets nothing rather than the whole state.
-        if current_user.role == "citizen":
-            query = query.filter(Issue.reporter_id == current_user.id)
-        elif current_user.role == "worker":
-            query = query.filter(Issue.assigned_worker_id == current_user.id)
-        else:
-            query = apply_admin_scope(query, current_user, Issue)
-
-        like = f"%{q}%"
-        query = query.filter(
-            or_(
-                Issue.description.ilike(like),
-                Issue.address.ilike(like),
-                Issue.ward.ilike(like),
-            )
-        )
-
-        if issue_type:
-            query = query.filter(Issue.issue_type == issue_type)
-        if status_filter:
-            query = query.filter(Issue.status == status_filter)
-        if ward:
-            query = query.filter(Issue.ward == ward)
-        if priority:
-            query = query.filter(Issue.priority == priority)
-
-        total = query.count()
-        items = query.order_by(Issue.upvote_count.desc(), Issue.created_at.desc())
-        paginated, page, size = apply_pagination(items, page, size)
-        items = paginated.all()
-    except Exception as e:
-        logger.error(f"Error searching issues: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Search failed.")
-
-    from app.schemas.issue import IssueResponse
-
+    filters = IssueFilters(
+        status=IssueStatus(status_filter) if status_filter else None,
+        priority=IssuePriority(priority)
+        if priority in IssuePriority.__members__.values()
+        else None,
+        issue_type=issue_type,
+        ward=ward,
+    )
+    results = await issue_query_service.search_issues(
+        session, current_user, q, filters, PageParams(page=page, size=size)
+    )
     return {
         "query": q,
-        "total": total,
-        "page": page,
-        "size": size,
-        "items": [IssueResponse.model_validate(i).model_dump() for i in items],
+        "total": results.total,
+        "page": results.page,
+        "size": results.size,
+        "items": [item.model_dump(mode="json") for item in results.items],
     }
 
 

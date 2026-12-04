@@ -128,7 +128,6 @@ module = [
     "app.models.announcement",
     "app.models.dispute",
     "app.models.issue_flag",
-    "app.models.issue",
     "app.models.issue_squad",
     "app.models.notification",
     "app.models.worker_complaint",

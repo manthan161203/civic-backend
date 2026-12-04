@@ -37,32 +37,6 @@ def _reporter(db):
 # ── citizen-facing endpoints must not carry the phone ────────────────────────
 
 
-def test_nearby_does_not_leak_reporter_phones(client, db, other_citizen):
-    """The bulk case, and the worst one: a list keyed on a chosen coordinate."""
-    reporter = _reporter(db)
-    _make_issue(db, reporter, latitude=23.02, longitude=72.57)
-
-    response = client.get(
-        "/issues/nearby",
-        params={"lat": 23.02, "lng": 72.57, "radius_km": 5},
-        headers=auth_header(other_citizen),
-    )
-    assert response.status_code == 200, response.text
-    assert REPORTER_PHONE not in response.text
-
-
-def test_issue_detail_does_not_leak_reporter_phone(client, db, other_citizen):
-    """Any citizen may read any issue, so the detail route is equally exposed."""
-    reporter = _reporter(db)
-    issue = _make_issue(db, reporter)
-
-    response = client.get(f"/issues/{issue.id}", headers=auth_header(other_citizen))
-    assert response.status_code == 200, response.text
-    assert REPORTER_PHONE not in response.text
-    # The reporter is still identified — only the phone is withheld.
-    assert response.json()["reporter"]["name"] == "Reporter Rita"
-
-
 def test_worker_task_list_does_not_leak_reporter_phone(client, db, worker):
     reporter = _reporter(db)
     _make_issue(db, reporter, assigned_worker_id=worker.id, status="assigned")
