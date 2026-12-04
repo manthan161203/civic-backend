@@ -34,10 +34,22 @@ Facts this rests on (checked 2026-12-04):
 - Nominatim allows 1 request per second and no autocomplete; production geocoding needs a paid
   or self-hosted provider behind `GEOCODING_BACKEND`.
 
-Waiting for the owner (the items that depend on them say so): which citizens may read and post
-comments; AI monthly budget and per-user limits; realtime (SSE) or not; the hosting target (worker
-count, pool sizes, load-test numbers); rewards backfill and clawback; who approves custom issue
-types; whether the daily report limit resets at midnight IST.
+Decided 2026-12-04 (the owner delegated these choices):
+- Every citizen who can read an issue reads its public comments, and any citizen may post one,
+  with per-user rate limits and AI moderation. Internal comments never reach citizens; workers keep
+  their internal notes in the worker app.
+- AI budget: `AI_MONTHLY_BUDGET_USD=50`; per user per day 20 report assists, 30 chat turns and 10
+  transcriptions.
+- No realtime (SSE) for now; push notifications and refresh are enough.
+- Sizing reference until a host is chosen: one 2 vCPU / 4 GB API host with 2 workers plus the jobs
+  process, managed Postgres 16 with 100 connections, a small Redis.
+- Rewards: points are backfilled for issues resolved through PATCH, and taken back when a dispute
+  or reopen undoes a resolution.
+- Only the state admin approves custom issue types.
+- No pgvector: embeddings live in a `REAL[]` column, compared in Python over the few nearby
+  candidates.
+- The daily report limit resets at midnight IST (`APP_TIMEZONE=Asia/Kolkata`).
+- English UI for now; Hindi and Gujarati are accepted as input by the AI features.
 
 ## Accepted dependency findings
 
@@ -216,8 +228,8 @@ Each PR contains:
 - [ ] geocoding endpoint `/api/v1/locations/geocode` behind `GEOCODING_BACKEND`, cached, 1 rps
       for Nominatim (B27)
 - [ ] issue comments and feedback, in two PRs:
-  - [ ] comments, votes, flags, bookmarks; `user_bookmarked` on issues (B15, B16, B17, B22)
-        (waiting for the owner: who may read and post comments)
+  - [ ] comments, votes, flags, bookmarks; `user_bookmarked` on issues (B15, B16, B17, B22);
+        any citizen who can read an issue reads and posts public comments
   - [ ] disputes, surveys, custom types (B18, B19, B20)
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
@@ -255,11 +267,10 @@ Each PR contains:
       ("Many concurrent users") and the setup lock into the sync, public, setup PR.
 - [ ] Cookie-based tokens for the admin console (designed together with the frontend).
 - [ ] Signed URLs for `/uploads` (decided 2026-12-03).
-- [ ] Load test with k6 (Docker image, scripts in `scripts/loadtest/`) against a branch build.
-      Proposed target, to be set once the hosting target is known: 500 concurrent users, read p95
-      under 300 ms, write p95 under 600 ms, report with photo p95 under 2 s, errors under 0.5%.
-- [ ] Realtime issue and notification updates over SSE with Redis pub/sub (only if the owner
-      wants it).
+- [ ] Load test with k6 (Docker image, scripts in `scripts/loadtest/`) against a branch build on
+      the sizing reference above: 500 concurrent users, read p95 under 300 ms, write p95 under
+      600 ms, report with photo p95 under 2 s, errors under 0.5%.
+- Realtime updates over SSE: not now (decided 2026-12-04); revisit if push plus refresh falls short.
 - [ ] Upgrade dependencies within the lock: fastapi, sqlalchemy 2.1, uvicorn, pydantic, pytest-cov.
 - [ ] Remove unused dependencies after checking imports (`langchain-community`,
       `langchain-classic`, `tenacity`, `orjson`, ...).
