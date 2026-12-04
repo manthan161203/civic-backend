@@ -36,6 +36,24 @@ class IssueStatus(StrEnum):
     CLOSED = "closed"
 
 
+class FlagReason(StrEnum):
+    """Postgres ``flag_reason``: why a reader reported an issue or a comment."""
+
+    SPAM = "spam"
+    INAPPROPRIATE = "inappropriate"
+    DUPLICATE = "duplicate"
+    FALSE_REPORT = "false_report"
+    OTHER = "other"
+
+
+class FlagStatus(StrEnum):
+    """Postgres ``flag_status``."""
+
+    PENDING = "pending"
+    REVIEWED = "reviewed"
+    DISMISSED = "dismissed"
+
+
 class IssuePriority(StrEnum):
     """Postgres ``issue_priority``."""
 

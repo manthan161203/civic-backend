@@ -230,3 +230,31 @@ async def test_the_comment_listing_is_bounded(async_client, async_session):
 
     assert response.status_code == 200
     assert len(response.json()) == 10
+
+
+async def test_a_workers_public_comment_saves_a_notification_for_the_reporter(
+    async_client, async_session
+):
+    """The notification ran without its type and failed inside the side-effect wrapper,
+    which only logged it; the mocked test above could not see that."""
+    from sqlalchemy import select
+
+    from app.models.notification import Notification
+
+    reporter = await make_async_user(async_session)
+    worker = await make_async_user(async_session, UserRole.WORKER)
+    issue = await make_async_issue(async_session, reporter, assigned_worker_id=worker.id)
+
+    response = await async_client.post(
+        f"/api/v1/issues/{issue.id}/comments",
+        headers=auth_header(worker),
+        json={"body": "Crew booked"},
+    )
+
+    assert response.status_code == 201, response.text
+    saved_types = (
+        await async_session.scalars(
+            select(Notification.type).where(Notification.user_id == reporter.id)
+        )
+    ).all()
+    assert saved_types == ["status_update"]

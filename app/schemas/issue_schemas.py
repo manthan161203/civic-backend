@@ -352,6 +352,7 @@ class IssueResponse(BaseModel):
     after_photos: List[str]
     upvote_count: int = 0
     user_upvoted: bool = False
+    user_bookmarked: bool = False
     ai_issue_type: Optional[str] = None
     ai_severity: Optional[str] = None
     ai_confidence: Optional[float] = None

@@ -120,11 +120,23 @@ async def add_comment(
     is_staff_update = not is_internal and user.role != UserRole.CITIZEN
     if is_staff_update and issue.reporter_id and issue.reporter_id != user.id:
         await notify_about_issue(
-            session, "comment notification", issue.reporter_id, "comment", issue_id
+            session,
+            "comment notification",
+            issue.reporter_id,
+            "comment",
+            issue_id,
+            notification_type="status_update",
         )
     if parent is not None and parent.author_id != user.id and not is_internal:
         parent_author_id = cast(uuid.UUID, parent.author_id)
-        await notify_about_issue(session, "reply notification", parent_author_id, "reply", issue_id)
+        await notify_about_issue(
+            session,
+            "reply notification",
+            parent_author_id,
+            "reply",
+            issue_id,
+            notification_type="status_update",
+        )
     return response
 
 

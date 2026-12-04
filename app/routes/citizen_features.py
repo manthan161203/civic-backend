@@ -11,6 +11,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
@@ -18,9 +19,11 @@ from app.core.deps import (
     ADMIN_ROLES,
     apply_admin_scope,
     get_current_user,
+    get_current_user_async,
     require_any_admin,
     require_role,
 )
+from app.core.database import get_async_session
 from app.core.logger import get_logger
 from app.database import get_db
 from app.models.dispute import Dispute
@@ -29,7 +32,8 @@ from app.models.issue_bookmark import IssueBookmark
 from app.models.satisfaction_survey import SatisfactionSurvey
 from app.models.user_model import User
 from app.services.notification_service import notify_localized
-from app.core.exceptions import CivicException
+from app.core.exceptions import CivicException, ConflictError, ResourceNotFoundError
+from app.services import bookmark_service
 from app.services.storage import upload_image_or_raise
 from app.services.utils import get_issue_or_404
 from app.services.issue_access_service import get_readable_issue_or_404
@@ -594,59 +598,37 @@ def survey_stats(
 # ── Bookmarks (#8) ───────────────────────────────────────────────────────────
 
 
-@router.post("/issues/{issue_id}/bookmark", response_model=BookmarkResponse, status_code=201)
-def bookmark_issue(
+@router.post(
+    "/issues/{issue_id}/bookmark",
+    response_model=BookmarkResponse,
+    status_code=201,
+    summary="Legacy: use PUT /api/v1/issues/{issue_id}/bookmark",
+    responses={404: {"description": "Issue not found"}, 409: {"description": "Already bookmarked"}},
+)
+async def bookmark_issue(
     issue_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Bookmark an issue to receive status updates."""
-    # Called for the 404 it raises, not for the object.
-    get_issue_or_404(issue_id, db)
-
-    existing = (
-        db.query(IssueBookmark)
-        .filter(
-            IssueBookmark.issue_id == issue_id,
-            IssueBookmark.user_id == current_user.id,
-        )
-        .first()
-    )
-    if existing:
-        raise HTTPException(status_code=409, detail="Issue already bookmarked")
-
-    try:
-        bookmark = IssueBookmark(issue_id=issue_id, user_id=current_user.id)
-        db.add(bookmark)
-        db.commit()
-        db.refresh(bookmark)
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error bookmarking issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to bookmark issue.")
-
-    return BookmarkResponse.model_validate(bookmark)
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> BookmarkResponse:
+    change = await bookmark_service.add_bookmark(session, issue_id, current_user)
+    if not change.is_created:
+        raise ConflictError("Issue already bookmarked")
+    return BookmarkResponse.model_validate(change.bookmark)
 
 
-@router.delete("/issues/{issue_id}/bookmark", response_model=dict)
-def remove_bookmark(
+@router.delete(
+    "/issues/{issue_id}/bookmark",
+    response_model=dict,
+    summary="Legacy: use DELETE /api/v1/issues/{issue_id}/bookmark",
+    responses={404: {"description": "Bookmark not found"}},
+)
+async def remove_bookmark(
     issue_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Remove a bookmark from an issue."""
-    deleted = (
-        db.query(IssueBookmark)
-        .filter(
-            IssueBookmark.issue_id == issue_id,
-            IssueBookmark.user_id == current_user.id,
-        )
-        .delete()
-    )
-    db.commit()
-
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Bookmark not found")
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    if not await bookmark_service.remove_bookmark(session, issue_id, current_user):
+        raise ResourceNotFoundError("Bookmark", issue_id)
     return {"deleted": True}
 
 

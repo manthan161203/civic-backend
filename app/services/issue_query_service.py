@@ -28,6 +28,7 @@ from app.core.pagination import PageParams, build_page
 from app.core.time import now_utc
 from app.models.issue_model import Issue
 from app.models.user_model import User
+from app.repositories.bookmark_repository import BookmarkRepository
 from app.repositories.issue_repository import IssueRepository, matches_search_text
 from app.schemas.api_response_schemas import PageResponse
 from app.schemas.issue_schemas import (
@@ -91,7 +92,7 @@ async def to_issue_responses(
     *,
     is_all_upvoted: bool = False,
 ) -> list[IssueResponse]:
-    """Responses with the comment count and whether ``user`` upvoted each one."""
+    """Responses with the comment count and whether ``user`` upvoted and bookmarked each one."""
     issue_ids = [issue.id for issue in issues]
     comment_counts = await repository.count_comments(
         issue_ids, include_internal=can_read_internal_comments(user)
@@ -99,11 +100,15 @@ async def to_issue_responses(
     upvoted_ids = (
         set(issue_ids) if is_all_upvoted else await repository.find_upvoted_ids(user.id, issue_ids)
     )
+    bookmarked_ids = await BookmarkRepository(repository.session).find_bookmarked_ids(
+        user.id, issue_ids
+    )
     responses = []
     for issue in issues:
         response = IssueResponse.model_validate(issue)
         response.comment_count = comment_counts.get(issue.id, 0)
         response.user_upvoted = issue.id in upvoted_ids
+        response.user_bookmarked = issue.id in bookmarked_ids
         responses.append(response)
     return responses
 

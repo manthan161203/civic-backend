@@ -257,7 +257,7 @@ async def test_two_parallel_reports_cannot_both_pass_the_daily_limit(
     )
     # Side effects (auto-assign, rewards) are not what this test is about.
     monkeypatch.setattr(issue_command_service, "_auto_assign_new_issue", _no_side_effect)
-    monkeypatch.setattr(issue_command_service, "_award", _no_side_effect)
+    monkeypatch.setattr(issue_command_service, "award_reward", _no_side_effect)
 
     async def report() -> str:
         async with committing_session_factory() as session:

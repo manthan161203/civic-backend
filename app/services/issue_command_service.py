@@ -285,7 +285,7 @@ async def report_issue(
         await _auto_assign_new_issue(session, issue_id, reporter)
     if request.is_sos:
         await _broadcast_sos(session, issue)
-    await _award(session, "report", reporter.id, "report_issue", issue_id)
+    await award_reward(session, "report", reporter.id, "report_issue", issue_id)
     return await respond_with_issue(session, issue_id, reporter)
 
 
@@ -386,21 +386,22 @@ def _is_waiting_for_a_worker(issue: Issue) -> bool:
     return issue.status == IssueStatus.OPEN and issue.assigned_worker_id is None
 
 
-async def _award(
+async def award_reward(
     session: AsyncSession,
     description: str,
     user_id: uuid.UUID,
     event: str,
-    issue_id: uuid.UUID,
+    reference_id: uuid.UUID,
     note: Optional[str] = None,
 ) -> None:
+    """Points for ``user_id``, keyed on ``reference_id`` so one event pays once; best effort."""
     from app.services.rewards_service import award_event
 
     await _run_side_effect(
         session,
         f"{description} reward",
         lambda sync_session: award_event(
-            sync_session, user_id, event, reference_id=issue_id, note=note
+            sync_session, user_id, event, reference_id=reference_id, note=note
         ),
     )
 
@@ -411,9 +412,15 @@ async def notify_about_issue(
     user_id: Optional[uuid.UUID],
     key: str,
     issue_id: uuid.UUID,
+    *,
+    notification_type: str,
     **template_fields,
 ) -> None:
-    """A localized notification to ``user_id`` about the issue; best effort."""
+    """A localized notification to ``user_id`` about the issue; best effort.
+
+    ``notification_type`` is required here: ``notify_localized`` needs it, and a missing
+    one only showed up as a logged TypeError, because side effects never raise.
+    """
     if user_id is None:
         return
     from app.services.notification_service import notify_localized
@@ -427,6 +434,7 @@ async def notify_about_issue(
             db=sync_session,
             user=user,
             key=key,
+            notification_type=notification_type,
             issue_id=str(issue_id),
             issue_type=issue.issue_type,
             ward=issue.ward or "your area",
@@ -642,9 +650,9 @@ async def update_issue(
     logger.info("Issue %s updated by user %s", issue_id, user.id)
 
     if is_first_rating:
-        await _award(session, "rating", user.id, "rate_issue", issue_id)
+        await award_reward(session, "rating", user.id, "rate_issue", issue_id)
         if request.citizen_rating == 5 and worker_id:
-            await _award(
+            await award_reward(
                 session,
                 "five-star",
                 worker_id,
