@@ -13,10 +13,12 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.constants.cache import PUBLIC_LEADERBOARD_CACHE_SECONDS
 from app.constants.issues import FINISHED_ISSUE_STATUSES, OPEN_ISSUE_STATUSES
 from app.core.time import now_utc
 from app.core.logger import get_logger
 from app.database import get_db
+from app.integrations.cache.redis_client import get_or_compute_sync
 from app.models.issue_model import Issue
 from app.services.utils import validate_issue_status_filter
 from app.services.ward_health_service import WardStats, calculate_ward_health
@@ -42,83 +44,91 @@ def ward_health_leaderboard(
         Sorted list of ward health entries (rank, ward, score breakdown).
     """
     try:
-        cutoff = now_utc() - timedelta(days=days)
-
-        # Aggregate per ward; the score itself is the one formula in ward_health_service.
-        resolution_seconds = func.extract("epoch", Issue.resolved_at) - func.extract(
-            "epoch", Issue.created_at
+        # Public and unauthenticated: computed at most once a minute (Redis), not per request.
+        return get_or_compute_sync(
+            f"public-leaderboard:{limit}:{days}",
+            PUBLIC_LEADERBOARD_CACHE_SECONDS,
+            lambda: _rank_wards(db, limit=limit, days=days),
         )
-        rows = (
-            db.query(
-                Issue.ward,
-                func.count(Issue.id).label("total"),
-                func.count(Issue.id)
-                .filter(Issue.status.in_(OPEN_ISSUE_STATUSES))
-                .label("open_count"),
-                func.count(Issue.id)
-                .filter(Issue.status.in_(FINISHED_ISSUE_STATUSES))
-                .label("resolved"),
-                func.avg(resolution_seconds)
-                .filter(Issue.status.in_(FINISHED_ISSUE_STATUSES), Issue.resolved_at.isnot(None))
-                .label("avg_resolve_secs"),
-                func.avg(Issue.citizen_rating).label("avg_rating"),
-            )
-            .filter(
-                Issue.ward.isnot(None),
-                Issue.ward != "",
-                Issue.is_deleted == False,
-                Issue.created_at >= cutoff,
-            )
-            .group_by(Issue.ward)
-            .having(func.count(Issue.id) >= 3)  # need at least 3 issues for meaningful score
-            .all()
-        )
-
-        entries = []
-        for row in rows:
-            stats = WardStats(
-                total_issues=row.total,
-                open_issues=row.open_count,
-                resolved_issues=row.resolved,
-                average_resolution_hours=(
-                    float(row.avg_resolve_secs) / 3600 if row.avg_resolve_secs else None
-                ),
-                average_rating=float(row.avg_rating) if row.avg_rating else None,
-            )
-            health = calculate_ward_health(stats)
-            entries.append(
-                {
-                    "ward": row.ward,
-                    "score": health.score,
-                    "total_issues": stats.total_issues,
-                    "resolved_issues": stats.resolved_issues,
-                    "resolution_rate": health.resolution_rate,
-                    "avg_resolve_hours": (
-                        round(stats.average_resolution_hours, 1)
-                        if stats.average_resolution_hours is not None
-                        else None
-                    ),
-                    "speed_score": health.speed_score,
-                    "avg_rating": (
-                        round(stats.average_rating, 2) if stats.average_rating is not None else None
-                    ),
-                    "rating_score": health.rating_score,
-                }
-            )
-
-        # Sort by composite score descending
-        entries.sort(key=lambda x: x["score"], reverse=True)
-        entries = entries[:limit]
-
-        # Add rank
-        for i, entry in enumerate(entries, 1):
-            entry["rank"] = i
-
-        logger.info(f"Leaderboard served: {len(entries)} wards, {days}-day window")
-        return entries
     except Exception as e:
         logger.error(f"Leaderboard error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to generate leaderboard.")
+
+
+def _rank_wards(db: Session, *, limit: int, days: int) -> List[Dict]:
+    """Every ward with at least 3 issues in the window, ranked by the ward health score."""
+    cutoff = now_utc() - timedelta(days=days)
+
+    # Aggregate per ward; the score itself is the one formula in ward_health_service.
+    resolution_seconds = func.extract("epoch", Issue.resolved_at) - func.extract(
+        "epoch", Issue.created_at
+    )
+    rows = (
+        db.query(
+            Issue.ward,
+            func.count(Issue.id).label("total"),
+            func.count(Issue.id).filter(Issue.status.in_(OPEN_ISSUE_STATUSES)).label("open_count"),
+            func.count(Issue.id)
+            .filter(Issue.status.in_(FINISHED_ISSUE_STATUSES))
+            .label("resolved"),
+            func.avg(resolution_seconds)
+            .filter(Issue.status.in_(FINISHED_ISSUE_STATUSES), Issue.resolved_at.isnot(None))
+            .label("avg_resolve_secs"),
+            func.avg(Issue.citizen_rating).label("avg_rating"),
+        )
+        .filter(
+            Issue.ward.isnot(None),
+            Issue.ward != "",
+            Issue.is_deleted == False,
+            Issue.created_at >= cutoff,
+        )
+        .group_by(Issue.ward)
+        .having(func.count(Issue.id) >= 3)  # need at least 3 issues for meaningful score
+        .all()
+    )
+
+    entries = []
+    for row in rows:
+        stats = WardStats(
+            total_issues=row.total,
+            open_issues=row.open_count,
+            resolved_issues=row.resolved,
+            average_resolution_hours=(
+                float(row.avg_resolve_secs) / 3600 if row.avg_resolve_secs else None
+            ),
+            average_rating=float(row.avg_rating) if row.avg_rating else None,
+        )
+        health = calculate_ward_health(stats)
+        entries.append(
+            {
+                "ward": row.ward,
+                "score": health.score,
+                "total_issues": stats.total_issues,
+                "resolved_issues": stats.resolved_issues,
+                "resolution_rate": health.resolution_rate,
+                "avg_resolve_hours": (
+                    round(stats.average_resolution_hours, 1)
+                    if stats.average_resolution_hours is not None
+                    else None
+                ),
+                "speed_score": health.speed_score,
+                "avg_rating": (
+                    round(stats.average_rating, 2) if stats.average_rating is not None else None
+                ),
+                "rating_score": health.rating_score,
+            }
+        )
+
+    # Sort by composite score descending
+    entries.sort(key=lambda x: x["score"], reverse=True)
+    entries = entries[:limit]
+
+    # Add rank
+    for i, entry in enumerate(entries, 1):
+        entry["rank"] = i
+
+    logger.info(f"Leaderboard computed: {len(entries)} wards, {days}-day window")
+    return entries
 
 
 # ── Public Issue Map (#15) ───────────────────────────────────────────────────

@@ -122,6 +122,8 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `STORAGE_BACKEND` | `local` (writes to `uploads/`) or `cloudinary` |
 | `GROQ_API_KEY`, `GEMINI_API_KEY` | Only the AI features need them |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
+| `REDIS_URL` | Shared rate limits for every API worker and a 60 s read cache; optional locally (one bucket per process, no cache) |
+| `FORWARDED_ALLOW_IPS` | Behind a proxy, the proxy's address, so rate limits see the real client |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_*_TIMEOUT_MS` | Pool size per engine and database timeouts; see "Database connections and timeouts" |
 
 Never expose a server running `GOOGLE_AUTH_BACKEND=console` (it accepts any Google token) or
