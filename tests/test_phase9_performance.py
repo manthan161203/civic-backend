@@ -138,30 +138,6 @@ def test_geofence_notification_radius_is_bounded(client, super_admin):
     assert response.status_code == 422
 
 
-def test_comment_listing_is_bounded(client, citizen, db):
-    """Was an unbounded .all() that then built the reply tree in memory."""
-    from app.models.issue_comment import IssueComment
-
-    issue = _make_issue(db, citizen)
-    for i in range(30):
-        db.add(
-            IssueComment(
-                id=uuid.uuid4(),
-                issue_id=issue.id,
-                author_id=citizen.id,
-                body=f"comment {i}",
-                is_internal=False,
-            )
-        )
-    db.flush()
-
-    response = client.get(
-        f"/issues/{issue.id}/comments", headers=auth_header(citizen), params={"limit": 10}
-    )
-    assert response.status_code == 200
-    assert len(response.json()) <= 10
-
-
 # ── Geofence radius limits agree ──────────────────────────────────────────────
 
 

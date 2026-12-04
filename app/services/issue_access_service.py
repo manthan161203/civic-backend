@@ -56,6 +56,11 @@ def restrict_to_readable_issues(statement: StatementT, user: User) -> StatementT
     return apply_admin_scope(statement, user, Issue)
 
 
+def can_read_internal_comments(user: User) -> bool:
+    """Internal notes on an issue are for staff (workers and admins), never citizens."""
+    return user.role != UserRole.CITIZEN
+
+
 def ensure_worker_may_read(issue: Issue, user: User) -> None:
     """Workers may open only the issues assigned to them (403 otherwise)."""
     if user.role == UserRole.WORKER and issue.assigned_worker_id != user.id:

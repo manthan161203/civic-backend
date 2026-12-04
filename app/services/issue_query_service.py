@@ -39,7 +39,7 @@ from app.schemas.issue_schemas import (
     SlaIssueSummary,
     WardHealthResponse,
 )
-from app.services.issue_access_service import ensure_worker_may_read
+from app.services.issue_access_service import can_read_internal_comments, ensure_worker_may_read
 from app.integrations.cache.redis_client import get_or_compute
 from app.services.ward_health_service import WardStats, calculate_ward_health, find_ward_stats
 from app.utils.geo_math import bounding_box, haversine_km
@@ -93,7 +93,9 @@ async def to_issue_responses(
 ) -> list[IssueResponse]:
     """Responses with the comment count and whether ``user`` upvoted each one."""
     issue_ids = [issue.id for issue in issues]
-    comment_counts = await repository.count_comments(issue_ids)
+    comment_counts = await repository.count_comments(
+        issue_ids, include_internal=can_read_internal_comments(user)
+    )
     upvoted_ids = (
         set(issue_ids) if is_all_upvoted else await repository.find_upvoted_ids(user.id, issue_ids)
     )
