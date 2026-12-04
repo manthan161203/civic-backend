@@ -17,7 +17,7 @@ from sqlalchemy import text
 from app.core.config import settings, validate_settings
 from app.core.logger import get_logger
 from app.core.time import now_utc
-from app.database import SessionLocal, check_db_connection, dispose_pool
+from app.database import SessionLocal, check_db_connection, dispose_pool, engine
 from app.jobs.announcement_push_job import run_announcement_push_pass
 from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
 from app.jobs.cleanup_job import run_cleanup_pass
@@ -29,6 +29,7 @@ logger = get_logger("jobs")
 # Arbitrary but fixed application-level lock id for the whole job cycle. Any
 # process running the cycle takes this lock; only one can hold it at a time.
 JOBS_ADVISORY_LOCK_KEY = 8_471_002_931
+JOBS_INTERVAL_SECONDS = 3600
 
 
 def run_maintenance_cycle(db, last_streak_date=None):
@@ -74,31 +75,41 @@ async def run_jobs_loop() -> None:
     """
     last_streak_date = None
 
+    # The first cycle runs at once: sleeping first delayed escalations by an hour after
+    # every restart or deploy. The cycle is blocking database work, so it runs in a
+    # thread and the loop stays free to handle SIGTERM.
     while True:
-        await asyncio.sleep(3600)
-        db = None
-        holds_lock = False
+        last_streak_date = await asyncio.to_thread(run_locked_cycle, last_streak_date)
+        await asyncio.sleep(JOBS_INTERVAL_SECONDS)
+
+
+def run_locked_cycle(last_streak_date):
+    """One :func:`run_maintenance_cycle`, only if no other process is running one.
+
+    Belt and braces on top of RUN_BACKGROUND_JOBS: a session-level advisory lock
+    means that even if two processes are configured to run jobs, only one executes a
+    cycle. Without it a second runner re-escalates the same issues, sends duplicate
+    notifications and grants the weekly streak bonus twice.
+
+    The lock lives on its own connection for the whole cycle. It used to be taken on
+    the cycle's Session, which commits along the way and hands its connection back to
+    the pool, so the unlock could run on another connection and leave the lock held.
+    """
+    with engine.connect() as lock_connection:
+        holds_lock = bool(
+            lock_connection.execute(
+                text("SELECT pg_try_advisory_lock(:key)"), {"key": JOBS_ADVISORY_LOCK_KEY}
+            ).scalar()
+        )
+        # End the transaction at once: the lock is session-level, and an idle open
+        # transaction would be ended by idle_in_transaction_session_timeout.
+        lock_connection.commit()
+        if not holds_lock:
+            logger.info("Auto-escalation skipped - another process holds the job lock")
+            return last_streak_date
+        db = SessionLocal()
         try:
-            db = SessionLocal()
-
-            # Belt and braces on top of RUN_BACKGROUND_JOBS: a session-level
-            # advisory lock means that even if two processes are configured
-            # to run jobs, only one executes a cycle. Without it a second
-            # runner re-escalates the same issues, sends duplicate
-            # notifications, and grants the weekly streak bonus twice -
-            # which is data corruption, not just noise.
-            holds_lock = bool(
-                db.execute(
-                    text("SELECT pg_try_advisory_lock(:key)"),
-                    {"key": JOBS_ADVISORY_LOCK_KEY},
-                ).scalar()
-            )
-            if not holds_lock:
-                logger.info("Auto-escalation skipped - another process holds the job lock")
-                continue
-
-            last_streak_date = run_maintenance_cycle(db, last_streak_date)
-
+            return run_maintenance_cycle(db, last_streak_date)
         except Exception as e:
             # exc_info is not optional here. Without it this handler printed a
             # single line - "can't subtract offset-naive and offset-aware
@@ -107,22 +118,17 @@ async def run_jobs_loop() -> None:
             # purging and token purging silently did nothing for as long as
             # the service ran.
             logger.error(f"Auto-escalation cycle failed: {e}", exc_info=True)
-            if db is not None:
-                db.rollback()
+            db.rollback()
+            return last_streak_date
         finally:
-            if db is not None:
-                if holds_lock:
-                    # Release before closing; the lock is session-scoped and
-                    # would otherwise be held until the connection is recycled.
-                    try:
-                        db.execute(
-                            text("SELECT pg_advisory_unlock(:key)"),
-                            {"key": JOBS_ADVISORY_LOCK_KEY},
-                        )
-                        db.commit()
-                    except Exception as unlock_err:
-                        logger.warning(f"Could not release escalation lock: {unlock_err}")
-                db.close()
+            db.close()
+            try:
+                lock_connection.execute(
+                    text("SELECT pg_advisory_unlock(:key)"), {"key": JOBS_ADVISORY_LOCK_KEY}
+                )
+                lock_connection.commit()
+            except Exception as unlock_err:
+                logger.warning(f"Could not release the jobs lock: {unlock_err}")
 
 
 async def main() -> None:

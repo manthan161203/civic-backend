@@ -82,8 +82,20 @@ Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues`. The full list 
 ### Two processes
 
 The same code runs as `api` (HTTP, `RUN_BACKGROUND_JOBS=false`) and `jobs` (`python -m app.jobs`,
-the hourly loop). Jobs take a Postgres advisory lock, so a second runner cannot process a cycle
-twice.
+the hourly loop, which runs its first cycle as soon as it starts). Jobs take a Postgres advisory
+lock on a dedicated connection, so a second runner cannot process a cycle twice.
+
+### Database connections and timeouts
+
+Each process keeps two pools (sync for legacy routes, async for `/api/v1`) of `DB_POOL_SIZE` +
+`DB_MAX_OVERFLOW` connections. Keep `api workers × 2 × (size + overflow)` plus the jobs process
+(`2 × (size + overflow)`) under Postgres `max_connections` minus about 10. With the defaults
+(5 + 2), two API workers and the jobs process use at most 42 connections.
+
+Every connection carries `statement_timeout` (15 s; 120 s for the jobs process),
+`lock_timeout` (5 s) and `idle_in_transaction_session_timeout` (30 s). A cancelled statement
+answers 503 and a lock that could not be taken answers 409, so clients retry instead of seeing a
+500. On SIGTERM the API gives requests in flight 20 s to finish.
 
 ## Roles and scope
 
@@ -104,6 +116,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `STORAGE_BACKEND` | `local` (writes to `uploads/`) or `cloudinary` |
 | `GROQ_API_KEY`, `GEMINI_API_KEY` | Only the AI features need them |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_*_TIMEOUT_MS` | Pool size per engine and database timeouts; see "Database connections and timeouts" |
 
 Never expose a server running `GOOGLE_AUTH_BACKEND=console` (it accepts any Google token) or
 `OTP_ECHO_IN_RESPONSE=true` beyond your own machine.
@@ -116,6 +129,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #25 | `feat/db-timeouts-pools-shutdown` | Statement, lock and idle-transaction timeouts (503/409 instead of 500); graceful shutdown; jobs run at start and no longer leak their lock |
 | #24 | `fix/issue-write-races` | Issue writes take a row lock (409 on timeout); parallel photos all kept; reclaim skips locked rows; side effects cannot fail a saved report; daily limit locked, from local midnight |
 | #23 | `fix/worker-assignment-scope` | Workers are assigned, routed and created only inside the admin's or issue's area; migration fills workers' taluka and district from their ward |
 | #22 | `fix/issue-privacy-and-conflicts` | A nameless worker's phone no longer shows on issues; ratings wait for a resolved issue; raced duplicates return 409 |

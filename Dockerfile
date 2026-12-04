@@ -82,4 +82,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 # flags. Single worker here because background jobs are gated on
 # RUN_BACKGROUND_JOBS, which defaults true — see the `api`/`jobs` split in
 # docker-compose.yml, where the API runs multiple workers with jobs disabled.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--timeout-graceful-shutdown", "20"]
