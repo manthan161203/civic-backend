@@ -203,7 +203,7 @@ Each PR contains:
 - [ ] File renames for the domains that already moved (`refactor/file-names-moved-domains`)
 - [ ] Fixes in the moved domains:
   - [x] OTP attempt race and parallel sends (B1, B2)
-  - [ ] privacy and conflicts: worker phone (B3), rating an open issue (B6), 409 on duplicates
+  - [x] privacy and conflicts: worker phone (B3), rating an open issue (B6), 409 on duplicates
         (B7), dispose the async engine
   - [ ] worker assignment scope, with a migration that fills workers' taluka and district from
         their ward (B4)

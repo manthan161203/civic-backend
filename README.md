@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #22 | `fix/issue-privacy-and-conflicts` | A nameless worker's phone no longer shows on issues; ratings wait for a resolved issue; raced duplicates return 409 |
 | #21 | `fix/otp-attempt-race` | A stale wrong OTP guess can no longer revive a used code; parallel sends give one code |
 | #20 | `refactor/file-names-moved-domains` | Files of the moved domains named by role (`*_routes`, `*_schemas`, `*_model`, `*_client`); renames only |
 | #19 | `chore/node24-ci-roadmap` | CI actions on their Node 24 releases with Dependabot; docs renamed to UPPER-KEBAB-CASE; roadmap v2 recorded |

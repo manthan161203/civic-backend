@@ -153,8 +153,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 
 - Every issue read by a worker or admin goes through the scope helpers. Never treat an empty scope
   as "no restriction"; scope filters fail closed.
-- Phone numbers never appear in base response schemas. `IssueResponse` omits the reporter phone,
-  and only admin variants add it back (`tests/test_issue_reporter_privacy.py`).
+- Phone numbers never appear in base response schemas, nor as a fallback for a missing name.
+  `IssueResponse` omits the reporter phone, and only admin variants add it back (`tests/test_issue_reporter_privacy.py`).
 - Use `now_utc()` from `app/core/time.py`; never naive datetimes.
 - Background jobs run only in the `jobs` process. They take a Postgres advisory lock so a second
   runner cannot double-process a cycle and double-award rewards.

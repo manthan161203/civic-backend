@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import UserRole
+from app.core.database import flush_or_conflict
 from app.core.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -180,6 +181,7 @@ async def register_citizen(session: AsyncSession, request: RegisterRequest) -> N
             role=UserRole.CITIZEN,
         )
     )
+    await flush_or_conflict(session, "Phone number or email address already registered")
     await session.commit()
     logger.info("New citizen registered with a password")
 

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueStatus, UserRole
+from app.constants.issues import FINISHED_ISSUE_STATUSES
 from app.core.config import settings
 from app.core.constants import (
     DAILY_ISSUE_LIMIT_CITIZEN,
@@ -513,6 +514,11 @@ async def update_issue(
     is_first_rating = False
     if user.role == UserRole.CITIZEN:
         if request.citizen_rating is not None:
+            # A rating pays reward points, so it waits until there is work to rate.
+            if issue.status not in FINISHED_ISSUE_STATUSES:
+                raise ValidationError(
+                    "citizen_rating", "can be given only after the issue is resolved"
+                )
             is_first_rating = issue.citizen_rating is None
             issue.citizen_rating = request.citizen_rating
         if request.status == IssueStatus.CLOSED and issue.status == IssueStatus.RESOLVED:

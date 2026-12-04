@@ -9,6 +9,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import UserRole
+from app.core.database import flush_or_conflict
 from app.core.exceptions import (
     ConflictError,
     ForbiddenError,
@@ -72,6 +73,7 @@ async def update_profile(session: AsyncSession, user: User, request: UpdateProfi
         if await repository.is_email_taken(changes["email"], except_user_id=user.id):
             raise ConflictError("Email already in use by another account")
         user.email = changes["email"]
+        await flush_or_conflict(session, "Email already in use by another account")
     # The phone is only ever changed by proving the new number with a code
     # (send_phone_change_code, change_phone). Taking it from here let anyone
     # claim an unregistered number, and its owner later signed in to that
@@ -117,6 +119,7 @@ async def change_phone(session: AsyncSession, user: User, new_phone: str, code: 
     if not await consume_otp(session, new_phone, OtpPurpose.PHONE_CHANGE, code):
         raise InvalidRequestError(INVALID_CODE_MESSAGE)
     user.phone = new_phone
+    await flush_or_conflict(session, PHONE_TAKEN_MESSAGE)
     await end_all_sessions(session, user.id)
     await session.commit()
     await session.refresh(user)

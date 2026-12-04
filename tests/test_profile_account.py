@@ -2,6 +2,7 @@
 
 import uuid
 from datetime import datetime
+from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
@@ -10,6 +11,8 @@ from sqlalchemy import func, select
 from app.constants.enums import UserRole
 from app.models.location_model import District, Taluka, Ward
 from app.models.reward import RewardTransaction
+from app.repositories.user_repository import UserRepository
+from app.services.otp_service import OtpPurpose, issue_otp
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_user
 
@@ -212,3 +215,34 @@ async def test_a_user_without_a_phone_adds_one_through_the_code_flow(async_clien
 
     assert response.status_code == 200
     assert response.json()["data"]["phone"] == new_phone
+
+
+async def test_profile_email_change_returns_409_when_a_parallel_request_took_the_email(
+    async_client, async_session, monkeypatch
+):
+    await make_async_user(async_session, email="raced@example.com")
+    citizen = await make_async_user(async_session)
+    monkeypatch.setattr(UserRepository, "is_email_taken", AsyncMock(return_value=False))
+
+    response = await async_client.patch(
+        "/api/v1/me", headers=auth_header(citizen), json={"email": "raced@example.com"}
+    )
+
+    assert response.status_code == 409, response.text
+
+
+async def test_phone_change_returns_409_when_a_parallel_request_took_the_number(
+    async_client, async_session, monkeypatch
+):
+    await make_async_user(async_session, phone="+919811100002")
+    citizen = await make_async_user(async_session)
+    code = await issue_otp(async_session, "+919811100002", OtpPurpose.PHONE_CHANGE)
+    monkeypatch.setattr(UserRepository, "is_phone_taken", AsyncMock(return_value=False))
+
+    response = await async_client.post(
+        "/api/v1/me/phone/verify",
+        headers=auth_header(citizen),
+        json={"new_phone": "+919811100002", "code": code},
+    )
+
+    assert response.status_code == 409, response.text

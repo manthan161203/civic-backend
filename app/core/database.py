@@ -12,9 +12,13 @@ loaded with ``selectinload``, and services (not repositories) commit.
 from collections.abc import AsyncIterator
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.core.exceptions import ConflictError
+
+UNIQUE_VIOLATION_SQLSTATE = "23505"
 
 
 def build_async_database_url(database_url: str) -> str:
@@ -58,3 +62,19 @@ async def get_async_session() -> AsyncIterator[AsyncSession]:
         except Exception:
             await session.rollback()
             raise
+
+
+async def flush_or_conflict(session: AsyncSession, conflict_message: str) -> None:
+    """Flush pending writes, turning a unique-index violation into ``ConflictError`` (409).
+
+    An "is it taken?" check before a write cannot stop a parallel request from taking
+    the same phone or email between the check and the write. The unique index does,
+    and this makes that outcome a conflict the client can show instead of a 500.
+    """
+    try:
+        await session.flush()
+    except IntegrityError as error:
+        await session.rollback()
+        if getattr(error.orig, "sqlstate", None) == UNIQUE_VIOLATION_SQLSTATE:
+            raise ConflictError(conflict_message) from error
+        raise
