@@ -24,7 +24,10 @@ import secrets
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from functools import partial
 from typing import Dict, List, Optional
+
+import anyio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -42,6 +45,7 @@ from sqlalchemy.orm import Session
 from app.core.deps import apply_admin_scope, require_any_admin, require_role, user_scope_filter
 from app.core.logger import get_logger
 from app.core.security import hash_password
+from app.services import insight_ai_service
 from app.services.email_service import send_worker_invitation
 from app.database import get_db
 from app.models.announcement import Announcement
@@ -4490,7 +4494,7 @@ def _insight_narrative(current_user: User, days: int, payload: dict):
     Returns:
         ``(text, generated_at)``, either of which may be ``None``.
     """
-    if not settings.GROQ_API_KEY:
+    if not settings.GEMINI_API_KEY:
         return None, None
 
     key = (_scope_cache_key(current_user), days)
@@ -4501,9 +4505,11 @@ def _insight_narrative(current_user: User, days: int, payload: dict):
         return cached[1], cached[0]
 
     try:
-        from app.services.ai_service import summarise_insights
-
-        text = summarise_insights(payload)
+        # This route is sync and runs in a worker thread; the summary is async, so it runs
+        # on the event loop while this thread waits for it.
+        text = anyio.from_thread.run(
+            partial(insight_ai_service.summarise_insights, payload, user_id=current_user.id)
+        )
     except Exception as e:
         # Warning, not error: every number is present and the dashboard is
         # fully usable without this.

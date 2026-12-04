@@ -138,8 +138,7 @@ any of them.
 
 | Key | Unlocks | Without it |
 |---|---|---|
-| `GROQ_API_KEY` | `POST /chat` replies, the scoped data-lookup agent, and the written summary on `/dashboard/ai-insights` | Chat returns a fixed "unavailable" message. Insights returns **all its numbers** and `narrative: null` — deliberately, so a provider outage never blanks the dashboard |
-| `GEMINI_API_KEY` | Photo classification on report, and after-photo resolution verification | Those fields stay null. Issues still file and resolve normally |
+| `GEMINI_API_KEY` | Photo classification on report, after-photo resolution verification, `POST /api/v1/chat` (and `/chat`), and the written summary on `/dashboard/ai-insights` | The photo fields stay null and issues still file and resolve normally. `/api/v1/chat` answers 503 and the legacy `/chat` a fixed "unavailable" reply. Insights returns **all its numbers** and `narrative: null`, so a provider outage never blanks the dashboard |
 | `OPENAI_API_KEY` | Voice-note transcription on the report screen | Transcription returns empty |
 | `CLOUDINARY_*` (3 vars) | Cloud photo storage | Photos are stored on local disk under `UPLOADS_DIR`. Fine for local |
 | `SMTP_*` (4 vars) | Real worker-invitation emails | `EMAIL_BACKEND=console` prints the email to the logs, invite link included |

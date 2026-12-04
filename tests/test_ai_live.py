@@ -13,7 +13,7 @@ import pytest
 from app.core.config import settings
 from app.integrations.ai import gemini_client
 from app.schemas.issue_schemas import IssueTypeEnum
-from app.services import issue_ai_service
+from app.services import insight_ai_service, issue_ai_service
 
 pytestmark = [
     pytest.mark.live_ai,
@@ -50,3 +50,13 @@ async def test_the_fast_model_classifies_a_photo():
 
     assert result["issue_type"] in {issue_type.value for issue_type in IssueTypeEnum}
     assert 0.0 <= result["confidence"] <= 1.0
+
+
+async def test_the_smart_model_writes_an_insight_summary():
+    """At its default thinking level the smart model spent the whole output cap thinking."""
+    gemini_client.reset_client()
+    payload = {"period_days": 7, "throughput": {"opened": 40, "resolved": 30}, "anomalies": []}
+
+    summary = await insight_ai_service.summarise_insights(payload)
+
+    assert summary

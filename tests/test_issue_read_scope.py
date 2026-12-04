@@ -1,7 +1,7 @@
 """Side endpoints that read an issue without the scope check the main ones have.
 
 Each of these let a scoped admin (or a worker) reach an issue outside their
-jurisdiction: the chat context, the squad lookup, the timeline, the dispute list,
+jurisdiction: the chat context (tested in `test_chat_assistant.py`), the squad lookup, the timeline, the dispute list,
 the single-issue read itself, and the AI `team_workload` tool, whose issue counts
 were scoped while its worker list covered the whole state. They all go through
 `app/services/issue_access_service.py` now.
@@ -13,7 +13,7 @@ import pytest
 
 from app.models.issue_model import Issue
 from app.models.issue_squad import IssueSquad
-from app.services.ai_tools import build_tools
+from app.services.chat_tool_service import build_tools
 from tests.conftest import auth_header, make_user
 
 
@@ -88,32 +88,6 @@ class TestSquad:
         body = response.json()
         assert body["lead_worker"]["id"] == str(worker.id)
         assert [assistant["id"] for assistant in body["assistants"]] == [str(other_worker.id)]
-
-
-class TestChatContext:
-    def test_chat_leaves_out_of_scope_issue_out_of_the_model_context(
-        self, client, monkeypatch, ward_admin, out_of_scope_issue
-    ):
-        captured = {}
-
-        def fake_chat_response(message, issue_context, db):
-            captured["context"] = issue_context
-            return "ok"
-
-        monkeypatch.setattr("app.routes.chat.chat_response", fake_chat_response)
-        monkeypatch.setattr(
-            "app.services.ai_service.build_dynamic_context",
-            lambda message, user, db, base_context="": base_context,
-        )
-
-        response = client.post(
-            "/chat",
-            json={"message": "What is happening?", "issue_id": str(out_of_scope_issue.id)},
-            headers=auth_header(ward_admin),
-        )
-
-        assert response.status_code == 200
-        assert "secret other ward" not in captured["context"]
 
 
 class TestTeamWorkloadTool:

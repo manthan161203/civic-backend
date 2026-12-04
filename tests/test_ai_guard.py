@@ -2,7 +2,7 @@
 AI scoping regression tests (Phase 7.7).
 ========================================
 
-The chat assistant used to be handed LangChain's ``QuerySQLDatabaseTool`` bound
+The chat assistant used to be handed a SQL-running tool bound
 to the application's read-write connection. The model wrote SQL, the tool ran it,
 and the only restriction was prose in the system prompt. ``otps.code`` (a live
 login credential), ``users.password_hash`` and ``users.aadhar_hash`` were all
@@ -17,8 +17,8 @@ that is what is tested.
 import uuid
 
 
-from app.services import ai_service
-from app.services.ai_tools import build_tools
+from app.services import chat_service, chat_tool_service
+from app.services.chat_tool_service import build_tools
 
 from tests.conftest import make_user
 
@@ -79,18 +79,8 @@ def test_dead_sql_helpers_are_removed():
         "sql_db_list_tables",
         "execute_sql_agent",
     ):
-        assert not hasattr(ai_service, name), f"{name} is still present"
-
-
-def test_agent_is_gated_on_groq_not_gemini(db, citizen, monkeypatch):
-    """build_dynamic_context checked the *Gemini* client while the agent uses Groq.
-
-    So configuring only GROQ_API_KEY — the documented key for chat and the
-    agent — silently disabled the feature entirely.
-    """
-    monkeypatch.setattr(ai_service.settings, "GROQ_API_KEY", "", raising=False)
-    monkeypatch.setattr(ai_service.settings, "GEMINI_API_KEY", "set-but-irrelevant", raising=False)
-    assert ai_service.build_dynamic_context("how many issues?", citizen, db, "base") == "base"
+        for module in (chat_service, chat_tool_service):
+            assert not hasattr(module, name), f"{name} is still present"
 
 
 # ── Tools are scoped to the caller ────────────────────────────────────────────
@@ -164,7 +154,7 @@ def test_team_workload_refuses_non_admins(db, citizen):
 
 def test_row_limit_is_enforced_regardless_of_request(db, citizen):
     """A tool must cap its own output even if the model asks for more."""
-    from app.services.ai_tools import MAX_ROWS
+    from app.services.chat_tool_service import MAX_ROWS
 
     for _ in range(MAX_ROWS + 5):
         _make_issue(db, citizen)

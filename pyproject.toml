@@ -23,9 +23,6 @@ dependencies = [
     "httpx",
     # Sentry's Starlette integration imports starlette.templating at startup, which needs jinja2.
     "jinja2",
-    "langchain",
-    "langchain-core",
-    "langchain-groq",
     "passlib",
     # The Postgres driver SQLAlchemy loads from the database URL; nothing imports it by name.
     "psycopg2-binary",
@@ -146,7 +143,6 @@ module = [
     "app.schemas.issue_schemas",
     "app.services.admin_messaging",
     "app.services.admin_override",
-    "app.services.ai_service",
     "app.services.email_service",
     "app.services.geo_service",
     "app.services.rewards_service",
