@@ -42,6 +42,11 @@ os.environ.setdefault("AADHAAR_BACKEND", "console")
 os.environ.setdefault("GOOGLE_AUTH_BACKEND", "console")
 os.environ.setdefault("RUN_BACKGROUND_JOBS", "false")
 os.environ.setdefault("LOG_TO_FILE", "false")
+# A developer's .env may hold a real Gemini key. Without the live-test opt-in the suite must
+# never call the model: tests that need it fake the client, and a real call costs money and
+# changes the answer (the insight summary test once got a real summary instead of None).
+if os.environ.get("RUN_LIVE_AI_TESTS") != "1":
+    os.environ["GEMINI_API_KEY"] = ""
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
