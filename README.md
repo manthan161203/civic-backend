@@ -142,6 +142,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #33 | `feat/v1-chat-gemini-agent` | `/api/v1/chat` on Gemini function calling over the scoped lookups (at most 4 rounds); insight summary on Gemini; LangChain, Groq and their settings removed |
 | #32 | `refactor/gemini-client` | One Gemini client (async, retries, structured output, monthly budget, cost ledger); photo AI moved off the shut-down `gemini-2.5-flash` |
 | #31 | `perf/indexes-and-bounds` | Indexes for the hot reads and trigram search; nearby returns the 200 closest; SLA lists capped; unique place keys |
 | #30 | `feat/idempotency-keys` | `Idempotency-Key` honoured on `/api/v1` writes: a retried request gets the first response instead of running twice |
