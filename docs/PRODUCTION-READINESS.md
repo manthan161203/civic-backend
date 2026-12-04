@@ -229,9 +229,11 @@ Each PR contains:
         returns the 200 closest, the SLA dashboard lists 100 each with exact counts, trigram
         indexes serve search, location writes geocode with no transaction open
 - [ ] Gemini only (this replaces the old "chat and AI" item):
-  - [ ] `app/integrations/ai/gemini_client.py`: async client, timeouts, retries with backoff,
+  - [x] `app/integrations/ai/gemini_client.py`: async client, timeouts, retries with backoff,
         structured output, token and latency logging without content, one prompts module, PII
-        redaction, an AI usage ledger and a monthly budget
+        redaction, an AI usage ledger and a monthly budget. Photo calls moved off
+        `gemini-2.5-flash` (shut down 2026-12-01) to `gemini-3.5-flash-lite`; google-genai stays
+        on 1.x until the dependency-upgrade PR
   - [ ] `/api/v1/chat` and the scoped agent on Gemini function calling over the typed tools in
         `ai_tools.py`; remove `langchain`, `langchain-core`, `langchain-groq`, `GROQ_API_KEY`,
         `GROQ_MODEL`. Citizen chat about their own issues comes with it

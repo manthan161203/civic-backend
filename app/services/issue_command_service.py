@@ -465,7 +465,7 @@ async def add_photos(
     session: AsyncSession, user: User, issue_id: uuid.UUID, kind: str, photos: list[UploadedPhoto]
 ) -> IssueResponse:
     """Store the photos and attach them. The first before photo is classified by AI."""
-    from app.services.ai_service import classify_issue
+    from app.services.issue_ai_service import classify_issue
     from app.services.storage import upload_image_or_raise
 
     issue = await IssueRepository(session).find_live(issue_id)
@@ -497,7 +497,9 @@ async def add_photos(
         first = photos[0]
         try:
             classification = await classify_issue(
-                first.content, first.content_type.split(";")[0].strip() or "image/jpeg"
+                first.content,
+                first.content_type.split(";")[0].strip() or "image/jpeg",
+                user_id=user.id,
             )
         except Exception:
             logger.warning(

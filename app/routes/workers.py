@@ -26,7 +26,7 @@ from app.models.issue_model import Issue
 from app.models.user_model import User
 from app.schemas.issue_schemas import IssueResponse
 from app.schemas.worker import TaskAcceptReject, WorkerStats, WorkerStatusUpdate, LocationUpdate
-from app.services.ai_service import verify_resolution
+from app.services.issue_ai_service import verify_resolution
 from app.services.notification_service import (
     notify_bookmarkers,
     notify_localized,
