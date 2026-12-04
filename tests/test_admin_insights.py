@@ -219,9 +219,10 @@ def test_a_failing_provider_does_not_fail_the_request(client, db, citizen, super
     _make_issue(db, citizen, ai_confidence=0.2)
 
     with (
-        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch("app.core.config.settings.GEMINI_API_KEY", "test-key"),
         patch(
-            "app.services.ai_service.summarise_insights", side_effect=RuntimeError("provider down")
+            "app.services.insight_ai_service.summarise_insights",
+            side_effect=RuntimeError("provider down"),
         ),
     ):
         response = client.get(
@@ -237,9 +238,10 @@ def test_the_narrative_is_returned_when_the_provider_answers(client, db, citizen
     _make_issue(db, citizen, ai_confidence=0.2)
 
     with (
-        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch("app.core.config.settings.GEMINI_API_KEY", "test-key"),
         patch(
-            "app.services.ai_service.summarise_insights", return_value="Pothole reports doubled."
+            "app.services.insight_ai_service.summarise_insights",
+            return_value="Pothole reports doubled.",
         ),
     ):
         response = client.get(
@@ -254,13 +256,13 @@ def test_the_narrative_is_cached_between_requests(client, db, citizen, super_adm
     _make_issue(db, citizen, ai_confidence=0.2)
     calls = []
 
-    def _count(payload):
+    def _count(payload, **_):
         calls.append(payload)
         return "cached summary"
 
     with (
-        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
-        patch("app.services.ai_service.summarise_insights", side_effect=_count),
+        patch("app.core.config.settings.GEMINI_API_KEY", "test-key"),
+        patch("app.services.insight_ai_service.summarise_insights", side_effect=_count),
     ):
         first = client.get(
             "/admin/insights", params={"narrative": "true"}, headers=auth_header(super_admin)
@@ -283,10 +285,10 @@ def test_a_different_period_is_cached_separately(client, db, citizen, super_admi
     calls = []
 
     with (
-        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch("app.core.config.settings.GEMINI_API_KEY", "test-key"),
         patch(
-            "app.services.ai_service.summarise_insights",
-            side_effect=lambda p: calls.append(p) or "summary",
+            "app.services.insight_ai_service.summarise_insights",
+            side_effect=lambda payload, **_: calls.append(payload) or "summary",
         ),
     ):
         client.get(
@@ -308,10 +310,10 @@ def test_narrative_false_skips_the_provider_entirely(client, db, citizen, super_
     calls = []
 
     with (
-        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
+        patch("app.core.config.settings.GEMINI_API_KEY", "test-key"),
         patch(
-            "app.services.ai_service.summarise_insights",
-            side_effect=lambda p: calls.append(p) or "summary",
+            "app.services.insight_ai_service.summarise_insights",
+            side_effect=lambda payload, **_: calls.append(payload) or "summary",
         ),
     ):
         response = client.get(
@@ -334,13 +336,13 @@ def test_only_aggregates_are_sent_to_the_model(client, db, citizen, super_admin)
 
     captured = {}
 
-    def _capture(payload):
+    def _capture(payload, **_):
         captured["payload"] = payload
         return "summary"
 
     with (
-        patch("app.core.config.settings.GROQ_API_KEY", "test-key"),
-        patch("app.services.ai_service.summarise_insights", side_effect=_capture),
+        patch("app.core.config.settings.GEMINI_API_KEY", "test-key"),
+        patch("app.services.insight_ai_service.summarise_insights", side_effect=_capture),
     ):
         client.get(
             "/admin/insights", params={"narrative": "true"}, headers=auth_header(super_admin)

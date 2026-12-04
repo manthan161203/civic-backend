@@ -1,14 +1,15 @@
 """The one Gemini client: async, time-limited, retried, structured, and on a budget.
 
-Every call to Gemini goes through :func:`generate_structured`. It
+Every call to Gemini goes through :func:`generate_structured` (an answer matching a
+Pydantic schema) or :func:`generate` (the raw response, for text and function calling). Both
 
-- uses the async client (``client.aio``), so no thread pool is needed;
-- gives up after ``AI_REQUEST_TIMEOUT_SECONDS`` and retries 429 and 5xx answers with
+- use the async client (``client.aio``), so no thread pool is needed;
+- give up after ``AI_REQUEST_TIMEOUT_SECONDS`` and retry 429 and 5xx answers with
   exponential backoff (``GEMINI_RETRY_*`` in ``app/constants/ai.py``);
-- asks for JSON matching a Pydantic schema and returns the parsed object, so no one parses
-  free text again;
-- refuses to call the model once ``AI_MONTHLY_BUDGET_USD`` has been spent this month;
-- records tokens, cost, latency and outcome for every call, and logs no prompt or answer.
+- for a structured answer, ask for JSON matching a Pydantic schema and return the parsed
+  object, so no one parses free text again;
+- refuse to call the model once ``AI_MONTHLY_BUDGET_USD`` has been spent this month;
+- record tokens, cost, latency and outcome for every call, and log no prompt or answer.
 
 Without ``GEMINI_API_KEY`` every call returns None; callers treat that as "AI unavailable".
 """
@@ -72,6 +73,80 @@ def _token_counts(response: Any) -> tuple[int, int]:
     return input_tokens, output_tokens
 
 
+async def _available_client(feature: AiFeature) -> Optional[genai.Client]:
+    """The client, or None without a key or once this month's budget is spent."""
+    from app.services import ai_usage_service
+
+    client = get_client()
+    if client is None:
+        return None
+    if await ai_usage_service.is_monthly_budget_spent():
+        logger.warning("AI monthly budget is spent; %s skipped", feature)
+        return None
+    return client
+
+
+async def _record_call(
+    feature: AiFeature,
+    model: str,
+    user_id: Optional[uuid.UUID],
+    response: Any,
+    started: float,
+    outcome: str,
+) -> None:
+    from app.services import ai_usage_service
+
+    latency_ms = int((time.monotonic() - started) * 1000)
+    input_tokens, output_tokens = _token_counts(response)
+    logger.info(
+        "Gemini %s on %s: %s, %d in / %d out tokens, %d ms",
+        feature,
+        model,
+        outcome,
+        input_tokens,
+        output_tokens,
+        latency_ms,
+    )
+    await ai_usage_service.record_usage(
+        feature=feature,
+        model=model,
+        user_id=user_id,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        latency_ms=latency_ms,
+        outcome=outcome,
+    )
+
+
+async def generate(
+    feature: AiFeature,
+    model: str,
+    contents: list[Any],
+    config: types.GenerateContentConfig,
+    *,
+    user_id: Optional[uuid.UUID] = None,
+) -> Optional[types.GenerateContentResponse]:
+    """One call to ``model`` with ``config``; None when AI is unavailable or the call fails."""
+    client = await _available_client(feature)
+    if client is None:
+        return None
+
+    started = time.monotonic()
+    outcome = "ok"
+    response = None
+    try:
+        response = await client.aio.models.generate_content(
+            model=model, contents=contents, config=config
+        )
+        return response
+    except Exception as error:  # The SDK raises its own and httpx errors.
+        outcome = "error"
+        logger.warning("Gemini call for %s failed: %s", feature, type(error).__name__)
+        return None
+    finally:
+        await _record_call(feature, model, user_id, response, started, outcome)
+
+
 async def generate_structured(
     feature: AiFeature,
     model: str,
@@ -81,13 +156,8 @@ async def generate_structured(
     user_id: Optional[uuid.UUID] = None,
 ) -> Optional[SchemaT]:
     """Ask ``model`` for an answer matching ``schema``; None when AI is unavailable or fails."""
-    from app.services import ai_usage_service
-
-    client = get_client()
+    client = await _available_client(feature)
     if client is None:
-        return None
-    if await ai_usage_service.is_monthly_budget_spent():
-        logger.warning("AI monthly budget is spent; %s skipped", feature)
         return None
 
     started = time.monotonic()
@@ -119,23 +189,4 @@ async def generate_structured(
         logger.warning("Gemini call for %s failed: %s", feature, type(error).__name__)
         return None
     finally:
-        latency_ms = int((time.monotonic() - started) * 1000)
-        input_tokens, output_tokens = _token_counts(response)
-        logger.info(
-            "Gemini %s on %s: %s, %d in / %d out tokens, %d ms",
-            feature,
-            model,
-            outcome,
-            input_tokens,
-            output_tokens,
-            latency_ms,
-        )
-        await ai_usage_service.record_usage(
-            feature=feature,
-            model=model,
-            user_id=user_id,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            latency_ms=latency_ms,
-            outcome=outcome,
-        )
+        await _record_call(feature, model, user_id, response, started, outcome)

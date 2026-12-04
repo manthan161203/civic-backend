@@ -41,8 +41,7 @@ on, so an existing ``.env`` keeps working; it emits a DeprecationWarning naming
 the replacement. Setting it true in production is a hard error.
 
 Optional integrations (features degrade gracefully if not set):
-    GROQ_API_KEY       Fast text inference for chat and SQL agent (Groq)
-    GEMINI_API_KEY     Image classification and resolution verification (Gemini)
+    GEMINI_API_KEY     Every AI feature: photo checks, the chat assistant, insight summaries
     STORAGE_BACKEND    Image storage driver: "local" | "cloudinary"
     CLOUDINARY_*       Cloudinary credentials (used when STORAGE_BACKEND=cloudinary)
     MSG91_*            SMS OTP delivery
@@ -222,9 +221,7 @@ class Settings(BaseSettings):
     ASSIGNMENT_TIMEOUT_MINUTES: int = 60
 
     # ── AI (optional; features degrade to no-ops without keys) ────────────────
-    GROQ_API_KEY: str = ""  # chat replies + the scoped data-lookup agent
-    GEMINI_API_KEY: str = ""  # photo classification + resolution verification
-    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GEMINI_API_KEY: str = ""  # the only AI provider
     # One model per kind of task. gemini-2.5-flash, the old single default, was shut down on
     # 2026-12-01; Google now silently routes it to gemini-3.5-flash-lite.
     GEMINI_FAST_MODEL: str = "gemini-3.5-flash-lite"
@@ -233,6 +230,8 @@ class Settings(BaseSettings):
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
     # Model calls stop for the rest of the month once this much has been spent.
     AI_MONTHLY_BUDGET_USD: float = 50.0
+    # Per signed-in user, shared by POST /api/v1/chat and the legacy POST /chat.
+    AI_CHAT_TURNS_PER_USER_PER_DAY: int = 30
     # Ceilings on every outbound model call. Without a timeout a hung provider
     # holds a worker thread until the client gives up; without a token cap a
     # single reply can run up an unbounded bill.
@@ -626,20 +625,12 @@ def collect_warnings(s: "Settings") -> List[str]:
                 "while no admin account exists"
             )
 
-    # The AI keys were validated nowhere at all, so a production deploy with
-    # both empty started perfectly clean while three advertised features were
-    # silently dead: every photo recorded a null classification, every worker
-    # resolution skipped the AI quality gate, and /chat answered "unavailable".
-    # Warnings rather than failures — running without AI is a legitimate choice.
-    if not s.GROQ_API_KEY:
-        notes.append(
-            "GROQ_API_KEY is not set — /chat returns a fixed unavailable message "
-            "and the data-lookup agent will not run"
-        )
+    # Without this note a deploy with no AI key starts cleanly while every AI feature is
+    # silently off. A warning, not a failure: running without AI is a legitimate choice.
     if not s.GEMINI_API_KEY:
         notes.append(
-            "GEMINI_API_KEY is not set — photo issue-classification and "
-            "resolution verification return empty results"
+            "GEMINI_API_KEY is not set — photo classification and resolution checks "
+            "return empty results, chat answers unavailable, and insights have no summary"
         )
     return notes
 

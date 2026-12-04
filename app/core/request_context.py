@@ -3,8 +3,7 @@ Request context — carries the request ID into every log line.
 =============================================================
 
 ``app/main.py`` generates an ``X-Request-ID`` per request and echoes it in the
-response header, and ``ai_service`` tells users to "quote the X-Request-ID if it
-keeps happening". But the ID lived only inside the middleware's local scope: the
+response header, so a user can quote it when something keeps failing. But the ID lived only inside the middleware's local scope: the
 one line the middleware itself logged carried it, and nothing else did. An error
 logged from a service layer had no request ID on it, so the correlation the
 header promised did not exist — you could not take an ID from a user and find

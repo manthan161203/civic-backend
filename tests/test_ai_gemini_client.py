@@ -18,7 +18,7 @@ from app.core.database import AsyncSessionLocal, async_engine
 from app.integrations.ai import gemini_client
 from app.models.ai_usage_event_model import AiUsageEvent
 from app.schemas.ai_schemas import IssueClassification
-from app.services import ai_usage_service, issue_ai_service
+from app.services import ai_usage_service, insight_ai_service, issue_ai_service
 from app.utils.pii_redaction import redact_personal_numbers
 
 pytestmark = pytest.mark.asyncio
@@ -144,6 +144,31 @@ async def test_the_client_has_a_timeout_and_retries_rate_limits_and_server_error
     assert http_options.timeout == int(settings.AI_REQUEST_TIMEOUT_SECONDS * 1000)
     assert http_options.retry_options.http_status_codes == GEMINI_RETRY_STATUS_CODES
     assert 429 in GEMINI_RETRY_STATUS_CODES and 503 in GEMINI_RETRY_STATUS_CODES
+
+
+async def test_the_insight_summary_uses_the_smart_model_and_sends_only_aggregates(
+    monkeypatch, isolated_client_and_ledger
+):
+    user_id = isolated_client_and_ledger
+    generate = _fake_client(monkeypatch, text="  Backlog grew by a third.  ")
+    payload = {
+        "period_days": 7,
+        "throughput": {"opened": 40, "resolved": 30},
+        "movement": [{"issue_type": "pothole", "notable": True}, {"notable": False}],
+        "anomalies": [],
+        "generated_at": "2026-12-04T10:00:00+00:00",
+        "recent_descriptions": ["Ravi Patel, mobile 9876543210"],
+    }
+
+    summary = await insight_ai_service.summarise_insights(payload, user_id=user_id)
+
+    assert summary == "Backlog grew by a third."
+    sent = generate.call_args.kwargs
+    assert sent["model"] == settings.GEMINI_SMART_MODEL
+    assert "9876543210" not in str(sent["contents"])
+    assert "recent_descriptions" not in str(sent["contents"])
+    [event] = await _ledger(user_id)
+    assert event.feature == AiFeature.INSIGHTS
 
 
 @pytest.mark.parametrize(
