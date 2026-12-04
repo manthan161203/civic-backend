@@ -405,7 +405,7 @@ async def _award(
     )
 
 
-async def _notify(
+async def notify_about_issue(
     session: AsyncSession,
     description: str,
     user_id: Optional[uuid.UUID],
@@ -653,12 +653,12 @@ async def update_issue(
                 note="Citizen gave 5 stars",
             )
     if is_admin and request.assigned_worker_id is not None:
-        await _notify(
+        await notify_about_issue(
             session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
         )
     if request.status is not None and (user.role == UserRole.WORKER or is_admin):
         if request.status == IssueStatus.RESOLVED:
-            await _notify(
+            await notify_about_issue(
                 session,
                 "resolution",
                 issue.reporter_id,
@@ -667,7 +667,7 @@ async def update_issue(
                 notification_type="resolution",
             )
         elif request.status == IssueStatus.IN_PROGRESS:
-            await _notify(
+            await notify_about_issue(
                 session,
                 "in progress",
                 issue.reporter_id,
@@ -676,7 +676,7 @@ async def update_issue(
                 notification_type="status_update",
             )
     if user.role == UserRole.CITIZEN and request.status == IssueStatus.CLOSED:
-        await _notify(
+        await notify_about_issue(
             session,
             "closed",
             worker_id,
@@ -686,7 +686,7 @@ async def update_issue(
             issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
         )
     if user.role == UserRole.CITIZEN and request.citizen_rating is not None:
-        await _notify(
+        await notify_about_issue(
             session,
             "rated",
             worker_id,
@@ -733,7 +733,7 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     logger.info("Issue %s reopened by user %s", issue_id, user.id)
 
     for admin in await UserRepository(session).list_active_super_admins():
-        await _notify(
+        await notify_about_issue(
             session,
             "reopened",
             admin.id,

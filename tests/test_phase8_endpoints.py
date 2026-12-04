@@ -37,49 +37,7 @@ def _make_issue(db, reporter, **kwargs):
     return issue
 
 
-# ── Comment access control ────────────────────────────────────────────────────
-
-
-def test_citizen_cannot_read_another_citizens_comments(client, citizen, other_citizen, db):
-    """_check_comment_access was `pass` while three docstrings described it."""
-    issue = _make_issue(db, other_citizen)
-    assert (
-        client.get(f"/issues/{issue.id}/comments", headers=auth_header(citizen)).status_code == 403
-    )
-
-
-def test_citizen_cannot_post_on_another_citizens_issue(client, citizen, other_citizen, db):
-    issue = _make_issue(db, other_citizen)
-    response = client.post(
-        f"/issues/{issue.id}/comments",
-        headers=auth_header(citizen),
-        json={"body": "let me in"},
-    )
-    assert response.status_code == 403
-
-
-def test_citizen_can_comment_on_own_issue(client, citizen, db):
-    issue = _make_issue(db, citizen)
-    response = client.post(
-        f"/issues/{issue.id}/comments", headers=auth_header(citizen), json={"body": "any update?"}
-    )
-    assert response.status_code == 201, response.text
-
-
-def test_assigned_worker_can_comment(client, citizen, worker, db):
-    issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    response = client.post(
-        f"/issues/{issue.id}/comments", headers=auth_header(worker), json={"body": "on my way"}
-    )
-    assert response.status_code == 201, response.text
-
-
-def test_unassigned_worker_cannot_comment(client, citizen, worker, other_worker, db):
-    issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    response = client.post(
-        f"/issues/{issue.id}/comments", headers=auth_header(other_worker), json={"body": "nosy"}
-    )
-    assert response.status_code == 403
+# Comment access moved to tests/test_issue_comments.py with the comments domain (/api/v1).
 
 
 # ── Survey IDOR ───────────────────────────────────────────────────────────────

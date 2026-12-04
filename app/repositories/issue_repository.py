@@ -180,15 +180,19 @@ class IssueRepository(BaseRepository[Issue]):
         )
         return (await self.session.scalars(statement)).all()
 
-    async def count_comments(self, issue_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, int]:
+    async def count_comments(
+        self, issue_ids: Iterable[uuid.UUID], *, include_internal: bool
+    ) -> dict[uuid.UUID, int]:
+        """Comments per issue, counting internal notes only for a reader who may see them."""
         issue_ids = list(issue_ids)
         if not issue_ids:
             return {}
-        rows = await self.session.execute(
-            select(IssueComment.issue_id, func.count(IssueComment.id))
-            .where(IssueComment.issue_id.in_(issue_ids))
-            .group_by(IssueComment.issue_id)
+        statement = select(IssueComment.issue_id, func.count(IssueComment.id)).where(
+            IssueComment.issue_id.in_(issue_ids)
         )
+        if not include_internal:
+            statement = statement.where(IssueComment.is_internal.is_(False))
+        rows = await self.session.execute(statement.group_by(IssueComment.issue_id))
         return {issue_id: count for issue_id, count in rows.all()}
 
     async def find_upvoted_ids(
