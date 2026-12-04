@@ -8,15 +8,19 @@ taluka.
 import uuid
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from dataclasses import asdict
+
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import LocationLevel, UserRole
 from app.core.database import get_async_session
-from app.core.deps import require_role_async
+from app.core.deps import get_current_user_async, require_role_async
+from app.core.rate_limit import limiter
 from app.models.user_model import User
 from app.schemas.api_response_schemas import ApiResponse
 from app.schemas.location_schemas import (
+    GeocodedPlace,
     DistrictCreateRequest,
     DistrictResponse,
     DistrictTreeResponse,
@@ -30,7 +34,7 @@ from app.schemas.location_schemas import (
     WardResponse,
     WardUpdateRequest,
 )
-from app.services import location_service
+from app.services import geocoding_service, location_service
 
 router = APIRouter(prefix="/locations", tags=["Locations"])
 
@@ -64,6 +68,51 @@ async def get_location_tree(
 ) -> ApiResponse[list[DistrictTreeResponse]]:
     tree = await location_service.list_location_tree(session)
     return ApiResponse(data=tree)
+
+
+GEOCODE_RATE_LIMIT = "30/minute"
+GEOCODE_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"description": "Not signed in"},
+    422: {"description": "The query is too short or the coordinates are out of range"},
+    429: {"description": "Too many lookups this minute"},
+    503: {"description": "The address provider is unavailable or busy"},
+}
+
+
+@router.get(
+    "/geocode",
+    response_model=ApiResponse[list[GeocodedPlace]],
+    summary="Places matching an address, best first; call on submit, not on every keystroke",
+    responses=GEOCODE_ERRORS,
+)
+@limiter.limit(GEOCODE_RATE_LIMIT)
+async def geocode_address(
+    request: Request,
+    query: str = Query(..., alias="q", min_length=1, max_length=200),
+    limit: int = Query(
+        geocoding_service.MAX_SEARCH_RESULTS, ge=1, le=geocoding_service.MAX_SEARCH_RESULTS
+    ),
+    _current_user: User = Depends(get_current_user_async),
+) -> ApiResponse[list[GeocodedPlace]]:
+    places = await geocoding_service.search_places(query, limit)
+    return ApiResponse(data=[GeocodedPlace(**asdict(place)) for place in places])
+
+
+@router.get(
+    "/reverse-geocode",
+    response_model=ApiResponse[Optional[GeocodedPlace]],
+    summary="The address at a point, or null when none is known",
+    responses=GEOCODE_ERRORS,
+)
+@limiter.limit(GEOCODE_RATE_LIMIT)
+async def reverse_geocode_point(
+    request: Request,
+    latitude: float = Query(..., ge=-90, le=90),
+    longitude: float = Query(..., ge=-180, le=180),
+    _current_user: User = Depends(get_current_user_async),
+) -> ApiResponse[Optional[GeocodedPlace]]:
+    place = await geocoding_service.reverse_geocode(latitude, longitude)
+    return ApiResponse(data=GeocodedPlace(**asdict(place)) if place else None)
 
 
 @router.get(

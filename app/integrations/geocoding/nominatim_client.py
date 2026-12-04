@@ -1,49 +1,83 @@
-"""Place-name geocoding through OpenStreetMap Nominatim.
+"""Addresses and coordinates from OpenStreetMap Nominatim.
 
-Used to fill in a district, taluka or ward centroid when an admin creates one
-without coordinates. A failure is never fatal: the location is saved without a
-centroid and the admin can set it later.
+Nominatim's usage policy (operations.osmfoundation.org/policies/nominatim) allows at most one
+request per second, requires an identifying User-Agent, forbids autocomplete, and asks that
+results be cached. ``app/services/geocoding_service.py`` caches and paces every call; this
+module only talks to the API. A failed call raises GeocodingUnavailableError, so a failure is
+never cached as "no such place".
 """
 
-from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
-from app.core.logger import get_logger
+from app.integrations.geocoding.places import GeocodingUnavailableError, Place
 
-logger = get_logger(__name__)
-
-NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_BASE_URL = "https://nominatim.openstreetmap.org"
 # Nominatim's usage policy requires an identifying User-Agent.
 NOMINATIM_USER_AGENT = "CivicApp/1.0"
 GEOCODING_TIMEOUT_SECONDS = 5.0
+COUNTRY_CODES = "in"
 
 
-@dataclass(frozen=True)
-class Coordinates:
-    latitude: float
-    longitude: float
+class NominatimGeocoder:
+    name = "nominatim"
+    min_interval_seconds = 1.0
+
+    async def search(self, query: str, limit: int) -> list[Place]:
+        matches = await _get(
+            "/search",
+            {
+                "q": query,
+                "format": "jsonv2",
+                "addressdetails": 1,
+                "limit": limit,
+                "countrycodes": COUNTRY_CODES,
+            },
+        )
+        return [_to_place(match) for match in matches or []]
+
+    async def reverse(self, latitude: float, longitude: float) -> Optional[Place]:
+        match = await _get(
+            "/reverse",
+            {"lat": latitude, "lon": longitude, "format": "jsonv2", "addressdetails": 1},
+        )
+        if not match or "error" in match:
+            return None
+        return _to_place(match)
 
 
-async def geocode_place(place_query: str) -> Optional[Coordinates]:
-    """The first Nominatim match for ``place_query``, or None when there is none or the call fails."""
+async def _get(path: str, params: dict[str, Any]) -> Any:
     try:
         async with httpx.AsyncClient(timeout=GEOCODING_TIMEOUT_SECONDS) as http_client:
             response = await http_client.get(
-                NOMINATIM_SEARCH_URL,
-                params={"q": place_query, "format": "json", "limit": 1},
+                NOMINATIM_BASE_URL + path,
+                params=params,
                 headers={"User-Agent": NOMINATIM_USER_AGENT},
             )
             response.raise_for_status()
-            matches = response.json()
+            return response.json()
     except (httpx.HTTPError, ValueError) as error:
-        # A missing centroid silently breaks distance-based worker routing for
-        # that ward, so the failure is logged even though it is not raised.
-        logger.warning("Geocoding failed for %r: %s", place_query, error)
-        return None
-    if not matches:
-        logger.warning("Geocoding found no match for %r", place_query)
-        return None
-    first_match = matches[0]
-    return Coordinates(latitude=float(first_match["lat"]), longitude=float(first_match["lon"]))
+        raise GeocodingUnavailableError(
+            f"Nominatim {path} failed: {type(error).__name__}"
+        ) from error
+
+
+def _to_place(match: dict[str, Any]) -> Place:
+    address = match.get("address") or {}
+    locality = (
+        address.get("suburb")
+        or address.get("neighbourhood")
+        or address.get("city")
+        or address.get("town")
+        or address.get("village")
+    )
+    return Place(
+        display_name=match.get("display_name", ""),
+        latitude=float(match["lat"]),
+        longitude=float(match["lon"]),
+        street=address.get("road"),
+        locality=locality,
+        district=address.get("state_district") or address.get("county"),
+        state=address.get("state"),
+    )

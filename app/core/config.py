@@ -174,6 +174,9 @@ class Settings(BaseSettings):
     # Shared rate-limit counters and the read cache. Without it both live per process: N API
     # workers then allow N times each rate limit, and nothing is cached.
     REDIS_URL: Optional[str] = None
+    # Where addresses are looked up: "nominatim" (OpenStreetMap, 1 request a second, cached) or
+    # "console", which finds nothing and logs, for working offline.
+    GEOCODING_BACKEND: Literal["nominatim", "console"] = "nominatim"
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
