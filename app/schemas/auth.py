@@ -281,7 +281,7 @@ class UpdateProfileRequest(BaseModel):
                       the endpoint rejects it with 403. Admin scope is assigned
                       through ``POST``/``PUT /admin/admins``.
         fcm_token:    Firebase Cloud Messaging token for push notifications.
-        phone:        Phone number (allows social-auth users to add phone later).
+        phone:        Only the current number; a new one is verified with a code.
         ward:         Ward/area name (deprecated, use ward_id).
 
     Note:
@@ -299,7 +299,11 @@ class UpdateProfileRequest(BaseModel):
         None, description="Firebase Cloud Messaging token for push notifications"
     )
     phone: Optional[str] = Field(
-        None, description="Phone number (for social-auth users to add phone later)"
+        None,
+        description=(
+            "Accepted only when equal to the current number; a new number goes through "
+            "POST /api/v1/me/phone/send-otp and /verify"
+        ),
     )
     ward: Optional[str] = Field(None, description="Ward/area name (deprecated, use ward_id)")
     latitude: Optional[float] = Field(
