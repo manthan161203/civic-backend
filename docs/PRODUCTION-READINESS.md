@@ -176,7 +176,7 @@ ones marked *suspected* get that test first and are dropped if it passes.
 | B22 | Upvote escalation is read-modify-write and alerts only the state admin; upvotes on deleted issues | `routes/features.py:82,129-140` | comments and votes |
 | B23 | `fcm_token` is never cleared on sign-out (*suspected*) | notifications | notifications |
 | B24 | Rate limits are in memory per process, so two workers double every limit | `core/rate_limit.py:29-32` | Redis |
-| B25 | `/issues/transcribe` accepts any `language`; chat makes two model calls per message (fixed: one call unless a lookup is needed) | `routes/issues.py:604-691`, `services/ai_service.py` | Gemini PRs |
+| B25 | `/issues/transcribe` accepts any `language` (fixed: en, hi, gu); chat makes two model calls per message (fixed: one call unless a lookup is needed) | `routes/issues.py:604-691`, `services/ai_service.py` | Gemini PRs |
 | B26 | `Idempotency-Key` is ignored, so a retried `POST /api/v1/issues` creates a duplicate | (no handler exists) | idempotency |
 | B27 | The frontend geocodes in the browser (Google key, Photon); the backend needs a geocoding endpoint | `app/integrations/geocoding/nominatim_client.py` | geocoding |
 
@@ -228,7 +228,7 @@ Each PR contains:
   - [x] indexes and bounded lists, unique keys for districts, talukas and wards (B14): nearby
         returns the 200 closest, the SLA dashboard lists 100 each with exact counts, trigram
         indexes serve search, location writes geocode with no transaction open
-- [ ] Gemini only (this replaces the old "chat and AI" item):
+- [x] Gemini only (this replaces the old "chat and AI" item):
   - [x] `app/integrations/ai/gemini_client.py`: async client, timeouts, retries with backoff,
         structured output, token and latency logging without content, one prompts module, PII
         redaction, an AI usage ledger and a monthly budget. Photo calls moved off
@@ -240,7 +240,10 @@ Each PR contains:
         paths, the user's text redacted and delimited. The insight summary moved to the smart
         model. `langchain`, `langchain-core`, `langchain-groq` (and 19 packages only they used),
         `GROQ_API_KEY` and `GROQ_MODEL` are gone. Citizens chat about their own issues
-  - [ ] transcription on Gemini; remove the Whisper call and `OPENAI_API_KEY` (B25)
+  - [x] transcription on Gemini (B25): `/api/v1/ai/transcriptions` (the legacy
+        `/issues/transcribe` is an adapter), the format read from the audio bytes (WAV, MP3, M4A,
+        AAC, OGG, FLAC, WebM, each checked live), `language` limited to en, hi and gu, 10 per user
+        per day. The Whisper call and `OPENAI_API_KEY` are gone
 - [ ] geocoding endpoint `/api/v1/locations/geocode` behind `GEOCODING_BACKEND`, cached, 1 rps
       for Nominatim (B27)
 - [ ] issue comments and feedback, in two PRs:

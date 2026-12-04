@@ -4,55 +4,20 @@ A fake client stands in for Google, so these tests check what the service sends 
 runs the tools the model asks for, without any network call.
 """
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
 import pytest
 from google.genai import types
 
 from app.constants.enums import UserRole
 from app.core.config import settings
 from app.integrations.ai import gemini_client
-from app.services import ai_usage_service, chat_service
+from app.services import chat_service
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
+from tests.support.fake_gemini import text_answer, tool_request
 
-pytest_plugins = ["tests.support.async_db"]
+pytest_plugins = ["tests.support.async_db", "tests.support.fake_gemini"]
 
 pytestmark = pytest.mark.asyncio
-
-
-def _text_answer(text):
-    content = types.Content(role="model", parts=[types.Part.from_text(text=text)])
-    return SimpleNamespace(
-        text=text,
-        function_calls=None,
-        candidates=[SimpleNamespace(content=content)],
-        usage_metadata=None,
-    )
-
-
-def _tool_request(name, arguments=None):
-    call = types.FunctionCall(id=f"call-{name}", name=name, args=arguments or {})
-    content = types.Content(role="model", parts=[types.Part(function_call=call)])
-    return SimpleNamespace(
-        text=None,
-        function_calls=[call],
-        candidates=[SimpleNamespace(content=content)],
-        usage_metadata=None,
-    )
-
-
-@pytest.fixture
-def fake_gemini(monkeypatch):
-    """A configured key, an unspent budget, and a fake model whose answers each test sets."""
-    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")  # pragma: allowlist secret
-    monkeypatch.setattr(ai_usage_service, "is_monthly_budget_spent", AsyncMock(return_value=False))
-    monkeypatch.setattr(ai_usage_service, "record_usage", AsyncMock())
-    generate = AsyncMock()
-    client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate)))
-    monkeypatch.setattr(gemini_client, "get_client", lambda: client)
-    return generate
 
 
 def _tool_results(call) -> list[str]:
@@ -74,7 +39,7 @@ async def test_chat_reply_comes_back_in_the_envelope_after_one_model_call(
     async_client, async_session, fake_gemini
 ):
     citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = [_text_answer("Your issue is being worked on.")]
+    fake_gemini.side_effect = [text_answer("Your issue is being worked on.")]
 
     response = await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "Any news?"}
@@ -90,7 +55,7 @@ async def test_chat_reply_comes_back_in_the_envelope_after_one_model_call(
 
 async def test_legacy_chat_keeps_its_reply_shape(async_client, async_session, fake_gemini):
     citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = [_text_answer("Hello")]
+    fake_gemini.side_effect = [text_answer("Hello")]
 
     response = await async_client.post(
         "/chat", headers=auth_header(citizen), json={"message": "Hi"}
@@ -104,7 +69,7 @@ async def test_chat_tool_refuses_team_workload_for_a_citizen(
     async_client, async_session, fake_gemini
 ):
     citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = [_tool_request("team_workload"), _text_answer("I cannot say.")]
+    fake_gemini.side_effect = [tool_request("team_workload"), text_answer("I cannot say.")]
 
     response = await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "Who is busiest?"}
@@ -120,7 +85,7 @@ async def test_citizen_chat_sees_only_their_own_issues(async_client, async_sessi
     other_citizen = await make_async_user(async_session)
     mine = await make_async_issue(async_session, citizen)
     theirs = await make_async_issue(async_session, other_citizen)
-    fake_gemini.side_effect = [_tool_request("list_issues"), _text_answer("You have one.")]
+    fake_gemini.side_effect = [tool_request("list_issues"), text_answer("You have one.")]
 
     await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "List my issues"}
@@ -133,7 +98,7 @@ async def test_citizen_chat_sees_only_their_own_issues(async_client, async_sessi
 
 async def test_chat_loop_stops_at_the_round_limit(async_client, async_session, fake_gemini):
     citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = lambda **_: _tool_request("list_issues")
+    fake_gemini.side_effect = lambda **_: tool_request("list_issues")
 
     response = await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "Keep looking"}
@@ -152,11 +117,11 @@ async def test_chat_runs_a_limited_number_of_tools_per_round(
     async_client, async_session, fake_gemini
 ):
     citizen = await make_async_user(async_session)
-    many_calls = _tool_request("my_rewards")
+    many_calls = tool_request("my_rewards")
     many_calls.function_calls = [
         types.FunctionCall(id=f"call-{number}", name="my_rewards", args={}) for number in range(10)
     ]
-    fake_gemini.side_effect = [many_calls, _text_answer("Done.")]
+    fake_gemini.side_effect = [many_calls, text_answer("Done.")]
 
     await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "Points?"}
@@ -173,7 +138,7 @@ async def test_chat_message_is_redacted_before_it_reaches_the_model(
     async_client, async_session, fake_gemini
 ):
     citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = [_text_answer("Noted.")]
+    fake_gemini.side_effect = [text_answer("Noted.")]
 
     await async_client.post(
         "/api/v1/chat",
@@ -207,7 +172,7 @@ async def test_chat_puts_an_in_scope_issue_in_the_context_and_leaves_others_out(
         ward_id=async_hierarchy["other_ward"].id,
         description="secret other ward",
     )
-    fake_gemini.side_effect = [_text_answer("ok"), _text_answer("ok")]
+    fake_gemini.side_effect = [text_answer("ok"), text_answer("ok")]
 
     for issue in (inside, outside):
         await async_client.post(
@@ -244,7 +209,7 @@ async def test_chat_turns_are_limited_per_user_per_day_across_both_paths(
 ):
     monkeypatch.setattr(settings, "AI_CHAT_TURNS_PER_USER_PER_DAY", 2)
     citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = lambda **_: _text_answer("ok")
+    fake_gemini.side_effect = lambda **_: text_answer("ok")
 
     first = await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "one"}
