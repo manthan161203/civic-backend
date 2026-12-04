@@ -7,6 +7,7 @@ reads both and an async session cannot load them lazily.
 
 import uuid
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from typing import Any, Optional
 
 from sqlalchemy import Select, func, or_, select
@@ -20,7 +21,9 @@ from app.models.issue_vote import IssueVote
 from app.models.user import User
 from app.repositories.base_repository import BaseRepository
 from app.services.issue_access import restrict_to_listable_issues, restrict_to_readable_issues
-from app.utils.geo_math import BoundingBox
+from app.utils.geo_math import BoundingBox, bounding_box, haversine_meters
+
+DUPLICATE_RADIUS_METERS = 50
 
 
 def _select_issues() -> Select[Any]:
@@ -42,6 +45,80 @@ class IssueRepository(BaseRepository[Issue]):
             Issue.is_deleted.is_(False),
             Issue.reporter_id != user_id,
         )
+
+    async def find_with_people(self, issue_id: uuid.UUID) -> Optional[Issue]:
+        """The issue with reporter and worker freshly loaded, whatever the session already holds."""
+        return await self.session.scalar(
+            _select_issues().where(Issue.id == issue_id).execution_options(populate_existing=True)
+        )
+
+    async def find_live(self, issue_id: uuid.UUID) -> Optional[Issue]:
+        """The issue unless it is deleted, with no visibility rule applied (writes check their own)."""
+        return await self.session.scalar(
+            _select_issues().where(Issue.id == issue_id, Issue.is_deleted.is_(False))
+        )
+
+    async def is_within_admin_scope(self, issue_id: uuid.UUID, admin: User) -> bool:
+        statement = restrict_to_readable_issues(select(Issue.id).where(Issue.id == issue_id), admin)
+        return await self.session.scalar(statement) is not None
+
+    async def count_reported_since(self, reporter_id: uuid.UUID, since: datetime) -> int:
+        count = await self.session.scalar(
+            select(func.count(Issue.id)).where(
+                Issue.reporter_id == reporter_id,
+                Issue.created_at >= since,
+                Issue.is_deleted.is_(False),
+            )
+        )
+        return int(count or 0)
+
+    async def find_duplicate_nearby(
+        self, issue_type: str, latitude: float, longitude: float, since: datetime
+    ) -> Optional[Issue]:
+        """An open issue of the same type reported within 50 m since ``since``."""
+        box = bounding_box(latitude, longitude, DUPLICATE_RADIUS_METERS / 1000)
+        candidates = await self.session.scalars(
+            select(Issue).where(
+                Issue.issue_type == issue_type,
+                Issue.status.in_(OPEN_ISSUE_STATUSES),
+                Issue.created_at >= since,
+                Issue.is_duplicate.is_(False),
+                Issue.is_deleted.is_(False),
+                Issue.latitude.between(box.min_latitude, box.max_latitude),
+                Issue.longitude.between(box.min_longitude, box.max_longitude),
+            )
+        )
+        for candidate in candidates:
+            if (
+                haversine_meters(latitude, longitude, candidate.latitude, candidate.longitude)
+                <= DUPLICATE_RADIUS_METERS
+            ):
+                return candidate
+        return None
+
+    async def find_recent_in_same_ward(
+        self,
+        issue_type: str,
+        since: datetime,
+        *,
+        ward_id: Optional[uuid.UUID],
+        ward_name: Optional[str],
+    ) -> Optional[Issue]:
+        """An issue of the same type in the same ward since ``since`` that is not closed."""
+        if ward_id is None and not ward_name:
+            return None
+        statement = select(Issue).where(
+            Issue.issue_type == issue_type,
+            Issue.is_deleted.is_(False),
+            Issue.created_at >= since,
+            Issue.status != IssueStatus.CLOSED,
+        )
+        statement = (
+            statement.where(Issue.ward_id == ward_id)
+            if ward_id
+            else statement.where(Issue.ward == ward_name)
+        )
+        return await self.session.scalar(statement.limit(1))
 
     async def find_readable(self, issue_id: uuid.UUID, user: User) -> Optional[Issue]:
         statement = restrict_to_readable_issues(_select_issues().where(Issue.id == issue_id), user)

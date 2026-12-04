@@ -23,7 +23,6 @@ queries under the caller's own scope — see :mod:`app.services.ai_tools`.
 """
 
 import json
-from datetime import timedelta
 from typing import Optional
 
 from google import genai
@@ -32,12 +31,10 @@ from langchain_groq import ChatGroq
 from langchain.agents import create_agent
 from starlette.concurrency import run_in_threadpool
 
-from app.core.time import now_utc
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.core.prompts import CHATBOT_SYSTEM_PROMPT, CLASSIFY_ISSUE_PROMPT, VERIFY_RESOLUTION_PROMPT
 from app.services.ai_tools import build_tools
-from app.utils.geo_math import haversine_meters
 
 logger = get_logger("ai")
 
@@ -278,46 +275,6 @@ async def verify_resolution(image_bytes: bytes, mime_type: str = "image/jpeg") -
         f"Resolution verified: resolved={result.get('is_resolved')} quality={result.get('resolution_quality')}"
     )
     return result
-
-
-def check_duplicate(issue_type: str, lat: float, lng: float, db) -> Optional[object]:
-    """Check if a similar issue exists within 50 meters in the last 48 hours.
-
-    Uses Haversine distance to find nearby issues of the same type
-    that are still active (open/assigned/in_progress).
-
-    Args:
-        issue_type: Type of issue to check (e.g. ``"pothole"``).
-        lat:        Latitude of the new issue.
-        lng:        Longitude of the new issue.
-        db:         SQLAlchemy database session.
-
-    Returns:
-        The existing Issue object if a duplicate is found, None otherwise.
-    """
-    from app.models.issue import Issue
-
-    try:
-        cutoff = now_utc() - timedelta(hours=48)
-        candidates = (
-            db.query(Issue)
-            .filter(
-                Issue.issue_type == issue_type,
-                Issue.status.in_(["open", "assigned", "in_progress"]),
-                Issue.created_at >= cutoff,
-                Issue.is_duplicate == False,
-            )
-            .all()
-        )
-
-        for issue in candidates:
-            if haversine_meters(lat, lng, issue.latitude, issue.longitude) <= 50:
-                logger.info(f"Duplicate detected: new issue near existing issue {issue.id}")
-                return issue
-    except Exception as e:
-        logger.error(f"Error during duplicate check: {e}", exc_info=True)
-
-    return None
 
 
 def build_dynamic_context(user_message: str, current_user, db, base_context: str = "") -> str:

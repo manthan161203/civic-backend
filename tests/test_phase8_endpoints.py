@@ -156,43 +156,6 @@ def test_photo_limit_comes_from_settings():
     assert settings.MAX_PHOTOS_PER_ISSUE > 0
 
 
-# ── create_issue reachability ─────────────────────────────────────────────────
-
-
-def test_create_issue_has_no_unreachable_tail():
-    """90 lines sat after a try that always returns or raises."""
-    import ast
-    import inspect
-
-    from app.routes import issues
-
-    tree = ast.parse(inspect.getsource(issues))
-    fn = next(
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "create_issue"
-    )
-    last = fn.body[-1]
-    assert isinstance(last, ast.Try), "create_issue must end with its try block"
-    assert isinstance(last.body[-1], ast.Return)
-
-
-def test_priority_default_is_importable(client, citizen):
-    """`ISSUE_PRIORITY_DEFAULT` was referenced but never imported → NameError → 500."""
-    response = client.post(
-        "/issues",
-        headers=auth_header(citizen),
-        json={
-            "issue_type": "pothole",
-            "description": "explicit null priority",
-            "latitude": 23.02,
-            "longitude": 72.57,
-            "priority": None,
-        },
-    )
-    assert response.status_code == 201, response.text
-
-
 # ── Offline sync ──────────────────────────────────────────────────────────────
 
 

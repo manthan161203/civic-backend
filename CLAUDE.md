@@ -138,7 +138,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   photo validation and issue listing each live in exactly one service. `sync.py` calls the same
   services as the online endpoints. Done so far: issue visibility (`restrict_to_listable_issues` /
   `restrict_to_readable_issues` in `app/services/issue_access.py`, for sync queries and async
-  selects alike), issue reads (`issue_query_service`), ward health (`ward_health_service`, also
+  selects alike), issue reads (`issue_query_service`), issue writes (`issue_command_service`; it calls
+  auto-assignment, notifications and rewards through `session.run_sync` until those domains move), ward health (`ward_health_service`, also
   used by the public leaderboard) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;

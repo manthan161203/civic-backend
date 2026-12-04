@@ -11,7 +11,6 @@ Frontend Integration Notes:
 """
 
 import uuid
-from datetime import timedelta
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
@@ -20,36 +19,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 
-from app.core.time import now_utc
 from app.core.config import settings
-from app.constants.enums import ADMIN_ROLES as ADMIN_ROLE_ENUMS, IssuePriority, IssueStatus
+from app.constants.enums import (
+    ADMIN_ROLES as ADMIN_ROLE_ENUMS,
+    IssuePriority,
+    IssueStatus,
+    UserRole,
+)
 from app.core.database import get_async_session
 from app.core.deps import (
     ADMIN_ROLES,
     apply_admin_scope,
     get_current_user,
     get_current_user_async,
-    require_role,
     require_role_async,
 )
 from app.core.pagination import PageParams
 from app.core.logger import get_logger
-from app.core.exceptions import (
-    ValidationError,
-    ResourceNotFoundError,
-    AuthorizationError,
-    ExternalServiceError,
-    ProcessingError,
-    CivicException,
-)
-from app.core.constants import (
-    BUILT_IN_ISSUE_TYPES,
-    ISSUE_SEVERITY_DEFAULT,
-    ISSUE_PRIORITY_DEFAULT,
-    ISSUE_PRIORITY_URGENT,
-    ISSUE_STATUS_CLOSED,
-    DAILY_ISSUE_LIMIT_CITIZEN,
-)
 from app.database import get_db
 from app.models.issue import Issue
 from app.models.issue_comment import IssueComment
@@ -62,30 +48,24 @@ from app.schemas.issue import (
     IssueResponse,
     IssueUpdate,
 )
-from app.services.ai_service import check_duplicate, classify_issue
-from app.services.geo_service import auto_assign
-from app.services.notification_service import notify, notify_localized, send_sms_status_update
-from app.services.storage import upload_image_or_raise
+from app.services.notification_service import notify_localized
 from app.services.utils import (
-    validate_photo_file,
-    get_issue_or_404,
-    batch_commit,
     validate_issue_status_filter,
 )
 from app.schemas.api_response import PageResponse
-from app.services import issue_query_service
+from app.services import issue_command_service, issue_query_service
+from app.services.issue_command_service import UploadedPhoto
 from app.services.issue_query_service import IssueFilters
 from app.services.ward_health_service import DEFAULT_WINDOW_DAYS
-from app.utils.geo_math import bounding_box, haversine_km
 
 logger = get_logger("issues")
 
 # Citizens this close to an SOS report are alerted.
-SOS_RADIUS_KM = 0.5
 
 router = APIRouter(prefix="/issues", tags=["Issues"])
 
 require_any_admin_async = require_role_async(*ADMIN_ROLE_ENUMS)
+require_reporter_async = require_role_async(UserRole.CITIZEN, UserRole.ADMIN)
 
 
 def _legacy_filters(
@@ -121,720 +101,60 @@ def _get_comment_count(db: Session, issue_id: uuid.UUID) -> int:
     return count or 0
 
 
-def _validate_status_transition(current_status: str, new_status: str, user_role: str) -> None:
-    """Validate that a status transition is allowed for the given role.
-
-    Valid transitions:
-    - Admin: open → assigned, assigned → in_progress, in_progress → resolved, resolved → closed
-    - Worker: assigned → in_progress, in_progress → resolved
-    - Citizen: resolved → closed, open → open (reopen) [when is_admin=true in body]
-    - Anyone: * → open (reopen if issue was resolved/closed)
-
-    FIX: HIGH PRIORITY BUG #3 - Status transition validation missing
-    """
-    # The table below is written in terms of "admin". Every admin role carries
-    # the same status-transition authority — they differ in *which issues* they
-    # may touch, which is enforced by the caller's scope check, not here. Without
-    # this normalization a ward_admin was rejected for every transition.
-    if user_role in ADMIN_ROLES:
-        user_role = "admin"
-
-    valid_transitions = {
-        ("open", "assigned"): {"admin"},
-        ("open", "in_progress"): {"admin"},
-        ("assigned", "in_progress"): {"worker", "admin"},
-        ("in_progress", "resolved"): {"worker", "admin"},
-        ("resolved", "closed"): {"citizen", "admin"},
-        ("resolved", "open"): {"admin"},  # Reopen
-        ("closed", "open"): {"admin"},  # Reopen
-        ("open", "open"): {"citizen", "worker", "admin"},  # No-op
-    }
-
-    transition = (current_status, new_status)
-    if transition not in valid_transitions:
-        raise ValidationError(
-            "invalid_status_transition",
-            f"Cannot transition from '{current_status}' to '{new_status}' for role '{user_role}'. "
-            f"Valid next states from '{current_status}': "
-            f"{', '.join(dst for (src, dst) in valid_transitions.keys() if src == current_status)}",
-        )
-
-    if user_role not in valid_transitions[transition]:
-        allowed_roles = valid_transitions[transition]
-        raise ValidationError(
-            "unauthorized_status_transition",
-            f"Role '{user_role}' cannot transition to '{new_status}'. "
-            f"Allowed roles: {', '.join(sorted(allowed_roles))}",
-        )
-
-
-@router.post("", response_model=IssueResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=IssueResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use POST /api/v1/issues",
+)
 async def create_issue(
     body: IssueCreate,
-    current_user: User = Depends(require_role("citizen", "admin")),
-    db: Session = Depends(get_db),
-):
-    """Create a new civic issue report.
-
-    Automatically checks for duplicate issues within 50m in the last 48 hours.
-    If no duplicate is found, auto-assigns the nearest available worker.
-
-    **Roles**: citizen, admin.
-
-    **Rate Limit**: Citizens can report max 10 issues per calendar day.
-
-    Args:
-        body: Issue details (type, description, location, etc.)
-        current_user: Authenticated user (citizen or admin)
-        db: Database session
-
-    Returns:
-        IssueResponse: Created issue with full details
-
-    Raises:
-        ValidationError: If input validation fails or daily limit exceeded
-        ResourceNotFoundError: If referenced ward/custom type not found
-        ProcessingError: If issue creation fails unexpectedly
-    """
-    try:
-        from app.models.custom_issue_type import CustomIssueType
-        from app.models.location import Ward as WardModel
-        import re
-
-        # ──── RATE LIMITING ─────────────────────────────────────────────────
-        if current_user.role == "citizen":
-            today_start = now_utc().replace(hour=0, minute=0, second=0, microsecond=0)
-            today_count = (
-                db.query(Issue)
-                .filter(
-                    Issue.reporter_id == current_user.id,
-                    Issue.created_at >= today_start,
-                    Issue.is_deleted == False,
-                )
-                .count()
-            )
-            if today_count >= DAILY_ISSUE_LIMIT_CITIZEN:
-                raise ValidationError(
-                    "daily_limit",
-                    f"Daily limit reached. You can report at most {DAILY_ISSUE_LIMIT_CITIZEN} "
-                    f"issues per day. Please try again tomorrow.",
-                )
-
-        # ──── GPS BOUNDS VALIDATION ────────────────────────────────────────────
-        if not (-90 <= body.latitude <= 90):
-            raise ValidationError("latitude", "Latitude must be between -90 and 90")
-        if not (-180 <= body.longitude <= 180):
-            raise ValidationError("longitude", "Longitude must be between -180 and 180")
-
-        # ──── WARD RESOLUTION ────────────────────────────────────────────────
-        resolved_ward = body.ward or current_user.ward
-        if body.ward_id:
-            ward_obj = db.query(WardModel).filter(WardModel.id == body.ward_id).first()
-            if not ward_obj:
-                raise ResourceNotFoundError(
-                    "ward", f"Ward with ID {body.ward_id} not found", {"ward_id": str(body.ward_id)}
-                )
-            resolved_ward = ward_obj.name
-
-        # ──── ISSUE TYPE VALIDATION ─────────────────────────────────────────
-        final_issue_type = body.issue_type
-        custom_label = None
-
-        if body.issue_type not in BUILT_IN_ISSUE_TYPES:
-            # Check if it's an approved custom type
-            custom = (
-                db.query(CustomIssueType)
-                .filter(
-                    CustomIssueType.slug == body.issue_type, CustomIssueType.is_approved == True
-                )
-                .first()
-            )
-            if not custom:
-                raise ValidationError(
-                    "issue_type",
-                    f"Issue type '{body.issue_type}' is not approved yet or invalid. "
-                    f"Built-in types: {', '.join(sorted(BUILT_IN_ISSUE_TYPES))}",
-                )
-            custom.usage_count += 1
-            final_issue_type = custom.slug
-        else:
-            # Handle "other" type with custom label
-            if body.issue_type == "other" and body.custom_issue_type_label:
-                if not body.custom_issue_type_label.strip():
-                    raise ValidationError(
-                        "custom_issue_type_label",
-                        "Custom type label cannot be empty when issue_type is 'other'",
-                    )
-                custom_label = body.custom_issue_type_label.strip()
-
-        # ──── ISSUE CREATION ────────────────────────────────────────────────
-        issue = Issue(
-            reporter_id=current_user.id,
-            issue_type=final_issue_type,
-            custom_issue_type_label=custom_label,
-            severity=body.severity or ISSUE_SEVERITY_DEFAULT,
-            priority=ISSUE_PRIORITY_URGENT
-            if body.is_sos
-            else (body.priority or ISSUE_PRIORITY_DEFAULT),
-            department=body.department,
-            description=body.description,
-            latitude=body.latitude,
-            longitude=body.longitude,
-            address=body.address,
-            ward=resolved_ward,
-            ward_id=body.ward_id,
-            before_photos=[],
-            after_photos=[],
-            is_sos=body.is_sos,
-        )
-
-        # ──── TRACK CUSTOM ISSUE TYPES ──────────────────────────────────────
-        if body.issue_type == "other" and body.custom_issue_type_label:
-            try:
-                slug = re.sub(r"[^a-z0-9]+", "_", custom_label.lower()).strip("_")
-                existing = db.query(CustomIssueType).filter(CustomIssueType.slug == slug).first()
-                if existing:
-                    existing.usage_count += 1
-                else:
-                    db.add(
-                        CustomIssueType(
-                            label=custom_label,
-                            slug=slug,
-                            suggested_by=current_user.id,
-                        )
-                    )
-            except Exception as e:
-                logger.warning(
-                    f"Failed to track custom issue type: {str(e)}",
-                    extra={"custom_label": custom_label},
-                )
-
-        # ──── SOS ESCALATION ────────────────────────────────────────────────
-        if body.is_sos:
-            issue.is_escalated = True
-            issue.escalated_at = now_utc()
-            logger.warning(
-                "SOS issue created",
-                extra={
-                    "issue_id": str(issue.id),
-                    "reporter_id": str(current_user.id),
-                    "location": f"({body.latitude},{body.longitude})",
-                },
-            )
-
-        # ──── DUPLICATE DETECTION ───────────────────────────────────────────
-        duplicate = None
-        try:
-            # AI-based duplicate detection (external service)
-            duplicate = check_duplicate(body.issue_type, body.latitude, body.longitude, db)
-        except Exception as e:
-            logger.warning(
-                "AI duplicate check failed, falling back to rule-based detection",
-                extra={
-                    "error": str(e),
-                    "issue_type": body.issue_type,
-                    "lat": body.latitude,
-                    "lng": body.longitude,
-                },
-            )
-
-        if not duplicate:
-            # Rule-based fallback: same type + same ward within 24h
-            since = now_utc() - timedelta(hours=24)
-            rule_duplicate = db.query(Issue).filter(
-                Issue.issue_type == body.issue_type,
-                Issue.is_deleted == False,
-                Issue.created_at >= since,
-                Issue.status != ISSUE_STATUS_CLOSED,
-            )
-            if body.ward_id:
-                rule_duplicate = rule_duplicate.filter(Issue.ward_id == body.ward_id)
-            elif resolved_ward:
-                rule_duplicate = rule_duplicate.filter(Issue.ward == resolved_ward)
-            duplicate = rule_duplicate.first()
-
-        if duplicate:
-            issue.is_duplicate = True
-            issue.parent_issue_id = duplicate.id
-            logger.info(
-                "Issue marked as duplicate",
-                extra={"issue_id": str(issue.id), "parent_issue_id": str(duplicate.id)},
-            )
-
-        # ──── PERSIST ISSUE ────────────────────────────────────────────────
-        db.add(issue)
-        batch_commit(db, "create_issue")
-        db.refresh(issue)
-
-        # ──── AUTO-ASSIGNMENT TO WORKER ─────────────────────────────────────
-        if not issue.is_duplicate:
-            try:
-                assigned = auto_assign(issue, db)
-                if assigned and issue.assigned_worker:
-                    worker = issue.assigned_worker
-                    # Notify worker of new assignment
-                    try:
-                        notify(
-                            db=db,
-                            user_id=str(worker.id),
-                            title="New task assigned",
-                            body=f"A {issue.issue_type} issue has been assigned to you in {issue.ward or 'your area'}.",
-                            notification_type="assignment",
-                            issue_id=str(issue.id),
-                            fcm_token=worker.fcm_token,
-                            action_type="view_task",
-                        )
-                    except Exception as e:
-                        logger.error(
-                            "Failed to notify worker of assignment",
-                            extra={"worker_id": str(worker.id), "error": str(e)},
-                        )
-
-                    # SMS notification to reporter
-                    try:
-                        send_sms_status_update(
-                            phone=current_user.phone,
-                            lang=getattr(current_user, "language", "en"),
-                            sms_key="assigned",
-                            issue_type=issue.issue_type,
-                            issue_id_short=str(issue.id)[:8],
-                        )
-                    except Exception as e:
-                        logger.error(
-                            "Failed to send SMS to reporter",
-                            extra={"reporter_id": str(current_user.id), "error": str(e)},
-                        )
-
-                    logger.info(
-                        "Issue auto-assigned to worker",
-                        extra={"issue_id": str(issue.id), "worker_id": str(worker.id)},
-                    )
-            except ExternalServiceError as e:
-                # Auto-assignment is non-critical, log and continue
-                logger.warning(
-                    "Auto-assignment service unavailable",
-                    extra={"issue_id": str(issue.id), "error": str(e)},
-                )
-
-        # ──── SOS BROADCAST ─────────────────────────────────────────────────
-        # FIX HIGH PRIORITY BUG #2: SOS broadcast duplicate prevention
-        # Check sos_radius_notified flag to prevent duplicate broadcasts
-        if body.is_sos and not issue.sos_radius_notified:
-            try:
-                # Notify citizens within 500m radius. The bounding box keeps the
-                # query to the neighbourhood; it used to load every citizen in
-                # the state and measure each one in Python.
-                box = bounding_box(issue.latitude, issue.longitude, SOS_RADIUS_KM)
-                nearby_citizens = (
-                    db.query(User)
-                    .filter(
-                        User.role == "citizen",
-                        User.is_active == True,
-                        User.latitude.between(box.min_latitude, box.max_latitude),
-                        User.longitude.between(box.min_longitude, box.max_longitude),
-                    )
-                    .all()
-                )
-
-                notified = 0
-                for citizen in nearby_citizens:
-                    if citizen.latitude and citizen.longitude:
-                        dist = haversine_km(
-                            issue.latitude, issue.longitude, citizen.latitude, citizen.longitude
-                        )
-                        if dist <= SOS_RADIUS_KM:
-                            try:
-                                notify(
-                                    db=db,
-                                    user_id=str(citizen.id),
-                                    title="DANGER: Hazard Near You",
-                                    body=f"Critical hazard reported near {issue.address or 'your area'}. "
-                                    f"Please avoid the area.",
-                                    notification_type="system",
-                                    issue_id=str(issue.id),
-                                    fcm_token=citizen.fcm_token,
-                                )
-                                notified += 1
-                            except Exception:
-                                pass  # Non-critical
-
-                issue.sos_radius_notified = True  # Set flag to prevent duplicate broadcasts
-                db.commit()
-                logger.warning(
-                    "SOS broadcast completed",
-                    extra={"issue_id": str(issue.id), "notified_citizens": notified},
-                )
-
-                # Notify all admins
-                try:
-                    admins = (
-                        db.query(User).filter(User.role == "admin", User.is_active == True).all()
-                    )
-                    for admin_user in admins:
-                        notify_localized(
-                            db=db,
-                            user=admin_user,
-                            key="sos_alert",
-                            notification_type="system",
-                            issue_id=str(issue.id),
-                            issue_id_short=str(issue.id)[:8],
-                            issue_type=issue.issue_type,
-                            address=issue.address or "Unknown",
-                            ward=issue.ward or "unknown",
-                        )
-                    logger.info(
-                        "SOS alert sent to admins",
-                        extra={"issue_id": str(issue.id), "admin_count": len(admins)},
-                    )
-                except Exception as e:
-                    logger.error(
-                        "Failed to notify admins of SOS",
-                        extra={"issue_id": str(issue.id), "error": str(e)},
-                    )
-            except Exception as e:
-                logger.error(
-                    "SOS broadcast failed", extra={"issue_id": str(issue.id), "error": str(e)}
-                )
-
-        # ──── REWARDS ───────────────────────────────────────────────────────
-        try:
-            from app.services.rewards_service import award_event
-
-            award_event(db, current_user.id, "report_issue", reference_id=issue.id)
-        except Exception as e:
-            logger.warning(
-                "Failed to award points for issue report",
-                extra={"reporter_id": str(current_user.id), "error": str(e)},
-            )
-
-        # ──── RESPONSE ──────────────────────────────────────────────────────
-        logger.info(
-            "Issue report created successfully",
-            extra={
-                "issue_id": str(issue.id),
-                "reporter_id": str(current_user.id),
-                "is_sos": body.is_sos,
-                "is_duplicate": issue.is_duplicate,
-            },
-        )
-        result = IssueResponse.model_validate(issue)
-        result.comment_count = _get_comment_count(db, issue.id)
-        return result
-
-    except CivicException:
-        # Re-raise our custom exceptions (these have proper status codes)
-        raise
-    except Exception as e:
-        logger.error(
-            "Unexpected error creating issue",
-            extra={"reporter_id": str(current_user.id), "error": str(e)},
-            exc_info=True,
-        )
-        raise ProcessingError("issue_creation", "Failed to create issue. Please try again later.")
-
-    # NOTE: 90 lines of unreachable code were removed here.
-    #
-    # The try block above ends with `return result` and every handler ends
-    # with `raise`, so nothing after it could ever execute. The dead block was
-    # a second SOS broadcast and a second `award_event("report_issue")` call —
-    # both of which the live path above already performs, guarded by the
-    # `sos_radius_notified` flag.
-    #
-    # It also contained the `with_for_update()` row lock described in the
-    # comment as "FIX HIGH PRIORITY BUG #2 - Duplicate SOS broadcasts due to
-    # race condition". Anyone reading this file believed SOS creation took a
-    # row lock. It did not, and does not — but it does not need one: the issue
-    # was created by this request microseconds earlier and no other request
-    # can hold a reference to it yet.
+    reporter: User = Depends(require_reporter_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueResponse:
+    return await issue_command_service.report_issue(session, reporter, body)
 
 
-@router.post("/{issue_id}/photos", response_model=IssueResponse)
+@router.post(
+    "/{issue_id}/photos",
+    response_model=IssueResponse,
+    summary="Legacy: use POST /api/v1/issues/{issue_id}/photos",
+)
 async def upload_photos(
     issue_id: uuid.UUID,
     photos: List[UploadFile] = File(...),
     photo_type: str = Query("before", pattern="^(before|after)$"),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Upload before or after photos for an issue and trigger AI classification.
-
-    **Before photos**: Only the issue reporter can upload. AI classification runs automatically.
-    **After photos**: Only the assigned worker or admin can upload. Indicates work completion.
-
-    Args:
-        issue_id: UUID of the issue to upload photos for
-        photos: One or more image files (multipart/form-data)
-        photo_type: Type of photo - "before" or "after" (default: "before")
-        current_user: Authenticated user
-        db: Database session
-
-    Returns:
-        IssueResponse: Updated issue with new photo URLs
-
-    Raises:
-        ResourceNotFoundError: If issue not found
-        AuthorizationError: If user lacks permission to upload this photo type
-        ValidationError: If photo file is invalid (size, type, etc.)
-        ExternalServiceError: If photo upload or AI classification fails
-        ProcessingError: If database operation fails
-    """
-    try:
-        # ──── FETCH ISSUE ───────────────────────────────────────────────────
-        issue = get_issue_or_404(issue_id, db)
-
-        # ──── PERMISSION CHECKS ─────────────────────────────────────────────
-        if photo_type == "before":
-            # Only reporter can upload before photos
-            if str(issue.reporter_id) != str(current_user.id):
-                raise AuthorizationError(
-                    "upload_before_photos", "Only the issue reporter can upload before photos"
-                )
-        else:  # after
-            # Only assigned worker or admin can upload after photos
-            is_assigned_worker = str(issue.assigned_worker_id) == str(current_user.id)
-            is_admin = current_user.role == "admin"
-            if not (is_assigned_worker or is_admin):
-                raise AuthorizationError(
-                    "upload_after_photos",
-                    "Only the assigned worker or admin can upload after photos",
-                )
-
-        # ──── VALIDATE INPUTS ───────────────────────────────────────────────
-        if not photos or len(photos) == 0:
-            raise ValidationError("photos", "At least one photo is required")
-
-        # `hasattr(globals(), name)` asks whether a *dict object* has that
-        # attribute, which is always False — so this was hardwired to 10 and the
-        # constant it referenced was never defined anyway. Now a real setting.
-        max_photos = settings.MAX_PHOTOS_PER_ISSUE
-        current_photo_count = (
-            len(issue.before_photos or [])
-            if photo_type == "before"
-            else len(issue.after_photos or [])
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueResponse:
+    uploaded = [
+        UploadedPhoto(
+            filename=photo.filename or "photo",
+            content_type=photo.content_type or "application/octet-stream",
+            content=await photo.read(),
         )
-        if current_photo_count + len(photos) > max_photos:
-            raise ValidationError(
-                "photos",
-                f"Maximum {max_photos} photos allowed per issue. Current: {current_photo_count}, requesting: {len(photos)}",
-            )
-
-        # ──── PROCESS UPLOADED FILES ────────────────────────────────────────
-        uploaded_urls = []
-        first_bytes: Optional[bytes] = None
-        first_mime: str = "image/jpeg"
-
-        for photo_file in photos:
-            try:
-                # Read file content
-                file_bytes = await photo_file.read()
-
-                # Validate photo using utility function
-                validate_photo_file(
-                    photo_file.filename or "unknown",
-                    len(file_bytes),
-                    photo_file.content_type or "application/octet-stream",
-                )
-
-                # Determine MIME type
-                mime_type = (photo_file.content_type or "").split(";")[0].strip().lower()
-                if not mime_type:
-                    mime_type = "image/jpeg"
-
-                # Upload to storage
-                try:
-                    filename = f"{photo_type}_{uuid.uuid4().hex[:8]}"
-                    url = upload_image_or_raise(
-                        file_bytes,
-                        filename,
-                        user_id=str(current_user.id),
-                        issue_id=str(issue_id),
-                    )
-                    uploaded_urls.append(url)
-
-                    # Save first photo for AI classification
-                    if first_bytes is None:
-                        first_bytes = file_bytes
-                        first_mime = mime_type
-
-                    logger.info(
-                        "Photo uploaded successfully",
-                        extra={
-                            "issue_id": str(issue_id),
-                            "photo_type": photo_type,
-                            "size_bytes": len(file_bytes),
-                        },
-                    )
-
-                except CivicException:
-                    # Storage errors and the 422 for a file that is not an image
-                    # pass through; only unexpected failures become a 503.
-                    raise
-                except Exception as e:
-                    raise ExternalServiceError(
-                        "Storage",
-                        f"Failed to upload photo: {str(e)}",
-                        transient=False,
-                        details={"filename": photo_file.filename},
-                    )
-
-            except CivicException:
-                raise  # Re-raise validation/auth errors immediately
-            except Exception as e:
-                logger.error(
-                    "Error processing individual photo",
-                    extra={
-                        "issue_id": str(issue_id),
-                        "filename": (photo_file.filename or "unknown"),
-                        "error": str(e),
-                    },
-                )
-                raise
-
-        # ──── UPDATE ISSUE WITH PHOTOS ──────────────────────────────────────
-        if photo_type == "before":
-            issue.before_photos = (issue.before_photos or []) + uploaded_urls
-
-            # AI Classification on first before-photo
-            if first_bytes is not None:
-                try:
-                    ai_result = await classify_issue(first_bytes, first_mime)
-                    issue.ai_issue_type = ai_result.get("issue_type")
-                    issue.ai_severity = ai_result.get("severity")
-                    issue.ai_confidence = ai_result.get("confidence")
-                    issue.ai_suggested_description = ai_result.get("suggested_description")
-
-                    logger.info(
-                        "AI classification completed",
-                        extra={
-                            "issue_id": str(issue_id),
-                            "ai_type": ai_result.get("issue_type"),
-                            "ai_severity": ai_result.get("severity"),
-                            "ai_confidence": ai_result.get("confidence"),
-                        },
-                    )
-                except Exception as e:
-                    # AI classification is non-critical
-                    logger.warning(
-                        "AI classification failed (non-critical)",
-                        extra={"issue_id": str(issue_id), "error": str(e)},
-                    )
-        else:  # after photos
-            issue.after_photos = (issue.after_photos or []) + uploaded_urls
-
-        # ──── PERSIST CHANGES ───────────────────────────────────────────────
-        batch_commit(db, "upload_photos")
-        db.refresh(issue)
-
-        # ──── LOGGING & RESPONSE ────────────────────────────────────────────
-        logger.info(
-            "Photos uploaded successfully",
-            extra={
-                "issue_id": str(issue_id),
-                "photo_type": photo_type,
-                "photo_count": len(uploaded_urls),
-                "uploader_id": str(current_user.id),
-            },
-        )
-
-        result = IssueResponse.model_validate(issue)
-        result.comment_count = _get_comment_count(db, issue.id)
-        return result
-
-    except CivicException:
-        # Custom exceptions (ValidationError, AuthorizationError, etc.)
-        # Already have proper status codes and details
-        raise
-    except Exception as e:
-        logger.error(
-            "Unexpected error uploading photos",
-            extra={
-                "issue_id": str(issue_id),
-                "photo_type": photo_type,
-                "uploader_id": str(current_user.id),
-                "error": str(e),
-            },
-            exc_info=True,
-        )
-        raise ProcessingError("photo_upload", "Failed to upload photos. Please try again.")
+        for photo in photos
+    ]
+    return await issue_command_service.add_photos(
+        session, current_user, issue_id, photo_type, uploaded
+    )
 
 
-@router.delete("/{issue_id}/photos", response_model=IssueResponse)
-def delete_photo(
+@router.delete(
+    "/{issue_id}/photos",
+    response_model=IssueResponse,
+    summary="Legacy: use DELETE /api/v1/issues/{issue_id}/photos",
+)
+async def delete_photo(
     issue_id: uuid.UUID,
     url: str = Query(..., description="Exact URL of the photo to remove"),
     photo_type: str = Query("before", pattern="^(before|after)$"),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Remove a specific photo from an issue.
-
-    Pass the exact photo URL (as returned in ``before_photos`` / ``after_photos``)
-    to remove it from the list.
-
-    **Params**:
-        - ``url``: Exact URL of the photo to remove (query param).
-        - ``photo_type``: ``"before"`` or ``"after"`` (query param).
-
-    Returns:
-        Updated ``IssueResponse`` with the photo removed.
-
-    Raises:
-        403: User doesn't have permission to remove this photo type.
-        404: Issue not found, or photo URL not found in the list.
-    """
-    issue = db.query(Issue).filter(Issue.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
-
-    if photo_type == "before" and str(issue.reporter_id) != str(current_user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the reporter can remove before photos",
-        )
-    if (
-        photo_type == "after"
-        and current_user.role != "admin"
-        and str(issue.assigned_worker_id) != str(current_user.id)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the assigned worker or admin can remove after photos",
-        )
-
-    try:
-        if photo_type == "before":
-            photos = [p for p in (issue.before_photos or []) if p != url]
-            if len(photos) == len(issue.before_photos or []):
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Photo URL not found in before_photos",
-                )
-            issue.before_photos = photos
-        else:
-            photos = [p for p in (issue.after_photos or []) if p != url]
-            if len(photos) == len(issue.after_photos or []):
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Photo URL not found in after_photos",
-                )
-            issue.after_photos = photos
-
-        db.commit()
-        db.refresh(issue)
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error deleting photo from issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Photo deletion failed. Please try again.",
-        )
-
-    logger.info(f"Photo removed from {photo_type}_photos of issue {issue_id}")
-    result = IssueResponse.model_validate(issue)
-    result.comment_count = _get_comment_count(db, issue.id)
-    return result
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueResponse:
+    return await issue_command_service.remove_photo(
+        session, current_user, issue_id, photo_type, url
+    )
 
 
 @router.get(
@@ -907,103 +227,17 @@ async def ward_health_score(
     return health.model_dump(mode="json")
 
 
-@router.post("/{issue_id}/reopen", response_model=IssueResponse)
-def reopen_issue(
+@router.post(
+    "/{issue_id}/reopen",
+    response_model=IssueResponse,
+    summary="Legacy: use POST /api/v1/issues/{issue_id}/reopen",
+)
+async def reopen_issue(
     issue_id: uuid.UUID,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Reopen a resolved issue if the citizen is unsatisfied.
-
-    Clears the resolution, sets status back to ``open``, removes the worker assignment,
-    and attempts to auto-assign a new worker.
-
-    **Roles**: citizen (own issues only), admin (any issue). Workers cannot reopen.
-
-    Returns:
-        Updated ``IssueResponse``.
-
-    Raises:
-        400: Issue is not in ``resolved`` status.
-        403: Workers cannot reopen; citizens can only reopen their own issues.
-        404: Issue not found.
-    """
-    issue = db.query(Issue).filter(Issue.id == issue_id).first()
-    if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
-
-    if current_user.role == "worker":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Workers cannot reopen issues"
-        )
-    if current_user.role == "citizen" and str(issue.reporter_id) != str(current_user.id):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-
-    if issue.status != "resolved":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Only resolved issues can be reopened"
-        )
-
-    try:
-        issue.status = "open"
-        issue.assigned_worker_id = None
-        issue.resolved_at = None
-        # Preserve resolution_notes as audit trail (prefix with REOPENED marker)
-        if issue.resolution_notes:
-            issue.resolution_notes = f"[REOPENED] {issue.resolution_notes}"
-        # Reset AI resolution assessment (no longer valid after reopen)
-        issue.ai_is_resolved = None
-        issue.ai_resolution_quality = None
-        issue.ai_resolution_notes = None
-        db.commit()
-        db.refresh(issue)
-
-        # Notify all admins that the issue was reopened and needs attention
-        try:
-            admins = db.query(User).filter(User.role == "admin", User.is_active == True).all()
-            for admin_user in admins:
-                notify_localized(
-                    db=db,
-                    user=admin_user,
-                    key="reopened",
-                    notification_type="system",
-                    issue_id=str(issue.id),
-                    issue_id_short=str(issue.id)[:8],
-                    issue_type=issue.issue_type,
-                    ward=issue.ward or "unknown",
-                )
-        except Exception:
-            pass
-
-        # Try to auto-reassign
-        from app.services.geo_service import auto_assign
-
-        if auto_assign(issue, db):
-            db.commit()
-            db.refresh(issue)
-            if issue.assigned_worker:
-                notify_localized(
-                    db=db,
-                    user=issue.assigned_worker,
-                    key="assignment",
-                    notification_type="assignment",
-                    issue_id=str(issue.id),
-                    issue_type=issue.issue_type,
-                    ward=issue.ward or "your area",
-                )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error reopening issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to reopen issue. Please try again.",
-        )
-
-    logger.info(f"Issue {issue_id} reopened by user {current_user.id}")
-    result = IssueResponse.model_validate(issue)
-    result.comment_count = _get_comment_count(db, issue.id)
-    return result
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueResponse:
+    return await issue_command_service.reopen_issue(session, current_user, issue_id)
 
 
 @router.get(
@@ -1031,225 +265,18 @@ async def get_issue(
     return await issue_query_service.get_issue(session, issue_id, current_user)
 
 
-@router.patch("/{issue_id}", response_model=IssueResponse)
-def update_issue(
+@router.patch(
+    "/{issue_id}",
+    response_model=IssueResponse,
+    summary="Legacy: use PATCH /api/v1/issues/{issue_id}",
+)
+async def update_issue(
     issue_id: uuid.UUID,
     body: IssueUpdate,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """Update issue fields. Role-based restrictions apply.
-
-    - **Citizens**: can set ``citizen_rating`` on their own resolved issues.
-    - **Workers/Admins**: can update ``status`` and ``resolution_notes``.
-    - **Admins only**: can set ``assigned_worker_id`` (triggers reassignment to
-      ``assigned`` status), ``priority`` and ``department``.
-
-    Fields a caller is not entitled to set are ignored rather than rejected,
-    matching how ``assigned_worker_id`` has always behaved here.
-
-    Returns:
-        Updated ``IssueResponse``.
-
-    Raises:
-        403: Citizen updating another user's issue; worker updating a task that
-             is not theirs; scoped admin acting outside their jurisdiction.
-        404: Issue not found.
-        422: Unknown ``priority`` or ``department`` value.
-    """
-    issue = db.query(Issue).filter(Issue.id == issue_id, Issue.is_deleted == False).first()
-    if not issue:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Issue not found")
-
-    try:
-        # Citizens can only rate their own resolved issues, or close their own resolved issues
-        if current_user.role == "citizen":
-            if str(issue.reporter_id) != str(current_user.id):
-                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
-            if body.citizen_rating is not None:
-                was_rated = issue.citizen_rating is not None
-                issue.citizen_rating = body.citizen_rating
-                # Reward citizen for rating (only first time)
-                if not was_rated:
-                    try:
-                        from app.services.rewards_service import award_event
-
-                        award_event(db, current_user.id, "rate_issue", reference_id=issue.id)
-                        # If 5-star, reward the worker too
-                        if body.citizen_rating == 5 and issue.assigned_worker_id:
-                            award_event(
-                                db,
-                                issue.assigned_worker_id,
-                                "five_star_rating",
-                                reference_id=issue.id,
-                                note="Citizen gave 5 stars",
-                            )
-                    except Exception:
-                        pass
-            if body.status == "closed" and issue.status == "resolved":
-                issue.status = "closed"
-
-        # A worker may only touch the issue actually assigned to them. There was
-        # no such check here — unlike POST /workers/tasks/{id}/resolve, which has
-        # always filtered on assigned_worker_id — so any worker could PATCH any
-        # other worker's issue to "resolved", closing someone else's task and
-        # firing a resolution notification at the citizen.
-        if current_user.role == "worker" and issue.assigned_worker_id != current_user.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This issue is not assigned to you",
-            )
-
-        # Sub-admins were matched by none of the branches below, so a ward_admin
-        # got 200 OK with nothing written — a silent no-op. They are routed with
-        # the super-admin now, gated on their geographic scope.
-        is_scoped_admin = current_user.role in ADMIN_ROLES
-        if is_scoped_admin and current_user.role != "admin":
-            in_scope = apply_admin_scope(
-                db.query(Issue.id).filter(Issue.id == issue.id), current_user, Issue
-            ).first()
-            if not in_scope:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="This issue is outside your administrative jurisdiction",
-                )
-
-        # Re-triage. Both fields were declared on IssueUpdate, documented, and
-        # enum-validated, but never read here — so an admin re-prioritising an
-        # issue got 200 OK and no write.
-        #
-        # This runs *before* the status branch below on purpose: that branch
-        # reads `issue.priority` to decide whether an after-photo is required,
-        # and evaluating that guard against the value being replaced would be
-        # wrong the moment the two are changed in one request.
-        if is_scoped_admin:
-            if body.priority is not None:
-                issue.priority = body.priority.value
-            if body.department is not None:
-                # `department` feeds worker auto-assignment matching, so an
-                # already-assigned worker is now matched on the old department.
-                # Reassigning here would pull a task out from under someone
-                # mid-job; that call is left to the admin, deliberately.
-                issue.department = body.department.value
-
-        if current_user.role == "worker" or is_scoped_admin:
-            if body.status is not None:
-                # FIX: HIGH PRIORITY BUG #3 - Validate status transitions
-                _validate_status_transition(issue.status, body.status, current_user.role)
-
-                # Urgent/high priority issues require an after-photo before resolving
-                if (
-                    body.status == "resolved"
-                    and current_user.role == "worker"
-                    and issue.priority in ("urgent", "high")
-                    and not issue.after_photos
-                ):
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"After-photo is required to resolve a {issue.priority}-priority issue. "
-                        "Upload via POST /issues/{id}/photos?photo_type=after first.",
-                    )
-                issue.status = body.status
-            if body.resolution_notes is not None:
-                issue.resolution_notes = body.resolution_notes
-
-        if is_scoped_admin:
-            if body.assigned_worker_id is not None:
-                issue.assigned_worker_id = body.assigned_worker_id
-                issue.status = "assigned"
-
-        db.commit()
-        db.refresh(issue)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error updating issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to update issue. Please try again.",
-        )
-
-    logger.info(f"Issue {issue_id} updated by user {current_user.id}")
-
-    # ── Post-update notifications ─────────────────────────────────────────────
-    try:
-        # Admin manually assigned a worker → notify the worker
-        if is_scoped_admin and body.assigned_worker_id is not None and issue.assigned_worker:
-            notify_localized(
-                db=db,
-                user=issue.assigned_worker,
-                key="assignment",
-                notification_type="assignment",
-                issue_id=str(issue.id),
-                issue_type=issue.issue_type,
-                ward=issue.ward or "your area",
-            )
-
-        # Admin/worker status change → notify reporter
-        if (
-            body.status is not None
-            and (current_user.role == "worker" or is_scoped_admin)
-            and issue.reporter
-        ):
-            if body.status == "resolved":
-                notify_localized(
-                    db=db,
-                    user=issue.reporter,
-                    key="resolution",
-                    notification_type="resolution",
-                    issue_id=str(issue.id),
-                    issue_type=issue.issue_type,
-                    ward=issue.ward or "your area",
-                )
-            elif body.status == "in_progress":
-                notify_localized(
-                    db=db,
-                    user=issue.reporter,
-                    key="in_progress",
-                    notification_type="status_update",
-                    issue_id=str(issue.id),
-                    issue_type=issue.issue_type,
-                    ward=issue.ward or "your area",
-                )
-
-        # Citizen closes the issue → notify assigned worker
-        if current_user.role == "citizen" and body.status == "closed" and issue.assigned_worker:
-            notify_localized(
-                db=db,
-                user=issue.assigned_worker,
-                key="closed",
-                notification_type="status_update",
-                issue_id=str(issue.id),
-                issue_id_short=str(issue.id)[:8],
-                issue_type=issue.issue_type,
-                ward=issue.ward or "your area",
-            )
-
-        # Citizen rates the resolution → notify worker with their score
-        if (
-            current_user.role == "citizen"
-            and body.citizen_rating is not None
-            and issue.assigned_worker
-        ):
-            notify_localized(
-                db=db,
-                user=issue.assigned_worker,
-                key="rated",
-                notification_type="status_update",
-                issue_id=str(issue.id),
-                issue_type=issue.issue_type,
-                ward=issue.ward or "your area",
-                rating=body.citizen_rating,
-            )
-    except Exception:
-        pass  # notifications are best-effort
-
-    result = IssueResponse.model_validate(issue)
-    result.comment_count = _get_comment_count(db, issue.id)
-    return result
-
-
-# ── Issue comments ────────────────────────────────────────────────────────────
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueResponse:
+    return await issue_command_service.update_issue(session, current_user, issue_id, body)
 
 
 def _check_comment_access(issue: Issue, current_user: User, db: Session) -> None:

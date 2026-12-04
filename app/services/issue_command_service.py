@@ -1,0 +1,681 @@
+"""Changing issues: report one, add and remove photos, update it, reopen it.
+
+Owns the issue's own writes on the async session. Work that belongs to domains
+that have not moved yet (auto-assignment, notifications, SMS, rewards) runs
+through ``session.run_sync`` against the same transaction's connection.
+"""
+
+import asyncio
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Optional
+
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
+
+from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueStatus, UserRole
+from app.core.config import settings
+from app.core.constants import (
+    DAILY_ISSUE_LIMIT_CITIZEN,
+    ISSUE_PRIORITY_DEFAULT,
+    ISSUE_SEVERITY_DEFAULT,
+)
+from app.core.exceptions import (
+    AuthorizationError,
+    InvalidRequestError,
+    ResourceNotFoundError,
+    ValidationError,
+)
+from app.core.logger import get_logger
+from app.core.time import now_utc
+from app.models.custom_issue_type import CustomIssueType
+from app.models.issue import Issue
+from app.models.location import Ward
+from app.models.user import User
+from app.repositories.issue_repository import IssueRepository
+from app.repositories.user_repository import UserRepository
+from app.schemas.issue import IssueCreate, IssueResponse, IssueUpdate
+from app.services.issue_query_service import to_issue_responses
+from app.services.utils import validate_photo_file
+from app.utils.geo_math import bounding_box, haversine_km
+
+logger = get_logger(__name__)
+
+SOS_RADIUS_KM = 0.5
+NEARBY_DUPLICATE_WINDOW = timedelta(hours=48)
+SAME_WARD_DUPLICATE_WINDOW = timedelta(hours=24)
+SHORT_ID_LENGTH = 8
+REOPENED_NOTE_PREFIX = "[REOPENED] "
+
+
+class PhotoKind:
+    BEFORE = "before"
+    AFTER = "after"
+
+
+@dataclass(frozen=True)
+class UploadedPhoto:
+    filename: str
+    content_type: str
+    content: bytes
+
+
+# Who may move an issue from one status to the next. Every admin role has the
+# same authority here; which issues each may touch is the scope check's job.
+STATUS_TRANSITIONS: dict[tuple[str, str], frozenset[str]] = {
+    (IssueStatus.OPEN, IssueStatus.ASSIGNED): frozenset({"admin"}),
+    (IssueStatus.OPEN, IssueStatus.IN_PROGRESS): frozenset({"admin"}),
+    (IssueStatus.ASSIGNED, IssueStatus.IN_PROGRESS): frozenset({"worker", "admin"}),
+    (IssueStatus.IN_PROGRESS, IssueStatus.RESOLVED): frozenset({"worker", "admin"}),
+    (IssueStatus.RESOLVED, IssueStatus.CLOSED): frozenset({"citizen", "admin"}),
+    (IssueStatus.RESOLVED, IssueStatus.OPEN): frozenset({"admin"}),
+    (IssueStatus.CLOSED, IssueStatus.OPEN): frozenset({"admin"}),
+    (IssueStatus.OPEN, IssueStatus.OPEN): frozenset({"citizen", "worker", "admin"}),
+}
+
+# Resolving one of these as a worker needs an after-photo first.
+PRIORITIES_NEEDING_AFTER_PHOTO = (IssuePriority.URGENT, IssuePriority.HIGH)
+
+
+def validate_status_transition(current_status: str, new_status: str, role: str) -> None:
+    """422 unless ``role`` may move an issue from ``current_status`` to ``new_status``."""
+    role_group = "admin" if role in ADMIN_ROLES else role
+    transition = (current_status, new_status)
+    allowed_roles = STATUS_TRANSITIONS.get(transition)
+    if allowed_roles is None:
+        next_states = ", ".join(dst for (src, dst) in STATUS_TRANSITIONS if src == current_status)
+        raise ValidationError(
+            "invalid_status_transition",
+            f"Cannot transition from '{current_status}' to '{new_status}' for role '{role_group}'. "
+            f"Valid next states from '{current_status}': {next_states}",
+        )
+    if role_group not in allowed_roles:
+        raise ValidationError(
+            "unauthorized_status_transition",
+            f"Role '{role_group}' cannot transition to '{new_status}'. "
+            f"Allowed roles: {', '.join(sorted(allowed_roles))}",
+        )
+
+
+def _set_status(issue: Issue, new_status: str) -> None:
+    """Change the status and keep ``resolved_at`` in step with it.
+
+    PATCH never set ``resolved_at``, only the worker task route did, so issues
+    resolved here had no resolution time: ward health had no speed for them and
+    the timeline had no "resolved" step.
+    """
+    issue.status = new_status
+    if new_status == IssueStatus.RESOLVED and issue.resolved_at is None:
+        issue.resolved_at = now_utc()
+    elif new_status in (IssueStatus.OPEN, IssueStatus.ASSIGNED, IssueStatus.IN_PROGRESS):
+        issue.resolved_at = None
+
+
+async def respond_with_issue(
+    session: AsyncSession, issue_id: uuid.UUID, user: User
+) -> IssueResponse:
+    """The issue as the API returns it, reloaded so relationships match what was just written."""
+    repository = IssueRepository(session)
+    issue = await repository.find_with_people(issue_id)
+    if issue is None:
+        raise ResourceNotFoundError("Issue", issue_id)
+    [response] = await to_issue_responses(repository, [issue], user)
+    return response
+
+
+async def _run_side_effect(session: AsyncSession, description: str, work) -> None:
+    """Run sync work from an unmoved domain; its failure is logged, never raised."""
+    try:
+        await session.run_sync(work)
+    except Exception:
+        logger.exception("Issue side effect failed: %s", description)
+
+
+# ── Report ────────────────────────────────────────────────────────────────────
+
+
+async def _ensure_under_daily_limit(session: AsyncSession, reporter: User) -> None:
+    if reporter.role != UserRole.CITIZEN:
+        return
+    start_of_day = now_utc().replace(hour=0, minute=0, second=0, microsecond=0)
+    reported_today = await IssueRepository(session).count_reported_since(reporter.id, start_of_day)
+    if reported_today >= DAILY_ISSUE_LIMIT_CITIZEN:
+        raise ValidationError(
+            "daily_limit",
+            f"Daily limit reached. You can report at most {DAILY_ISSUE_LIMIT_CITIZEN} "
+            "issues per day. Please try again tomorrow.",
+        )
+
+
+async def _remember_custom_type(session: AsyncSession, label: str, suggested_by: uuid.UUID) -> None:
+    """Count a free-text "other" type, so admins can approve the common ones as real types."""
+    slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+    if not slug:
+        return
+    counted = await session.scalar(
+        update(CustomIssueType)
+        .where(CustomIssueType.slug == slug)
+        .values(usage_count=CustomIssueType.usage_count + 1)
+        .returning(CustomIssueType.id)
+    )
+    if counted is None:
+        session.add(CustomIssueType(label=label, slug=slug, suggested_by=suggested_by))
+
+
+async def report_issue(
+    session: AsyncSession, reporter: User, request: IssueCreate
+) -> IssueResponse:
+    """Save a new issue, mark it a duplicate or auto-assign it, and send the alerts.
+
+    An SOS is urgent and escalated at once, and warns citizens within 500 m and
+    the super admins.
+    """
+    await _ensure_under_daily_limit(session, reporter)
+    repository = IssueRepository(session)
+
+    ward_name = request.ward or reporter.ward
+    if request.ward_id:
+        ward = await session.get(Ward, request.ward_id)
+        if ward is None:
+            raise ResourceNotFoundError("Ward", request.ward_id)
+        ward_name = ward.name
+
+    issue_type = request.issue_type.value
+    custom_label = None
+    if issue_type == "other" and request.custom_issue_type_label:
+        custom_label = request.custom_issue_type_label.strip()
+        if not custom_label:
+            raise ValidationError(
+                "custom_issue_type_label",
+                "Custom type label cannot be empty when issue_type is 'other'",
+            )
+        await _remember_custom_type(session, custom_label, reporter.id)
+
+    now = now_utc()
+    issue = Issue(
+        id=uuid.uuid4(),
+        reporter_id=reporter.id,
+        issue_type=issue_type,
+        custom_issue_type_label=custom_label,
+        severity=request.severity.value if request.severity else ISSUE_SEVERITY_DEFAULT,
+        priority=(
+            IssuePriority.URGENT
+            if request.is_sos
+            else (request.priority.value if request.priority else ISSUE_PRIORITY_DEFAULT)
+        ),
+        department=request.department.value if request.department else None,
+        description=request.description,
+        latitude=request.latitude,
+        longitude=request.longitude,
+        address=request.address,
+        ward=ward_name,
+        ward_id=request.ward_id,
+        before_photos=[],
+        after_photos=[],
+        is_sos=request.is_sos,
+        is_escalated=request.is_sos,
+        escalated_at=now if request.is_sos else None,
+        is_duplicate=False,
+        is_blocked=False,
+        sos_radius_notified=False,
+    )
+
+    duplicate = await repository.find_duplicate_nearby(
+        issue_type, request.latitude, request.longitude, now - NEARBY_DUPLICATE_WINDOW
+    ) or await repository.find_recent_in_same_ward(
+        issue_type, now - SAME_WARD_DUPLICATE_WINDOW, ward_id=request.ward_id, ward_name=ward_name
+    )
+    if duplicate is not None:
+        issue.is_duplicate = True
+        issue.parent_issue_id = duplicate.id
+    session.add(issue)
+    await session.commit()
+    issue_id = issue.id
+    logger.info("Issue %s reported (duplicate of %s)", issue_id, issue.parent_issue_id)
+
+    if not issue.is_duplicate:
+        await _auto_assign_new_issue(session, issue_id, reporter)
+    if request.is_sos:
+        await _broadcast_sos(session, issue)
+    await _award(session, "report", reporter.id, "report_issue", issue_id)
+    return await respond_with_issue(session, issue_id, reporter)
+
+
+async def _auto_assign_new_issue(
+    session: AsyncSession, issue_id: uuid.UUID, reporter: User
+) -> None:
+    from app.services.geo_service import auto_assign
+    from app.services.notification_service import notify, send_sms_status_update
+
+    def assign_and_tell(sync_session: Session) -> None:
+        issue = sync_session.get(Issue, issue_id)
+        if issue is None or not auto_assign(issue, sync_session):
+            return
+        sync_session.commit()
+        worker = issue.assigned_worker
+        if worker is None:
+            return
+        notify(
+            db=sync_session,
+            user_id=str(worker.id),
+            title="New task assigned",
+            body=f"A {issue.issue_type} issue has been assigned to you in {issue.ward or 'your area'}.",
+            notification_type="assignment",
+            issue_id=str(issue.id),
+            fcm_token=worker.fcm_token,
+            action_type="view_task",
+        )
+        send_sms_status_update(
+            phone=reporter.phone,
+            lang=reporter.language,
+            sms_key="assigned",
+            issue_type=issue.issue_type,
+            issue_id_short=str(issue.id)[:SHORT_ID_LENGTH],
+        )
+
+    await _run_side_effect(session, "auto-assignment", assign_and_tell)
+
+
+async def _broadcast_sos(session: AsyncSession, issue: Issue) -> None:
+    """Warn citizens whose home is within 500 m, and the super admins, once per issue."""
+    from app.services.notification_service import notify, notify_localized
+
+    users = UserRepository(session)
+    nearby_citizens = [
+        citizen
+        for citizen in await users.list_active_citizens_in_box(
+            bounding_box(issue.latitude, issue.longitude, SOS_RADIUS_KM)
+        )
+        if citizen.latitude is not None
+        and citizen.longitude is not None
+        and haversine_km(issue.latitude, issue.longitude, citizen.latitude, citizen.longitude)
+        <= SOS_RADIUS_KM
+    ]
+    super_admins = await users.list_active_super_admins()
+    issue_id = issue.id
+
+    def warn_everyone(sync_session: Session) -> None:
+        for citizen in nearby_citizens:
+            notify(
+                db=sync_session,
+                user_id=str(citizen.id),
+                title="DANGER: Hazard Near You",
+                body=f"Critical hazard reported near {issue.address or 'your area'}. Please avoid the area.",
+                notification_type="system",
+                issue_id=str(issue_id),
+                fcm_token=citizen.fcm_token,
+            )
+        for admin in super_admins:
+            notify_localized(
+                db=sync_session,
+                user=admin,
+                key="sos_alert",
+                notification_type="system",
+                issue_id=str(issue_id),
+                issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
+                issue_type=issue.issue_type,
+                address=issue.address or "Unknown",
+                ward=issue.ward or "unknown",
+            )
+        stored = sync_session.get(Issue, issue_id)
+        if stored is not None:
+            stored.sos_radius_notified = True
+        sync_session.commit()
+
+    await _run_side_effect(session, "SOS broadcast", warn_everyone)
+    logger.warning(
+        "SOS %s: warned %d citizens and %d admins",
+        issue_id,
+        len(nearby_citizens),
+        len(super_admins),
+    )
+
+
+async def _award(
+    session: AsyncSession,
+    description: str,
+    user_id: uuid.UUID,
+    event: str,
+    issue_id: uuid.UUID,
+    note: Optional[str] = None,
+) -> None:
+    from app.services.rewards_service import award_event
+
+    await _run_side_effect(
+        session,
+        f"{description} reward",
+        lambda sync_session: award_event(
+            sync_session, user_id, event, reference_id=issue_id, note=note
+        ),
+    )
+
+
+async def _notify(
+    session: AsyncSession,
+    description: str,
+    user_id: Optional[uuid.UUID],
+    key: str,
+    issue_id: uuid.UUID,
+    **template_fields,
+) -> None:
+    """A localized notification to ``user_id`` about the issue; best effort."""
+    if user_id is None:
+        return
+    from app.services.notification_service import notify_localized
+
+    def send(sync_session: Session) -> None:
+        user = sync_session.get(User, user_id)
+        issue = sync_session.get(Issue, issue_id)
+        if user is None or issue is None:
+            return
+        notify_localized(
+            db=sync_session,
+            user=user,
+            key=key,
+            issue_id=str(issue_id),
+            issue_type=issue.issue_type,
+            ward=issue.ward or "your area",
+            **template_fields,
+        )
+
+    await _run_side_effect(session, description, send)
+
+
+# ── Photos ────────────────────────────────────────────────────────────────────
+
+
+def _ensure_may_change_photos(issue: Issue, user: User, kind: str) -> None:
+    """Before photos are the reporter's; after photos are the assigned worker's or a super admin's."""
+    if kind == PhotoKind.BEFORE:
+        if issue.reporter_id != user.id:
+            raise AuthorizationError("change", "before photos (only the reporter can)")
+        return
+    if issue.assigned_worker_id != user.id and user.role != UserRole.ADMIN:
+        raise AuthorizationError(
+            "change", "after photos (only the assigned worker or an admin can)"
+        )
+
+
+async def add_photos(
+    session: AsyncSession, user: User, issue_id: uuid.UUID, kind: str, photos: list[UploadedPhoto]
+) -> IssueResponse:
+    """Store the photos and attach them. The first before photo is classified by AI."""
+    from app.services.ai_service import classify_issue
+    from app.services.storage import upload_image_or_raise
+
+    issue = await IssueRepository(session).find_live(issue_id)
+    if issue is None:
+        raise ResourceNotFoundError("Issue", issue_id)
+    _ensure_may_change_photos(issue, user, kind)
+    if not photos:
+        raise ValidationError("photos", "At least one photo is required")
+    existing = issue.before_photos if kind == PhotoKind.BEFORE else issue.after_photos
+    if len(existing or []) + len(photos) > settings.MAX_PHOTOS_PER_ISSUE:
+        raise ValidationError(
+            "photos",
+            f"Maximum {settings.MAX_PHOTOS_PER_ISSUE} photos allowed per issue. "
+            f"Current: {len(existing or [])}, requesting: {len(photos)}",
+        )
+
+    uploaded_urls = []
+    for photo in photos:
+        validate_photo_file(photo.filename or "unknown", len(photo.content), photo.content_type)
+        # Storage is a blocking client (Cloudinary or the local disk).
+        url = await asyncio.to_thread(
+            upload_image_or_raise,
+            photo.content,
+            f"{kind}_{uuid.uuid4().hex[:SHORT_ID_LENGTH]}",
+            user_id=str(user.id),
+            issue_id=str(issue_id),
+        )
+        uploaded_urls.append(url)
+
+    if kind == PhotoKind.BEFORE:
+        issue.before_photos = [*(issue.before_photos or []), *uploaded_urls]
+        first = photos[0]
+        try:
+            classification = await classify_issue(
+                first.content, first.content_type.split(";")[0].strip() or "image/jpeg"
+            )
+            issue.ai_issue_type = classification.get("issue_type")
+            issue.ai_severity = classification.get("severity")
+            issue.ai_confidence = classification.get("confidence")
+            issue.ai_suggested_description = classification.get("suggested_description")
+        except Exception:
+            logger.warning(
+                "AI classification failed for issue %s (not needed to save the photos)", issue_id
+            )
+    else:
+        issue.after_photos = [*(issue.after_photos or []), *uploaded_urls]
+    await session.commit()
+    logger.info("%d %s photo(s) added to issue %s", len(uploaded_urls), kind, issue_id)
+    return await respond_with_issue(session, issue_id, user)
+
+
+async def remove_photo(
+    session: AsyncSession, user: User, issue_id: uuid.UUID, kind: str, url: str
+) -> IssueResponse:
+    issue = await IssueRepository(session).find_live(issue_id)
+    if issue is None:
+        raise ResourceNotFoundError("Issue", issue_id)
+    _ensure_may_change_photos(issue, user, kind)
+    current = list((issue.before_photos if kind == PhotoKind.BEFORE else issue.after_photos) or [])
+    if url not in current:
+        raise ResourceNotFoundError("Photo", url)
+    remaining = [photo for photo in current if photo != url]
+    if kind == PhotoKind.BEFORE:
+        issue.before_photos = remaining
+    else:
+        issue.after_photos = remaining
+    await session.commit()
+    return await respond_with_issue(session, issue_id, user)
+
+
+# ── Update ────────────────────────────────────────────────────────────────────
+
+
+async def _get_issue_for_admin(session: AsyncSession, issue_id: uuid.UUID, admin: User) -> Issue:
+    """The issue, if it is inside the admin's jurisdiction: 404 if missing, 403 if outside."""
+    repository = IssueRepository(session)
+    issue = await repository.find_live(issue_id)
+    if issue is None:
+        raise ResourceNotFoundError("Issue", issue_id)
+    if not await repository.is_within_admin_scope(issue_id, admin):
+        raise AuthorizationError("change", "an issue outside your administrative jurisdiction")
+    return issue
+
+
+async def update_issue(
+    session: AsyncSession, user: User, issue_id: uuid.UUID, request: IssueUpdate
+) -> IssueResponse:
+    """Apply the fields the caller may set; the others are ignored, as they always were.
+
+    Citizens rate and close their own resolved issues. Workers move their own
+    tasks along. Admins in scope change status, notes, priority, department and
+    the assigned worker.
+    """
+    is_admin = user.role in ADMIN_ROLES
+    if is_admin:
+        issue = await _get_issue_for_admin(session, issue_id, user)
+    else:
+        found = await IssueRepository(session).find_live(issue_id)
+        if found is None:
+            raise ResourceNotFoundError("Issue", issue_id)
+        issue = found
+    if user.role == UserRole.CITIZEN and issue.reporter_id != user.id:
+        raise AuthorizationError("change", "an issue you did not report")
+    if user.role == UserRole.WORKER and issue.assigned_worker_id != user.id:
+        raise AuthorizationError("change", "an issue that is not assigned to you")
+
+    is_first_rating = False
+    if user.role == UserRole.CITIZEN:
+        if request.citizen_rating is not None:
+            is_first_rating = issue.citizen_rating is None
+            issue.citizen_rating = request.citizen_rating
+        if request.status == IssueStatus.CLOSED and issue.status == IssueStatus.RESOLVED:
+            _set_status(issue, IssueStatus.CLOSED)
+
+    if is_admin:
+        if request.priority is not None:
+            issue.priority = request.priority.value
+        if request.department is not None:
+            issue.department = request.department.value
+
+    if user.role == UserRole.WORKER or is_admin:
+        if request.status is not None:
+            new_status = request.status.value
+            validate_status_transition(issue.status, new_status, user.role)
+            if (
+                new_status == IssueStatus.RESOLVED
+                and user.role == UserRole.WORKER
+                and issue.priority in PRIORITIES_NEEDING_AFTER_PHOTO
+                and not issue.after_photos
+            ):
+                raise InvalidRequestError(
+                    f"After-photo is required to resolve a {issue.priority}-priority issue. "
+                    "Upload via POST /issues/{id}/photos?photo_type=after first."
+                )
+            _set_status(issue, new_status)
+        if request.resolution_notes is not None:
+            issue.resolution_notes = request.resolution_notes
+
+    if is_admin and request.assigned_worker_id is not None:
+        # Any user id used to be accepted, a citizen's included.
+        if await UserRepository(session).find_active_worker(request.assigned_worker_id) is None:
+            raise ValidationError("assigned_worker_id", "is not an active worker")
+        issue.assigned_worker_id = request.assigned_worker_id
+        _set_status(issue, IssueStatus.ASSIGNED)
+
+    await session.commit()
+    worker_id = issue.assigned_worker_id
+    logger.info("Issue %s updated by user %s", issue_id, user.id)
+
+    if is_first_rating:
+        await _award(session, "rating", user.id, "rate_issue", issue_id)
+        if request.citizen_rating == 5 and worker_id:
+            await _award(
+                session,
+                "five-star",
+                worker_id,
+                "five_star_rating",
+                issue_id,
+                note="Citizen gave 5 stars",
+            )
+    if is_admin and request.assigned_worker_id is not None:
+        await _notify(
+            session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+        )
+    if request.status is not None and (user.role == UserRole.WORKER or is_admin):
+        if request.status == IssueStatus.RESOLVED:
+            await _notify(
+                session,
+                "resolution",
+                issue.reporter_id,
+                "resolution",
+                issue_id,
+                notification_type="resolution",
+            )
+        elif request.status == IssueStatus.IN_PROGRESS:
+            await _notify(
+                session,
+                "in progress",
+                issue.reporter_id,
+                "in_progress",
+                issue_id,
+                notification_type="status_update",
+            )
+    if user.role == UserRole.CITIZEN and request.status == IssueStatus.CLOSED:
+        await _notify(
+            session,
+            "closed",
+            worker_id,
+            "closed",
+            issue_id,
+            notification_type="status_update",
+            issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
+        )
+    if user.role == UserRole.CITIZEN and request.citizen_rating is not None:
+        await _notify(
+            session,
+            "rated",
+            worker_id,
+            "rated",
+            issue_id,
+            notification_type="status_update",
+            rating=request.citizen_rating,
+        )
+    return await respond_with_issue(session, issue_id, user)
+
+
+# ── Reopen ────────────────────────────────────────────────────────────────────
+
+
+async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -> IssueResponse:
+    """Send a resolved issue back to open, clear the resolution, and find a worker again.
+
+    The reporter may reopen their own issue and an admin any issue in their
+    jurisdiction. Any admin, a ward admin included, could reopen any issue in
+    the state before.
+    """
+    if user.role == UserRole.WORKER:
+        raise AuthorizationError("reopen", "issues (workers cannot)")
+    if user.role in ADMIN_ROLES:
+        issue = await _get_issue_for_admin(session, issue_id, user)
+    else:
+        found = await IssueRepository(session).find_live(issue_id)
+        if found is None:
+            raise ResourceNotFoundError("Issue", issue_id)
+        issue = found
+        if issue.reporter_id != user.id:
+            raise AuthorizationError("reopen", "an issue you did not report")
+    if issue.status != IssueStatus.RESOLVED:
+        raise InvalidRequestError("Only resolved issues can be reopened")
+
+    _set_status(issue, IssueStatus.OPEN)
+    issue.assigned_worker_id = None
+    if issue.resolution_notes:
+        issue.resolution_notes = f"{REOPENED_NOTE_PREFIX}{issue.resolution_notes}"
+    issue.ai_is_resolved = None
+    issue.ai_resolution_quality = None
+    issue.ai_resolution_notes = None
+    await session.commit()
+    logger.info("Issue %s reopened by user %s", issue_id, user.id)
+
+    for admin in await UserRepository(session).list_active_super_admins():
+        await _notify(
+            session,
+            "reopened",
+            admin.id,
+            "reopened",
+            issue_id,
+            notification_type="system",
+            issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
+        )
+    await _reassign_reopened_issue(session, issue_id)
+    return await respond_with_issue(session, issue_id, user)
+
+
+async def _reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
+    from app.services.geo_service import auto_assign
+    from app.services.notification_service import notify_localized
+
+    def reassign(sync_session: Session) -> None:
+        issue = sync_session.get(Issue, issue_id)
+        if issue is None or not auto_assign(issue, sync_session):
+            return
+        sync_session.commit()
+        if issue.assigned_worker is not None:
+            notify_localized(
+                db=sync_session,
+                user=issue.assigned_worker,
+                key="assignment",
+                notification_type="assignment",
+                issue_id=str(issue.id),
+                issue_type=issue.issue_type,
+                ward=issue.ward or "your area",
+            )
+
+    await _run_side_effect(session, "reassignment after reopen", reassign)

@@ -76,7 +76,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, and issue reads (writes next). The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues`. The full list and order is in
 [docs/production-readiness.md](docs/production-readiness.md) (P4).
 
 ### Two processes
@@ -116,6 +116,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #18 | `feat/v1-issues-writes` | Issue writes on `/api/v1`; fixes: resolved_at never set by PATCH, any user assignable as worker, out-of-scope reopen, deleted duplicates |
 | #17 | `feat/v1-issues-reads` | Issue reads on `/api/v1`; ward health as one formula; fixes: issue list and SLA views ignored admin scope, urgent filter |
 | #16 | `fix/phone-change-needs-code` | A profile edit can no longer set a new phone number; only the code-verified change can |
 | #15 | `feat/v1-auth` | `/api/v1/auth` and `/api/v1/me` on async services; fixes: tokens after a reset, Google email linking, export timestamp |

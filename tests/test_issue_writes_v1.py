@@ -1,0 +1,318 @@
+"""Changing issues: report, photos, update and reopen, on /api/v1 and the legacy adapters.
+
+Includes the PATCH authorization tests moved from test_authz, the create tests
+moved from test_phase8_endpoints and the photo test moved from
+test_upload_hardening when these routes moved onto the async session.
+"""
+
+import uuid
+
+import pytest
+import pytest_asyncio
+
+from app.constants.enums import UserRole
+from app.core.time import now_utc
+from tests.conftest import auth_header
+from tests.support.async_db import make_async_issue, make_async_user
+
+pytest_plugins = ["tests.support.async_db"]
+
+pytestmark = pytest.mark.asyncio
+
+NEW_ISSUE = {
+    "issue_type": "pothole",
+    "description": "deep pothole",
+    "latitude": 23.02,
+    "longitude": 72.57,
+}
+
+
+@pytest_asyncio.fixture
+async def people(async_session, async_hierarchy):
+    return {
+        "citizen": await make_async_user(async_session),
+        "worker": await make_async_user(async_session, UserRole.WORKER),
+        "other_worker": await make_async_user(async_session, UserRole.WORKER),
+        "super_admin": await make_async_user(async_session, UserRole.ADMIN),
+        "ward_admin": await make_async_user(
+            async_session, UserRole.WARD_ADMIN, ward_id=async_hierarchy["ward"].id
+        ),
+    }
+
+
+# ── Report ────────────────────────────────────────────────────────────────────
+
+
+async def test_report_accepts_an_explicit_null_priority(async_client, people):
+    """Moved from test_phase8_endpoints: the default priority was referenced but never imported (500)."""
+    legacy = await async_client.post(
+        "/issues", headers=auth_header(people["citizen"]), json={**NEW_ISSUE, "priority": None}
+    )
+
+    assert legacy.status_code == 201, legacy.text
+    assert legacy.json()["priority"] == "medium"
+
+
+async def test_report_links_a_nearby_duplicate_instead_of_assigning(
+    async_client, async_session, people
+):
+    original = await make_async_issue(
+        async_session, people["citizen"], latitude=23.02, longitude=72.57, issue_type="pothole"
+    )
+
+    response = await async_client.post(
+        "/api/v1/issues", headers=auth_header(people["citizen"]), json=NEW_ISSUE
+    )
+
+    created = response.json()["data"]
+    assert response.status_code == 201, response.text
+    assert created["is_duplicate"] is True
+    assert created["parent_issue_id"] == str(original.id)
+    assert created["assigned_worker_id"] is None
+
+
+async def test_report_sos_is_urgent_and_escalated(async_client, people):
+    response = await async_client.post(
+        "/api/v1/issues",
+        headers=auth_header(people["citizen"]),
+        json={**NEW_ISSUE, "latitude": 21.5, "is_sos": True},
+    )
+
+    created = response.json()["data"]
+    assert (created["priority"], created["is_escalated"], created["is_sos"]) == (
+        "urgent",
+        True,
+        True,
+    )
+
+
+async def test_report_is_for_citizens_and_the_super_admin(async_client, people):
+    response = await async_client.post(
+        "/api/v1/issues", headers=auth_header(people["worker"]), json=NEW_ISSUE
+    )
+
+    assert response.status_code == 403
+
+
+# ── Photos ────────────────────────────────────────────────────────────────────
+
+
+async def test_photo_upload_returns_422_for_a_disguised_file(async_client, async_session, people):
+    """Moved from test_upload_hardening: bytes that are not an image are refused."""
+    issue = await make_async_issue(async_session, people["citizen"])
+
+    response = await async_client.post(
+        f"/issues/{issue.id}/photos",
+        files={"photos": ("photo.jpg", b"<html>not a photo</html>", "image/jpeg")},
+        headers=auth_header(people["citizen"]),
+    )
+
+    assert response.status_code == 422
+
+
+async def test_only_the_reporter_adds_before_photos(async_client, async_session, people):
+    issue = await make_async_issue(async_session, people["citizen"])
+
+    response = await async_client.post(
+        f"/api/v1/issues/{issue.id}/photos",
+        files={"photos": ("photo.jpg", b"\xff\xd8\xff\xe0 jpeg", "image/jpeg")},
+        headers=auth_header(people["worker"]),
+    )
+
+    assert response.status_code == 403
+
+
+async def test_removing_a_photo_that_is_not_there_returns_404(async_client, async_session, people):
+    issue = await make_async_issue(
+        async_session, people["citizen"], before_photos=["/uploads/a.jpg"]
+    )
+
+    missing = await async_client.delete(
+        f"/api/v1/issues/{issue.id}/photos",
+        params={"url": "/uploads/other.jpg"},
+        headers=auth_header(people["citizen"]),
+    )
+    removed = await async_client.delete(
+        f"/issues/{issue.id}/photos",
+        params={"url": "/uploads/a.jpg"},
+        headers=auth_header(people["citizen"]),
+    )
+
+    assert missing.status_code == 404
+    assert removed.status_code == 200
+    assert removed.json()["before_photos"] == []
+
+
+# ── Update (authorization tests moved from test_authz) ────────────────────────
+
+
+async def test_worker_cannot_resolve_another_workers_issue(async_client, async_session, people):
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        assigned_worker_id=people["worker"].id,
+        status="in_progress",
+    )
+
+    response = await async_client.patch(
+        f"/issues/{issue.id}",
+        headers=auth_header(people["other_worker"]),
+        json={"status": "resolved"},
+    )
+
+    assert response.status_code == 403
+    await async_session.refresh(issue)
+    assert issue.status == "in_progress"
+
+
+async def test_worker_resolving_own_issue_sets_resolved_at(async_client, async_session, people):
+    """PATCH never set resolved_at, so issues resolved here had no resolution time."""
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        assigned_worker_id=people["worker"].id,
+        status="in_progress",
+    )
+
+    response = await async_client.patch(
+        f"/issues/{issue.id}", headers=auth_header(people["worker"]), json={"status": "resolved"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "resolved"
+    assert response.json()["resolved_at"] is not None
+
+
+async def test_ward_admin_update_is_not_a_silent_noop(
+    async_client, async_session, async_hierarchy, people
+):
+    issue = await make_async_issue(
+        async_session, people["citizen"], ward_id=async_hierarchy["ward"].id, status="open"
+    )
+
+    response = await async_client.patch(
+        f"/api/v1/issues/{issue.id}",
+        headers=auth_header(people["ward_admin"]),
+        json={"status": "assigned"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["status"] == "assigned"
+
+
+async def test_ward_admin_cannot_touch_issue_outside_scope(
+    async_client, async_session, async_hierarchy, people
+):
+    issue = await make_async_issue(
+        async_session, people["citizen"], ward_id=async_hierarchy["other_ward"].id, status="open"
+    )
+
+    response = await async_client.patch(
+        f"/issues/{issue.id}",
+        headers=auth_header(people["ward_admin"]),
+        json={"status": "assigned"},
+    )
+
+    assert response.status_code == 403
+
+
+async def test_admin_cannot_assign_a_user_who_is_not_a_worker(async_client, async_session, people):
+    """Any user id was accepted as the assigned worker, a citizen's included."""
+    issue = await make_async_issue(async_session, people["citizen"], status="open")
+
+    as_citizen = await async_client.patch(
+        f"/issues/{issue.id}",
+        headers=auth_header(people["super_admin"]),
+        json={"assigned_worker_id": str(people["citizen"].id)},
+    )
+    unknown = await async_client.patch(
+        f"/api/v1/issues/{issue.id}",
+        headers=auth_header(people["super_admin"]),
+        json={"assigned_worker_id": str(uuid.uuid4())},
+    )
+    as_worker = await async_client.patch(
+        f"/api/v1/issues/{issue.id}",
+        headers=auth_header(people["super_admin"]),
+        json={"assigned_worker_id": str(people["worker"].id)},
+    )
+
+    assert as_citizen.status_code == 422
+    assert unknown.status_code == 422
+    assert as_worker.status_code == 200
+    assert as_worker.json()["data"]["status"] == "assigned"
+
+
+async def test_citizen_rates_and_closes_their_resolved_issue(async_client, async_session, people):
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        status="resolved",
+        resolved_at=now_utc(),
+        assigned_worker_id=people["worker"].id,
+    )
+
+    response = await async_client.patch(
+        f"/api/v1/issues/{issue.id}",
+        headers=auth_header(people["citizen"]),
+        json={"citizen_rating": 5, "status": "closed"},
+    )
+
+    data = response.json()["data"]
+    assert (data["citizen_rating"], data["status"]) == (5, "closed")
+
+
+# ── Reopen ────────────────────────────────────────────────────────────────────
+
+
+async def test_reporter_reopens_a_resolved_issue(async_client, async_session, people):
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        status="resolved",
+        resolved_at=now_utc(),
+        resolution_notes="patched",
+        assigned_worker_id=people["worker"].id,
+    )
+
+    response = await async_client.post(
+        f"/api/v1/issues/{issue.id}/reopen", headers=auth_header(people["citizen"])
+    )
+
+    data = response.json()["data"]
+    assert response.status_code == 200, response.text
+    assert data["status"] in ("open", "assigned")
+    assert data["resolved_at"] is None
+    assert data["resolution_notes"] == "[REOPENED] patched"
+
+
+async def test_ward_admin_cannot_reopen_an_issue_outside_their_ward(
+    async_client, async_session, async_hierarchy, people
+):
+    """Any admin, a ward admin included, could reopen any issue in the state."""
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward_id=async_hierarchy["other_ward"].id,
+        status="resolved",
+        resolved_at=now_utc(),
+    )
+
+    response = await async_client.post(
+        f"/issues/{issue.id}/reopen", headers=auth_header(people["ward_admin"])
+    )
+
+    assert response.status_code == 403
+
+
+async def test_reopen_refuses_workers_and_unresolved_issues(async_client, async_session, people):
+    open_issue = await make_async_issue(async_session, people["citizen"], status="open")
+
+    by_worker = await async_client.post(
+        f"/issues/{open_issue.id}/reopen", headers=auth_header(people["worker"])
+    )
+    not_resolved = await async_client.post(
+        f"/issues/{open_issue.id}/reopen", headers=auth_header(people["citizen"])
+    )
+
+    assert by_worker.status_code == 403
+    assert not_resolved.status_code == 400

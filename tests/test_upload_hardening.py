@@ -8,15 +8,11 @@ The request-size middleware only read the Content-Length header, so a chunked
 upload without one was read into memory whatever its size.
 """
 
-import uuid
-
 import pytest
 
 from app.core.exceptions import ValidationError
 from app.main import RequestSizeLimitMiddleware
-from app.models.issue import Issue
 from app.services.storage import detect_image_type, upload_image_or_raise
-from tests.conftest import auth_header
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
@@ -39,29 +35,6 @@ def test_detect_image_type_reads_the_file_signature(file_bytes, expected):
 def test_upload_rejects_bytes_that_are_not_an_image():
     with pytest.raises(ValidationError):
         upload_image_or_raise(b"<html>not a photo</html>", "photo.jpg")
-
-
-def test_issue_photo_upload_returns_422_for_a_disguised_file(client, db, hierarchy, citizen):
-    issue = Issue(
-        id=uuid.uuid4(),
-        reporter_id=citizen.id,
-        issue_type="pothole",
-        description="x",
-        latitude=22.3,
-        longitude=71.2,
-        status="open",
-        ward_id=hierarchy["ward"].id,
-    )
-    db.add(issue)
-    db.flush()
-
-    response = client.post(
-        f"/issues/{issue.id}/photos",
-        files={"photos": ("photo.jpg", b"<html>not a photo</html>", "image/jpeg")},
-        headers=auth_header(citizen),
-    )
-
-    assert response.status_code == 422
 
 
 @pytest.mark.asyncio
