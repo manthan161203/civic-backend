@@ -11,7 +11,7 @@ and a hierarchy of admins (state, district, taluka, ward) manages both. Clients 
 admin console and the Expo mobile app in `civic-frontend`.
 
 Stack: Python 3.13, FastAPI, SQLAlchemy 2 (sync today, moving to async), Alembic, PostgreSQL 16,
-slowapi, Sentry, Groq + Gemini through LangChain. Dependencies are managed with uv: names only in
+Redis (rate limits and a short read cache, `app/integrations/cache`), slowapi, Sentry, Groq + Gemini through LangChain. Dependencies are managed with uv: names only in
 `pyproject.toml`, exact versions in `uv.lock`, never `pip install`.
 
 Two processes run the same code: `api` serves HTTP with `RUN_BACKGROUND_JOBS=false`, and `jobs`

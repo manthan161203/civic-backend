@@ -7,13 +7,14 @@ and admins see their jurisdiction (nothing at all if none is assigned).
 
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.cache import WARD_HEALTH_CACHE_SECONDS
 from app.constants.enums import IssuePriority, IssueStatus
 from app.constants.issues import FINISHED_ISSUE_STATUSES
 from app.constants.sla import AT_RISK_HOURS, sla_hours_for
@@ -34,7 +35,8 @@ from app.schemas.issue_schemas import (
     WardHealthResponse,
 )
 from app.services.issue_access_service import ensure_worker_may_read
-from app.services.ward_health_service import calculate_ward_health, find_ward_stats
+from app.integrations.cache.redis_client import get_or_compute
+from app.services.ward_health_service import WardStats, calculate_ward_health, find_ward_stats
 from app.utils.geo_math import bounding_box, haversine_km
 
 SECONDS_PER_HOUR = 3600
@@ -219,7 +221,17 @@ async def get_issue_timeline(
 async def get_ward_health(
     session: AsyncSession, ward_name: str, *, days: int
 ) -> WardHealthResponse:
-    stats = await find_ward_stats(session, ward_name, days=days)
+    """The ward's health score. The stats behind it are cached for a minute in Redis: every
+    citizen's home screen asks for them, and they change slowly."""
+
+    async def compute_stats() -> dict:
+        return asdict(await find_ward_stats(session, ward_name, days=days))
+
+    stats = WardStats(
+        **await get_or_compute(
+            f"ward-health:{ward_name}:{days}", WARD_HEALTH_CACHE_SECONDS, compute_stats
+        )
+    )
     health = calculate_ward_health(stats)
     return WardHealthResponse(
         ward=ward_name,

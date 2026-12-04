@@ -220,7 +220,9 @@ Each PR contains:
         with the Gemini client (B13's open transaction was closed in the issue write races PR)
   - [x] announcement fan-out without the 500 cap, each recipient told once even after a retry,
         areas matched through the ward; escalation alerts inside the issue's area (B9, B10)
-  - [ ] Redis rate limits and cache, keyed by user (B24; was in P5)
+  - [x] Redis rate limits and cache, keyed by user (B24; was in P5): a signed-in request counts
+        against its user, an anonymous one against its address; ward health and the public
+        leaderboard are cached for 60 s
   - [ ] `Idempotency-Key` on `/api/v1` writes (B26)
   - [ ] indexes and bounded lists, unique keys for districts, talukas and wards (B14)
 - [ ] Gemini only (this replaces the old "chat and AI" item):
@@ -261,7 +263,7 @@ Each PR contains:
 
 ## P5. Hardening
 
-- [ ] Redis-backed rate limiting, with `FORWARDED_ALLOW_IPS` documented. Moved into P4 ("Many
+- [x] Redis-backed rate limiting, with `FORWARDED_ALLOW_IPS` documented. Done in P4 ("Many
       concurrent users").
 - [ ] Refresh-token reuse detection, with a short grace for two refreshes at the same moment.
 - [ ] Replace `python-jose` and `passlib` with `pyjwt` and `argon2-cffi`.

@@ -122,6 +122,8 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `STORAGE_BACKEND` | `local` (writes to `uploads/`) or `cloudinary` |
 | `GROQ_API_KEY`, `GEMINI_API_KEY` | Only the AI features need them |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
+| `REDIS_URL` | Shared rate limits for every API worker and a 60 s read cache; optional locally (one bucket per process, no cache) |
+| `FORWARDED_ALLOW_IPS` | Behind a proxy, the proxy's address, so rate limits see the real client |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_*_TIMEOUT_MS` | Pool size per engine and database timeouts; see "Database connections and timeouts" |
 
 Never expose a server running `GOOGLE_AUTH_BACKEND=console` (it accepts any Google token) or
@@ -135,6 +137,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #29 | `feat/redis-limits-cache` | Rate limits in Redis, shared by every worker and keyed by user; ward health and the public leaderboard cached for 60 s |
 | #28 | `fix/fanout-and-escalation-scope` | Announcements reach every citizen in their area once, even after a retry; escalations alert only the issue's own area |
 | #27 | `feat/outbox` | Push notifications and status SMS are queued in an outbox and delivered by the jobs process, never inside a request |
 | #26 | `chore/no-deprecated-code` | Deprecated Pydantic and SQLAlchemy APIs replaced; a deprecation raised from our code now fails the tests |

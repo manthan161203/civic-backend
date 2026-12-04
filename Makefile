@@ -56,8 +56,8 @@ typecheck: ## Type-check app/ with mypy (legacy modules are listed in pyproject.
 db-up: ## Start the dev Postgres on 127.0.0.1:5434
 	docker compose up -d --wait db
 
-test-db: ## Start the throwaway test Postgres on 127.0.0.1:5435 (in memory, wiped on stop)
-	docker compose --profile test up -d --wait testdb
+test-db: ## Start the throwaway test Postgres (127.0.0.1:5435) and Redis (6384), in memory
+	docker compose --profile test up -d --wait testdb testredis
 
 test: $(TEST_DB_TARGET) ## All tests with coverage, against the throwaway test Postgres
 	$(LOW_PRIORITY) $(RUN) pytest --cov --cov-report=term-missing:skip-covered --cov-report=xml

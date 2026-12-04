@@ -113,6 +113,8 @@ class Settings(BaseSettings):
         DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: Postgres ends a session left idle inside an open
                                     transaction, which would otherwise hold its locks.
         DB_CONNECT_TIMEOUT_SECONDS: How long opening a new database connection may take.
+        REDIS_URL:                  Redis for shared rate limits and the read cache (optional
+                                    in development; one bucket per process without it).
         SECRET_KEY:                 Secret key for JWT signing (keep this private).
         ALGORITHM:                  JWT signing algorithm (default: ``HS256``).
         ACCESS_TOKEN_EXPIRE_MINUTES: Access token lifetime in minutes.
@@ -170,6 +172,9 @@ class Settings(BaseSettings):
     DB_LOCK_TIMEOUT_MS: int = 5_000
     DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = 30_000
     DB_CONNECT_TIMEOUT_SECONDS: int = 10
+    # Shared rate-limit counters and the read cache. Without it both live per process: N API
+    # workers then allow N times each rate limit, and nothing is cached.
+    REDIS_URL: Optional[str] = None
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60

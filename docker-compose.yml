@@ -20,6 +20,8 @@ x-api-envfile: &api-envfile
 # `environment:` override anything with the same key in `env_file:`.
 x-api-env: &api-env
   DATABASE_URL: postgresql://${POSTGRES_USER:-civic}:${POSTGRES_PASSWORD:-civic}@db:5432/${POSTGRES_DB:-civic}
+  # Shared rate-limit counters for every API worker, and the read cache.
+  REDIS_URL: redis://redis:6379/0
   PYTHONUNBUFFERED: "1"
   PYTHONDONTWRITEBYTECODE: "1"
   # In a container, stdout is the log — the json-file driver above captures and
@@ -68,6 +70,22 @@ services:
     # the same host, so that can be the database.
     mem_limit: 1g
     cpus: 1.0
+
+  # ── Redis: rate limits and the read cache ───────────────────────────────────
+  # Nothing in it needs to survive a restart (counters and cached reads), so no
+  # persistence and no volume. Not published: only the api and jobs containers use it.
+  redis:
+    image: redis:8.12-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+    logging: *default-logging
+    mem_limit: 192m
+    cpus: 0.5
 
   # ── One-shot migrations ────────────────────────────────────────────────────
   # Needs SECRET_KEY as well as DATABASE_URL: alembic/env.py imports
@@ -122,6 +140,8 @@ services:
     # Requests in flight get 20 s to finish after SIGTERM (uvicorn), inside compose's 30 s.
     stop_grace_period: 30s
     depends_on:
+      redis:
+        condition: service_healthy
       db:
         condition: service_healthy
       migrate:
@@ -157,6 +177,8 @@ services:
     # A cycle in progress finishes before the process exits.
     stop_grace_period: 120s
     depends_on:
+      redis:
+        condition: service_healthy
       db:
         condition: service_healthy
       migrate:
@@ -218,6 +240,19 @@ services:
   # The schema comes from Base.metadata.create_all in tests/conftest.py rather
   # than from alembic, so a broken migration chain cannot block the tests that
   # would tell you what broke.
+  testredis:
+    image: redis:8.12-alpine
+    profiles: ["test"]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    # 6384: 6379 and 6380 are often taken on a developer machine.
+    ports:
+      - "127.0.0.1:${TEST_REDIS_PORT:-6384}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   testdb:
     image: postgres:16-bookworm
     profiles: ["test"]
