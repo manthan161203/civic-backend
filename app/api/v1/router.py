@@ -7,15 +7,21 @@ Domains move here one pull request at a time (roadmap P4).
 
 from fastapi import APIRouter
 
+from app.api.v1.routes.admin import custom_issue_type_routes as admin_custom_issue_type_routes
+from app.api.v1.routes.admin import dispute_routes as admin_dispute_routes
+from app.api.v1.routes.admin import survey_routes as admin_survey_routes
 from app.api.v1.routes import (
     ai_routes,
     auth_routes,
     chat_routes,
+    custom_issue_type_routes,
+    dispute_routes,
     issue_comment_routes,
     issue_feedback_routes,
     issue_routes,
     location_routes,
     profile_routes,
+    survey_routes,
 )
 
 from app.schemas.api_response_schemas import ApiResponse
@@ -45,3 +51,9 @@ api_v1_router.include_router(issue_comment_routes.router)
 api_v1_router.include_router(issue_feedback_routes.router)
 api_v1_router.include_router(chat_routes.router)
 api_v1_router.include_router(ai_routes.router)
+api_v1_router.include_router(dispute_routes.router)
+api_v1_router.include_router(survey_routes.router)
+api_v1_router.include_router(custom_issue_type_routes.router)
+api_v1_router.include_router(admin_dispute_routes.router)
+api_v1_router.include_router(admin_survey_routes.router)
+api_v1_router.include_router(admin_custom_issue_type_routes.router)

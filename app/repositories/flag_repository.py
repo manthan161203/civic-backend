@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
 from app.constants.enums import FlagReason, FlagStatus
-from app.models.issue_flag import IssueFlag
+from app.models.issue_flag_model import IssueFlag
 from app.repositories.base_repository import BaseRepository
 
 

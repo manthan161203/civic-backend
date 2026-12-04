@@ -15,9 +15,9 @@ import pytest
 from sqlalchemy import delete, func, select
 
 from app.constants.enums import UserRole
-from app.models.issue_bookmark import IssueBookmark
-from app.models.issue_comment import IssueComment
-from app.models.issue_flag import IssueFlag
+from app.models.issue_bookmark_model import IssueBookmark
+from app.models.issue_comment_model import IssueComment
+from app.models.issue_flag_model import IssueFlag
 from app.models.issue_model import Issue
 from app.models.user_model import User
 from app.services import bookmark_service, vote_service

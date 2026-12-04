@@ -17,8 +17,8 @@ from sqlalchemy.orm import selectinload
 from app.constants.issues import OPEN_ISSUE_STATUSES
 from app.constants.enums import IssueStatus
 from app.models.issue_model import Issue
-from app.models.issue_comment import IssueComment
-from app.models.issue_vote import IssueVote
+from app.models.issue_comment_model import IssueComment
+from app.models.issue_vote_model import IssueVote
 from app.models.user_model import User
 from app.repositories.base_repository import BaseRepository
 from app.services.issue_access_service import (

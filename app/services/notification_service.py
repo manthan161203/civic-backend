@@ -698,7 +698,7 @@ def notify_bookmarkers(db: Session, issue, new_status: str) -> int:
         Number of notifications sent.
     """
     try:
-        from app.models.issue_bookmark import IssueBookmark
+        from app.models.issue_bookmark_model import IssueBookmark
         from app.models.user_model import User
 
         bookmarks = db.query(IssueBookmark).filter(IssueBookmark.issue_id == issue.id).all()

@@ -52,7 +52,7 @@ from app.models.announcement import Announcement
 from app.models.geofence import Geofence
 from app.models.geofence_alert import GeofenceAlert
 from app.models.issue_model import Issue
-from app.models.issue_flag import IssueFlag
+from app.models.issue_flag_model import IssueFlag
 from app.models.location_model import Taluka, Ward
 from app.models.user_model import User
 from app.core.config import settings

@@ -12,9 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import IssueStatus
 from app.models.issue_model import Issue
-from app.models.issue_comment import IssueComment
-from app.models.issue_flag import IssueFlag
-from app.models.issue_vote import IssueVote
+from app.models.issue_comment_model import IssueComment
+from app.models.issue_flag_model import IssueFlag
+from app.models.issue_vote_model import IssueVote
 from app.models.notification import Notification
 from app.models.reward import RewardTransaction, UserBadge
 from app.models.ward_subscription import WardSubscription
