@@ -225,7 +225,14 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""  # chat replies + the scoped data-lookup agent
     GEMINI_API_KEY: str = ""  # photo classification + resolution verification
     GROQ_MODEL: str = "openai/gpt-oss-120b"
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    # One model per kind of task. gemini-2.5-flash, the old single default, was shut down on
+    # 2026-12-01; Google now silently routes it to gemini-3.5-flash-lite.
+    GEMINI_FAST_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_SMART_MODEL: str = "gemini-4-hydrogen"
+    GEMINI_TRANSCRIBE_MODEL: str = "gemini-3.5-transcribe"
+    GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
+    # Model calls stop for the rest of the month once this much has been spent.
+    AI_MONTHLY_BUDGET_USD: float = 50.0
     # Ceilings on every outbound model call. Without a timeout a hung provider
     # holds a worker thread until the client gives up; without a token cap a
     # single reply can run up an unbounded bill.

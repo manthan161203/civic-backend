@@ -1,6 +1,7 @@
 from app.models.admin_message import AdminMessage
 from app.models.admin_override import AdminOverride
 from app.models.admin_override_log import AdminOverrideLog
+from app.models.ai_usage_event_model import AiUsageEvent
 from app.models.announcement import Announcement
 from app.models.custom_issue_type import CustomIssueType
 from app.models.dispute import Dispute
@@ -31,6 +32,7 @@ __all__ = [
     "OTP",
     "OutboxMessage",
     "IdempotencyKey",
+    "AiUsageEvent",
     "RefreshToken",
     "District",
     "Taluka",

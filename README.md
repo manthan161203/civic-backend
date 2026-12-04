@@ -10,7 +10,7 @@ taluka, ward) manages both. The clients are the Next.js admin console and the Ex
 | Language and framework | Python 3.13, FastAPI |
 | Database | PostgreSQL 16, SQLAlchemy 2 (sync today, async for `/api/v1`), Alembic |
 | Dependencies | uv: names in `pyproject.toml`, exact versions in `uv.lock` |
-| AI | Groq (chat agent) and Gemini (photo classification and verification) through LangChain |
+| AI | Gemini (photo classification and verification) through one client with a monthly budget; Groq through LangChain for the chat agent until it moves to Gemini |
 | Integrations | MSG91 SMS, SMTP email, Firebase push, Surepass/IDfy Aadhaar, Google sign-in, Cloudinary or local photo storage, OpenStreetMap geocoding |
 | Monitoring | Sentry, structured logs with a request id on every line |
 
@@ -124,6 +124,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND` | `console` locally, the real provider in production |
 | `STORAGE_BACKEND` | `local` (writes to `uploads/`) or `cloudinary` |
 | `GROQ_API_KEY`, `GEMINI_API_KEY` | Only the AI features need them |
+| `GEMINI_*_MODEL`, `AI_MONTHLY_BUDGET_USD` | Which Gemini model each task uses, and the monthly spending cap (calls stop when it is reached) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `REDIS_URL` | Shared rate limits for every API worker and a 60 s read cache; optional locally (one bucket per process, no cache) |
 | `FORWARDED_ALLOW_IPS` | Behind a proxy, the proxy's address, so rate limits see the real client |
@@ -140,6 +141,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #32 | `refactor/gemini-client` | One Gemini client (async, retries, structured output, monthly budget, cost ledger); photo AI moved off the shut-down `gemini-2.5-flash` |
 | #31 | `perf/indexes-and-bounds` | Indexes for the hot reads and trigram search; nearby returns the 200 closest; SLA lists capped; unique place keys |
 | #30 | `feat/idempotency-keys` | `Idempotency-Key` honoured on `/api/v1` writes: a retried request gets the first response instead of running twice |
 | #29 | `feat/redis-limits-cache` | Rate limits in Redis, shared by every worker and keyed by user; ward health and the public leaderboard cached for 60 s |

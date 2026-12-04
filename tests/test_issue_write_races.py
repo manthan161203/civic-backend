@@ -197,7 +197,7 @@ async def test_parallel_photo_uploads_keep_every_photo(committing_session_factor
     async def no_classification(*args, **kwargs):
         return {}
 
-    monkeypatch.setattr("app.services.ai_service.classify_issue", no_classification)
+    monkeypatch.setattr("app.services.issue_ai_service.classify_issue", no_classification)
     requests_that_read = 0
     both_have_read = asyncio.Event()
     find_live = IssueRepository.find_live

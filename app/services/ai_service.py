@@ -4,14 +4,13 @@ Provides AI-powered features for civic issue management:
 
 - **Chat Assistant**: Groq for the multilingual chatbot (English, Hindi, Gujarati).
 - **Data lookup agent**: Groq with the scoped tools in :mod:`app.services.ai_tools`.
-- **Issue Classification**: Gemini Vision for analyzing before-photos.
-- **Resolution Verification**: Gemini Vision for after-photos.
 - **Duplicate Detection**: Finds similar issues within 50m in the last 48 hours.
 
 All AI features degrade gracefully — if API keys are not set or the provider
 fails, empty/default results are returned and the system continues to function.
 
-Providers are configured by ``GROQ_MODEL`` / ``GEMINI_MODEL``, and every outbound
+Photo classification and verification moved to :mod:`app.services.issue_ai_service`
+(Gemini). The provider here is configured by ``GROQ_MODEL``, and every outbound
 call is bounded by ``AI_REQUEST_TIMEOUT_SECONDS`` and ``AI_MAX_TOKENS``.
 
 Note on the agent
@@ -25,52 +24,15 @@ queries under the caller's own scope — see :mod:`app.services.ai_tools`.
 import json
 from typing import Optional
 
-from google import genai
-from google.genai import types
 from langchain_groq import ChatGroq
 from langchain.agents import create_agent
-from starlette.concurrency import run_in_threadpool
 
 from app.core.config import settings
 from app.core.logger import get_logger
-from app.core.prompts import CHATBOT_SYSTEM_PROMPT, CLASSIFY_ISSUE_PROMPT, VERIFY_RESOLUTION_PROMPT
+from app.integrations.ai.prompts import CHATBOT_SYSTEM_PROMPT
 from app.services.ai_tools import build_tools
 
 logger = get_logger("ai")
-
-_client: Optional[genai.Client] = None
-
-_EMPTY_CLASSIFICATION = {
-    "issue_type": None,
-    "severity": None,
-    "confidence": None,
-    "tags": [],
-    "suggested_description": None,
-}
-_EMPTY_VERIFICATION = {
-    "is_resolved": None,
-    "confidence": None,
-    "resolution_quality": None,
-    "notes": None,
-}
-
-
-def _get_client() -> Optional[genai.Client]:
-    """Get or initialize the Gemini API client (singleton).
-
-    Returns:
-        genai.Client if GEMINI_API_KEY is configured, None otherwise.
-    """
-    global _client
-    if _client is None and settings.GEMINI_API_KEY:
-        try:
-            _client = genai.Client(api_key=settings.GEMINI_API_KEY)
-            logger.info("Gemini API client initialized")
-        except Exception as e:
-            logger.error(f"Failed to initialize Gemini client: {e}", exc_info=True)
-            return None
-    return _client
-
 
 # ============================================================================
 # Scoped data-lookup agent
@@ -160,123 +122,6 @@ Rules:
         return ""
 
 
-def _extract_json(text: str) -> dict:
-    """Parse JSON from Gemini output, handling markdown code fences.
-
-    Gemini often wraps JSON in ```json ... ``` fences despite being told not to.
-    This function strips those fences before parsing.
-
-    Args:
-        text: Raw text output from Gemini.
-
-    Returns:
-        Parsed dictionary.
-
-    Raises:
-        json.JSONDecodeError: If the text cannot be parsed as JSON.
-    """
-    text = text.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        inner = [ln for ln in lines[1:] if ln.strip() != "```"]
-        text = "\n".join(inner).strip()
-    return json.loads(text)
-
-
-def _run_gemini(image_bytes: bytes, mime_type: str, prompt: str) -> Optional[dict]:
-    """Send image bytes + prompt to Gemini and return the parsed JSON response.
-
-    Args:
-        image_bytes: Raw image bytes.
-        mime_type:   MIME type of the image (e.g. ``"image/jpeg"``).
-        prompt:      Text prompt to send alongside the image.
-
-    Returns:
-        Parsed dict from Gemini's JSON response, or None on any failure.
-    """
-    client = _get_client()
-    if not client:
-        logger.warning("GEMINI_API_KEY not set — skipping AI analysis")
-        return None
-
-    if not mime_type.startswith("image/"):
-        mime_type = "image/jpeg"
-
-    raw_text = ""
-    try:
-        response = client.models.generate_content(
-            model=settings.GEMINI_MODEL,
-            contents=[
-                types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
-                prompt,
-            ],
-        )
-        raw_text = response.text
-        return _extract_json(raw_text)
-    except json.JSONDecodeError as e:
-        logger.error(f"Gemini returned non-JSON response: {e} | raw: {raw_text[:300]}")
-        return None
-    except Exception as e:
-        logger.error(f"Gemini API request failed: {e}", exc_info=True)
-        return None
-
-
-async def classify_issue(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
-    """Classify a civic issue from a before-photo using Gemini Vision.
-
-    Analyzes the photo to determine the issue type, severity, confidence score,
-    and suggests a description.
-
-    Args:
-        image_bytes: Raw image bytes of the before-photo.
-        mime_type:   MIME type (default: ``"image/jpeg"``).
-
-    Returns:
-        Dict with keys: ``issue_type``, ``severity``, ``confidence``, ``tags``,
-        ``suggested_description``. Returns empty defaults if AI is unavailable.
-    """
-    # run_in_threadpool: _run_gemini is a synchronous network call that can take
-    # several seconds. Awaiting it directly from an `async def` blocks the event
-    # loop for its whole duration, stalling *every* concurrent request in the
-    # worker — not just this one. FastAPI runs plain `def` handlers in a thread
-    # pool automatically; `async def` ones it does not, so the blocking work has
-    # to be handed off explicitly.
-    result = await run_in_threadpool(_run_gemini, image_bytes, mime_type, CLASSIFY_ISSUE_PROMPT)
-    if not result:
-        logger.warning("Issue classification returned empty — AI unavailable or failed")
-        return _EMPTY_CLASSIFICATION
-    logger.info(
-        f"Issue classified: type={result.get('issue_type')} severity={result.get('severity')} confidence={result.get('confidence')}"
-    )
-    return result
-
-
-async def verify_resolution(image_bytes: bytes, mime_type: str = "image/jpeg") -> dict:
-    """Verify whether an after-photo shows a properly resolved issue.
-
-    Analyzes the after-photo to determine if the issue was resolved,
-    the quality of the resolution, and any notes.
-
-    Args:
-        image_bytes: Raw image bytes of the after-photo.
-        mime_type:   MIME type (default: ``"image/jpeg"``).
-
-    Returns:
-        Dict with keys: ``is_resolved``, ``confidence``, ``resolution_quality``
-        (``"good"``/``"partial"``/``"poor"``), ``notes``.
-        Returns empty defaults if AI is unavailable.
-    """
-    # See the note in classify_issue — this is a multi-second blocking call.
-    result = await run_in_threadpool(_run_gemini, image_bytes, mime_type, VERIFY_RESOLUTION_PROMPT)
-    if not result:
-        logger.warning("Resolution verification returned empty — AI unavailable or failed")
-        return _EMPTY_VERIFICATION
-    logger.info(
-        f"Resolution verified: resolved={result.get('is_resolved')} quality={result.get('resolution_quality')}"
-    )
-    return result
-
-
 def build_dynamic_context(user_message: str, current_user, db, base_context: str = "") -> str:
     """Enrich the chat context with real data, via the scoped tool agent.
 
@@ -293,10 +138,7 @@ def build_dynamic_context(user_message: str, current_user, db, base_context: str
     context = base_context
 
     try:
-        # Gated on GROQ_API_KEY — the key the agent actually uses. This checked
-        # `_get_client()`, the *Gemini* client, so configuring only Groq (the
-        # documented key for chat and the agent) silently disabled the whole
-        # feature and logged one warning per request.
+        # Gated on GROQ_API_KEY, the key the agent actually uses.
         if not settings.GROQ_API_KEY:
             logger.warning("Cannot build dynamic context — GROQ_API_KEY not set")
             return context

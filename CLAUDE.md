@@ -110,8 +110,13 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   (`SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND`).
 - **Storage:** `STORAGE_BACKEND=local` writes to `uploads/` and serves it at `/uploads`;
   `cloudinary` is the alternative.
-- **AI:** typed, scope-checked ORM tools in `app/services/ai_tools.py`; Groq runs the agent,
-  Gemini classifies and verifies photos. There is no raw SQL tool.
+- **AI:** typed, scope-checked ORM tools in `app/services/ai_tools.py`; Groq runs the agent (until
+  the chat moves to Gemini). Every Gemini call goes through `app/integrations/ai/gemini_client.py`
+  (`generate_structured`: async, timeout, retries on 429/5xx, Pydantic structured output, monthly
+  budget, token and cost ledger in `ai_usage_events`); prompts live in
+  `app/integrations/ai/prompts.py`; photo classification and verification in
+  `app/services/issue_ai_service.py`. User text goes through `redact_personal_numbers`
+  (`app/utils/pii_redaction.py`) before any model sees it. There is no raw SQL tool.
 
 ## 5. Target architecture (new code goes here)
 

@@ -1,5 +1,5 @@
 """
-All Gemini AI prompts in one place.
+Every prompt sent to an AI model, in one place.
 Edit here to tune AI behaviour without touching service logic.
 """
 
