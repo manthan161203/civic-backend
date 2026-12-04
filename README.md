@@ -135,6 +135,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #28 | `fix/fanout-and-escalation-scope` | Announcements reach every citizen in their area once, even after a retry; escalations alert only the issue's own area |
 | #27 | `feat/outbox` | Push notifications and status SMS are queued in an outbox and delivered by the jobs process, never inside a request |
 | #26 | `chore/no-deprecated-code` | Deprecated Pydantic and SQLAlchemy APIs replaced; a deprecation raised from our code now fails the tests |
 | #25 | `feat/db-timeouts-pools-shutdown` | Statement, lock and idle-transaction timeouts (503/409 instead of 500); graceful shutdown; jobs run at start and no longer leak their lock |
