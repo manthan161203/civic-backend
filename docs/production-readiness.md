@@ -146,7 +146,8 @@ Each PR contains:
 - [ ] Remove the sync engine and `psycopg2`.
 - [ ] Raise the coverage floor.
 - [ ] Rewrite the stale docs:
-  - README: endpoint counts and the `DEV_MODE` section
+  - ~~README: endpoint counts and the `DEV_MODE` section~~ done early (`docs/readme`); every
+    branch now keeps the README current (CLAUDE.md rule 10)
   - `docs/OVERVIEW.md` and `docs/QUICK_REFERENCE.md`
   - `docs/POSTMAN_SETUP.md`, which points at a collection that does not exist
   - `docs/SECURITY.md`, which describes the frontends
