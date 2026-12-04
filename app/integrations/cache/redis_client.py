@@ -101,3 +101,16 @@ async def delete_cached(name: str) -> None:
     client = _get_async_client()
     if client is not None:
         await client.delete(KEY_PREFIX + name)
+
+
+async def try_acquire_slot(name: str, hold_ms: int) -> Optional[bool]:
+    """Claim ``name`` for ``hold_ms`` across every process: True if claimed, False if someone
+    holds it, None without Redis (the caller falls back to a per-process limit)."""
+    client = _get_async_client()
+    if client is None:
+        return None
+    try:
+        return bool(await client.set(KEY_PREFIX + "slot:" + name, "1", nx=True, px=hold_ms))
+    except redis.RedisError as error:
+        logger.warning("Slot claim failed for %s: %s", name, error)
+        return None

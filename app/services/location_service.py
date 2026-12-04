@@ -21,7 +21,7 @@ from app.core.exceptions import (
     ValidationError,
 )
 from app.core.logger import get_logger
-from app.integrations.geocoding.nominatim_client import Coordinates, geocode_place
+from app.integrations.geocoding.places import Place
 from app.models.location_model import District, Taluka, Ward
 from app.models.user_model import User
 from app.repositories.location_repository import (
@@ -29,6 +29,7 @@ from app.repositories.location_repository import (
     TalukaRepository,
     WardRepository,
 )
+from app.services.geocoding_service import geocode_place
 from app.schemas.location_schemas import (
     DistrictCreateRequest,
     DistrictTreeResponse,
@@ -218,13 +219,13 @@ def _has_centroid(location: District | Taluka | Ward) -> bool:
     return location.centroid_lat is not None and location.centroid_lon is not None
 
 
-def _apply_centroid(location: District | Taluka | Ward, coordinates: Optional[Coordinates]) -> None:
+def _apply_centroid(location: District | Taluka | Ward, coordinates: Optional[Place]) -> None:
     if coordinates is not None:
         location.centroid_lat = coordinates.latitude
         location.centroid_lon = coordinates.longitude
 
 
-async def _geocode_ward(session: AsyncSession, ward: Ward) -> Optional[Coordinates]:
+async def _geocode_ward(session: AsyncSession, ward: Ward) -> Optional[Place]:
     taluka = await get_taluka(session, ward.taluka_id)
     district = await get_district(session, taluka.district_id)
     return await geocode_outside_transaction(
@@ -232,7 +233,7 @@ async def _geocode_ward(session: AsyncSession, ward: Ward) -> Optional[Coordinat
     )
 
 
-async def geocode_outside_transaction(session: AsyncSession, place: str) -> Optional[Coordinates]:
+async def geocode_outside_transaction(session: AsyncSession, place: str) -> Optional[Place]:
     """Geocode ``place`` with no database transaction open.
 
     Nominatim can take seconds, and the request's read transaction would hold a pooled

@@ -244,8 +244,11 @@ Each PR contains:
         `/issues/transcribe` is an adapter), the format read from the audio bytes (WAV, MP3, M4A,
         AAC, OGG, FLAC, WebM, each checked live), `language` limited to en, hi and gu, 10 per user
         per day. The Whisper call and `OPENAI_API_KEY` are gone
-- [ ] geocoding endpoint `/api/v1/locations/geocode` behind `GEOCODING_BACKEND`, cached, 1 rps
-      for Nominatim (B27)
+- [x] geocoding endpoints `/api/v1/locations/geocode` and `/reverse-geocode` (signed in, 30 a
+      minute) behind `GEOCODING_BACKEND` (nominatim, console), cached 30 days on the normalised
+      query, one Nominatim call a second across every worker (a Redis slot, or a per-process
+      lock without Redis; 503 after 5 s), failures never cached; the centroid lookup uses the
+      same path (B27, backend half)
 - [ ] issue comments and feedback, in two PRs:
   - [ ] comments, votes, flags, bookmarks; `user_bookmarked` on issues (B15, B16, B17, B22);
         any citizen who can read an issue reads and posts public comments

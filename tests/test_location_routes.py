@@ -6,7 +6,7 @@ import pytest
 import pytest_asyncio
 
 from app.constants.enums import UserRole
-from app.integrations.geocoding.nominatim_client import Coordinates
+from app.integrations.geocoding.places import Place
 from app.models.location_model import District, Taluka, Ward
 from app.services import location_service
 from tests.conftest import auth_header
@@ -22,10 +22,10 @@ def geocoder(monkeypatch):
     """Replaces Nominatim; records each query and answers with ``result``."""
 
     class FakeGeocoder:
-        result: Coordinates | None = Coordinates(latitude=22.3, longitude=70.8)
+        result: Place | None = Place(display_name="Test place", latitude=22.3, longitude=70.8)
         queries: list[str] = []
 
-        async def __call__(self, place_query: str) -> Coordinates | None:
+        async def __call__(self, place_query: str) -> Place | None:
             self.queries.append(place_query)
             return self.result
 

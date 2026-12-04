@@ -128,6 +128,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day, shared by `/api/v1/chat` and `/chat` (default 30) |
 | `AI_TRANSCRIPTIONS_PER_USER_PER_DAY` | Voice notes per signed-in user per day, shared by `/api/v1/ai/transcriptions` and `/issues/transcribe` (default 10) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
+| `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |
 | `REDIS_URL` | Shared rate limits for every API worker and a 60 s read cache; optional locally (one bucket per process, no cache) |
 | `FORWARDED_ALLOW_IPS` | Behind a proxy, the proxy's address, so rate limits see the real client |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_*_TIMEOUT_MS` | Pool size per engine and database timeouts; see "Database connections and timeouts" |
@@ -143,6 +144,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #35 | `feat/v1-geocoding` | `/api/v1/locations/geocode` and `/reverse-geocode`: cached 30 days, one Nominatim call a second across workers, failures never cached |
 | #34 | `feat/v1-transcription-gemini` | `/api/v1/ai/transcriptions` on Gemini (format read from the bytes, en/hi/gu only, 10 a day); Whisper and `OPENAI_API_KEY` removed |
 | #33 | `feat/v1-chat-gemini-agent` | `/api/v1/chat` on Gemini function calling over the scoped lookups (at most 4 rounds); insight summary on Gemini; LangChain, Groq and their settings removed |
 | #32 | `refactor/gemini-client` | One Gemini client (async, retries, structured output, monthly budget, cost ledger); photo AI moved off the shut-down `gemini-2.5-flash` |

@@ -113,3 +113,15 @@ class WardUpdateRequest(BaseModel):
     ward_number: Optional[int] = Field(default=None, ge=1)
     centroid_lat: Optional[float] = _latitude_field()
     centroid_lon: Optional[float] = _longitude_field()
+
+
+class GeocodedPlace(BaseModel):
+    """An address and its coordinates, from the geocoding provider."""
+
+    display_name: str
+    latitude: float
+    longitude: float
+    street: Optional[str] = None
+    locality: Optional[str] = None
+    district: Optional[str] = None
+    state: Optional[str] = None
