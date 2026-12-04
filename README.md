@@ -140,6 +140,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #30 | `feat/idempotency-keys` | `Idempotency-Key` honoured on `/api/v1` writes: a retried request gets the first response instead of running twice |
 | #29 | `feat/redis-limits-cache` | Rate limits in Redis, shared by every worker and keyed by user; ward health and the public leaderboard cached for 60 s |
 | #28 | `fix/fanout-and-escalation-scope` | Announcements reach every citizen in their area once, even after a retry; escalations alert only the issue's own area |
 | #27 | `feat/outbox` | Push notifications and status SMS are queued in an outbox and delivered by the jobs process, never inside a request |
