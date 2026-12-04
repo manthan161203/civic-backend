@@ -22,7 +22,7 @@ def run_escalation_pass(db, now=None) -> int:
         Number of issues escalated.
     """
     from app.models.issue_model import Issue
-    from app.models.location_model import Ward as WardModel
+    from app.models.location_model import Taluka, Ward
     from app.services.notification_service import notify_localized
 
     now = now or now_utc()
@@ -31,6 +31,23 @@ def run_escalation_pass(db, now=None) -> int:
     open_issues = (
         db.query(Issue).filter(Issue.status.in_(["open", "assigned", "in_progress"])).all()
     )
+    if not open_issues:
+        return 0
+
+    # Loaded once per pass, not once per issue. Each level alerts the admins of the
+    # issue's own ward, taluka or district, plus the super admins; it used to alert every
+    # district admin in the state at level 3, and every ward admin when the issue had no
+    # ward at level 1.
+    admins = get_users_with_roles(["ward_admin", "taluka_admin", "district_admin", "admin"], db)
+    super_admins = [admin for admin in admins if admin.role == "admin"]
+    taluka_of_ward = dict(db.query(Ward.id, Ward.taluka_id).all())
+    district_of_taluka = dict(db.query(Taluka.id, Taluka.district_id).all())
+
+    def admins_of(role: str, column: str, area_id) -> list:
+        if area_id is None:
+            return list(super_admins)
+        local = [a for a in admins if a.role == role and getattr(a, column) == area_id]
+        return local + super_admins
 
     for issue in open_issues:
         sla_hours = SLA_HOURS_BY_PRIORITY.get(issue.priority, DEFAULT_SLA_HOURS)
@@ -61,36 +78,17 @@ def run_escalation_pass(db, now=None) -> int:
             hours_overdue=hours_overdue,
         )
 
-        # Level 1 -> ward admins
+        taluka_id = taluka_of_ward.get(issue.ward_id) if issue.ward_id else None
+        district_id = district_of_taluka.get(taluka_id) if taluka_id else None
         if target_level == 1:
             key = "escalation_ward"
-            target_admins = get_users_with_roles(["ward_admin", "admin"], db)
-            if issue.ward_id:
-                # Filter to only ward-specific admins or global admins
-                target_admins = [
-                    a for a in target_admins if a.ward_id == issue.ward_id or a.role == "admin"
-                ]
-
-        # Level 2 -> taluka admins
+            target_admins = admins_of("ward_admin", "ward_id", issue.ward_id)
         elif target_level == 2:
             key = "escalation_taluka"
-            target_admins = []
-            if issue.ward_id:
-                ward_obj = db.query(WardModel).filter(WardModel.id == issue.ward_id).first()
-                if ward_obj and ward_obj.taluka_id:
-                    all_taluka_admins = get_users_with_roles(["taluka_admin", "admin"], db)
-                    target_admins = [
-                        a
-                        for a in all_taluka_admins
-                        if a.taluka_id == ward_obj.taluka_id or a.role == "admin"
-                    ]
-            if not target_admins:
-                target_admins = get_users_with_roles(["taluka_admin", "admin"], db)
-
-        # Level 3 -> district admins + super admins
+            target_admins = admins_of("taluka_admin", "taluka_id", taluka_id)
         else:
             key = "escalation_district"
-            target_admins = get_users_with_roles(["district_admin", "admin"], db)
+            target_admins = admins_of("district_admin", "district_id", district_id)
 
         for admin_user in target_admins:
             notify_localized(

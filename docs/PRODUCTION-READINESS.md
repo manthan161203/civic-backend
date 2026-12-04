@@ -218,7 +218,8 @@ Each PR contains:
   - [x] outbox table drained by the jobs process for push and status SMS (B8). Worker-invitation
         email is already async (aiosmtplib) and stays inline; post-upload AI classification moves
         with the Gemini client (B13's open transaction was closed in the issue write races PR)
-  - [ ] announcement fan-out without the 500 cap, escalation alerts inside the area (B9, B10)
+  - [x] announcement fan-out without the 500 cap, each recipient told once even after a retry,
+        areas matched through the ward; escalation alerts inside the issue's area (B9, B10)
   - [ ] Redis rate limits and cache, keyed by user (B24; was in P5)
   - [ ] `Idempotency-Key` on `/api/v1` writes (B26)
   - [ ] indexes and bounded lists, unique keys for districts, talukas and wards (B14)
