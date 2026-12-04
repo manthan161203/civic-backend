@@ -12,6 +12,7 @@ from typing import Any, Optional
 import httpx
 
 from app.integrations.geocoding.places import GeocodingUnavailableError, Place
+from app.integrations.http_tls import outbound_verify
 
 NOMINATIM_BASE_URL = "https://nominatim.openstreetmap.org"
 # Nominatim's usage policy requires an identifying User-Agent.
@@ -49,7 +50,9 @@ class NominatimGeocoder:
 
 async def _get(path: str, params: dict[str, Any]) -> Any:
     try:
-        async with httpx.AsyncClient(timeout=GEOCODING_TIMEOUT_SECONDS) as http_client:
+        async with httpx.AsyncClient(
+            timeout=GEOCODING_TIMEOUT_SECONDS, verify=outbound_verify()
+        ) as http_client:
             response = await http_client.get(
                 NOMINATIM_BASE_URL + path,
                 params=params,

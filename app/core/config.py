@@ -177,6 +177,12 @@ class Settings(BaseSettings):
     # Where addresses are looked up: "nominatim" (OpenStreetMap, 1 request a second, cached) or
     # "console", which finds nothing and logs, for working offline.
     GEOCODING_BACKEND: Literal["nominatim", "console"] = "nominatim"
+    # Development only: a CA certificate (PEM) to trust as well, for a machine behind a
+    # TLS-inspecting firewall that re-signs outbound HTTPS (a FortiGate did, for
+    # openstreetmap.org). Its certificates lack the key identifiers Python 3.13's strict
+    # checks require, so they are verified against this CA without that strictness.
+    # Production refuses to start with it set.
+    EXTRA_CA_BUNDLE_PATH: Optional[str] = None
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
@@ -491,6 +497,11 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
         )
     if s.POOL_HEALTH_ENDPOINT_ENABLED:
         problems.append("POOL_HEALTH_ENDPOINT_ENABLED must be false in production")
+    if s.EXTRA_CA_BUNDLE_PATH:
+        problems.append(
+            "EXTRA_CA_BUNDLE_PATH must not be set in production — it trusts an extra CA and "
+            "relaxes strict certificate checks for outbound calls"
+        )
     # A production deploy with no error reporting is how a job that threw a
     # TypeError on every cycle went unnoticed for an hour. This was a warning;
     # warnings do not block startup, and nobody reads one line in a boot log.
