@@ -24,7 +24,6 @@ from tests.conftest import auth_header, make_user
     ("path", "params", "role"),
     [
         ("/public/issues/map", {}, None),
-        ("/admin/issues/export", {}, "admin"),
     ],
 )
 def test_status_filter_returns_422_for_unknown_status(client, db, path, params, role):

@@ -1,7 +1,8 @@
 """Side endpoints that read an issue without the scope check the main ones have.
 
 Each of these let a scoped admin (or a worker) reach an issue outside their
-jurisdiction: the chat context (tested in `test_chat_assistant.py`), the squad lookup, the timeline,
+jurisdiction: the chat context (tested in `test_chat_assistant.py`), the squad lookup (in
+`test_admin_issue_operations.py`), the timeline,
 the single-issue read itself (the dispute list is in `test_issue_disputes.py`), and the AI `team_workload` tool, whose issue counts
 were scoped while its worker list covered the whole state. They all go through
 `app/services/issue_access_service.py` now.
@@ -9,12 +10,10 @@ were scoped while its worker list covered the whole state. They all go through
 
 import uuid
 
-import pytest
 
 from app.models.issue_model import Issue
-from app.models.issue_squad import IssueSquad
 from app.services.chat_tool_service import build_tools
-from tests.conftest import auth_header, make_user
+from tests.conftest import make_user
 
 
 def _issue(db, *, ward, reporter, desc="issue", assigned_worker=None, is_deleted=False):
@@ -33,43 +32,6 @@ def _issue(db, *, ward, reporter, desc="issue", assigned_worker=None, is_deleted
     db.add(issue)
     db.flush()
     return issue
-
-
-@pytest.fixture
-def out_of_scope_issue(db, hierarchy, citizen):
-    return _issue(db, ward=hierarchy["other_ward"], reporter=citizen, desc="secret other ward")
-
-
-class TestSquad:
-    def test_squad_returns_404_for_out_of_scope_admin(
-        self, client, db, ward_admin, out_of_scope_issue, worker
-    ):
-        db.add(IssueSquad(issue_id=out_of_scope_issue.id, lead_worker_id=worker.id))
-        db.flush()
-
-        response = client.get(
-            f"/admin/squads/{out_of_scope_issue.id}", headers=auth_header(ward_admin)
-        )
-
-        assert response.status_code == 404
-
-    def test_squad_lists_lead_and_assistants_for_in_scope_admin(
-        self, client, db, hierarchy, citizen, ward_admin, worker, other_worker
-    ):
-        issue = _issue(db, ward=hierarchy["ward"], reporter=citizen, assigned_worker=worker)
-        db.add(
-            IssueSquad(
-                issue_id=issue.id, lead_worker_id=worker.id, assistant_ids=[str(other_worker.id)]
-            )
-        )
-        db.flush()
-
-        response = client.get(f"/admin/squads/{issue.id}", headers=auth_header(ward_admin))
-
-        assert response.status_code == 200
-        body = response.json()
-        assert body["lead_worker"]["id"] == str(worker.id)
-        assert [assistant["id"] for assistant in body["assistants"]] == [str(other_worker.id)]
 
 
 class TestTeamWorkloadTool:

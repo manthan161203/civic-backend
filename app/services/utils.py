@@ -16,13 +16,11 @@ USER/ROLE UTILITIES:
     get_users_by_role: Retrieve all users with specific role (e.g., "admin")
     get_users_with_roles: Retrieve all users with any of multiple roles
     user_has_role: Check if user has any of specified roles
-    apply_active_filter: Add is_active filter to User query
 
 FILTERING UTILITIES:
     apply_search_filter: Add text search filter across multiple fields
     apply_pagination: Apply validated pagination (offset/limit)
     apply_not_deleted_filter: Add is_deleted filter to Issue query
-    apply_active_filter: Add is_active filter to User query
 
 COUNTING/CHECKING UTILITIES:
     count_issues_by_status: Count issues with specific status
@@ -612,28 +610,6 @@ def user_has_role(user: User, roles: List[str]) -> bool:
         ...     return admin_dashboard
     """
     return user.role in roles
-
-
-def apply_active_filter(query: Query, active_only: bool = True) -> Query:
-    """Apply is_active filter to User query.
-
-    Consolidates pattern: `.filter(User.is_active == True)`
-
-    Args:
-        query (Query): SQLAlchemy User query
-        active_only (bool): Whether to filter for active users (default: True)
-
-    Returns:
-        Query: Filtered query
-
-    Example:
-        >>> query = db.query(User).filter(User.role == "worker")
-        >>> query = apply_active_filter(query)
-        >>> workers = query.all()
-    """
-    if active_only:
-        query = query.filter(User.is_active == True)
-    return query
 
 
 def apply_not_deleted_filter(query: Query, not_deleted: bool = True) -> Query:
