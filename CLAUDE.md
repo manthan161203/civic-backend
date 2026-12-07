@@ -174,7 +174,9 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   (`admin_map_service`), squads (`admin_squad_service`), the
   admin CSV export (`issue_export_service`; formula-looking cells are neutralised), the admin auto-assign sweep
   (`auto_assign_waiting_issue` in `issue_command_service`, also used after a reopen), geofences and geofence broadcasts
-  (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), first-run setup
+  (`setup_service`, under an advisory lock), the public leaderboard and map (`public_service`; the leaderboard
+  shares `ward_health_service.list_ward_stats`), health probes (`health_service`, `app/api/health_routes.py`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;

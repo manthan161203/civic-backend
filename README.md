@@ -29,7 +29,7 @@ make run-jobs                # background jobs, in a second terminal
 ```
 
 - API docs (development only): http://127.0.0.1:8000/docs
-- Health: `GET /health/live` and `GET /health/ready`
+- Health: `GET /health/live` and `GET /health/ready` (`app/api/health_routes.py`, outside `/api/v1` and the envelope)
 - Creating the first admin and signing in without SMS: [RUN-LOCALLY.md](RUN-LOCALLY.md)
 - The whole stack in Docker instead: `make docker-up`
 - Backups and restore: [RESTORE.md](RESTORE.md)
@@ -79,7 +79,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day, availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard, badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`, `admin/worker-complaints`, `admin/workers/leaderboard`, `admin/issues`, `admin/me/scope`, `admin/dashboard`, `admin/analytics`, `admin/insights` with the ward digest and SLA risks, `admin/workers` and `admin/issues/{id}/worker-suggestions`, `admin/citizens`, `admin/admins`, `admin/users/{id}`, `admin/overrides`, `admin/messages`, `admin/announcements`, `admin/geofences`, `admin/geofence-alerts`, `admin/flags`, `admin/heatmap`, `admin/sos`). The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day, availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard, badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`, `admin/worker-complaints`, `admin/workers/leaderboard`, `admin/issues`, `admin/me/scope`, `admin/dashboard`, `admin/analytics`, `admin/insights` with the ward digest and SLA risks, `admin/workers` and `admin/issues/{id}/worker-suggestions`, `admin/citizens`, `admin/admins`, `admin/users/{id}`, `admin/overrides`, `admin/messages`, `admin/announcements`, `admin/geofences`, `admin/geofence-alerts`, `admin/flags`, `admin/heatmap`, `admin/sos`, `public` (leaderboard, issue map), `setup`). The full list and order is in
 [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
