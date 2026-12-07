@@ -21,7 +21,7 @@ from app.models.outbox_message_model import OutboxMessage
 from app.models.refresh_token_model import RefreshToken
 from app.models.reward_model import RewardTransaction, UserBadge
 from app.models.satisfaction_survey_model import SatisfactionSurvey
-from app.models.sync_action import SyncedAction
+from app.models.synced_action_model import SyncedAction
 from app.models.user_model import User
 from app.models.ward_subscription_model import WardSubscription
 from app.models.worker_complaint_model import WorkerComplaint
