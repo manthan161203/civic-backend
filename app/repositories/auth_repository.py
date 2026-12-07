@@ -109,6 +109,19 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
             .with_for_update()
         )
 
+    async def find_by_hash(self, token_hash: str) -> Optional[RefreshToken]:
+        """The record for this token in any state: live, rotated, signed out or expired."""
+        return await self.session.scalar(
+            select(RefreshToken).where(RefreshToken.token_hash == token_hash)
+        )
+
+    async def mark_rotated(self, token_hash: str, rotated_at: datetime) -> None:
+        await self.session.execute(
+            update(RefreshToken)
+            .where(RefreshToken.token_hash == token_hash)
+            .values(is_revoked=True, rotated_at=rotated_at)
+        )
+
     async def revoke(self, token_hash: str) -> Optional[uuid.UUID]:
         """Revoke the token; the id of its user, or None when no such token exists."""
         return await self.session.scalar(

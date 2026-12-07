@@ -16,6 +16,8 @@ import string
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
+
+from app.constants.auth import REFRESH_REUSE_GRACE_SECONDS
 from typing import Optional
 
 import jwt
@@ -107,8 +109,25 @@ async def claim_refresh_token(session: AsyncSession, token: str) -> Optional[str
     if await repository.find_valid_for_update(token_hash) is None:
         logger.warning("Refresh token is revoked, expired or unknown")
         return None
-    await repository.revoke(token_hash)
+    await repository.mark_rotated(token_hash, now_utc())
     return user_id
+
+
+async def is_stolen_refresh_token(session: AsyncSession, token: str) -> Optional[uuid.UUID]:
+    """The user whose rotated refresh token came back after the grace period, if this is that.
+
+    A rotated token is only ever presented again by whoever copied it, or by the same
+    client a moment later (two tabs refreshing at once). Signed-out and unknown tokens are
+    not reuse. Never commits.
+    """
+    if read_refresh_token_subject(token) is None:
+        return None
+    record = await RefreshTokenRepository(session).find_by_hash(hash_refresh_token(token))
+    if record is None or record.rotated_at is None:
+        return None
+    if now_utc() - record.rotated_at <= timedelta(seconds=REFRESH_REUSE_GRACE_SECONDS):
+        return None
+    return record.user_id
 
 
 async def revoke_refresh_token(session: AsyncSession, token: str) -> Optional[uuid.UUID]:

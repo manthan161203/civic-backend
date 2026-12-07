@@ -40,6 +40,7 @@ from app.services.otp_service import OtpCooldownError, OtpPurpose, consume_otp, 
 from app.services.token_service import (
     TokenPair,
     claim_refresh_token,
+    is_stolen_refresh_token,
     end_all_sessions,
     issue_token_pair,
     revoke_refresh_token,
@@ -336,6 +337,14 @@ async def refresh_session(session: AsyncSession, refresh_token: str) -> TokenRes
     """Rotate: the presented refresh token is revoked and a new pair issued, atomically."""
     user_id = await claim_refresh_token(session, refresh_token)
     if user_id is None:
+        stolen_from = await is_stolen_refresh_token(session, refresh_token)
+        if stolen_from is not None:
+            # Whoever copied the token and the user now share nothing: every session ends.
+            await end_all_sessions(session, stolen_from)
+            await session.commit()
+            logger.warning(
+                "Refresh token reused after rotation; ended every session of %s", stolen_from
+            )
         raise AuthenticationError("Invalid or expired refresh token")
     user = await UserRepository(session).find_active_by_id(user_id)
     if user is None:
