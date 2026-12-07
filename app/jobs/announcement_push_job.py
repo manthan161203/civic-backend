@@ -35,7 +35,7 @@ def run_announcement_push_pass(db, batch_size: int = 500) -> int:
         Number of announcements dispatched.
     """
     from app.core.deps import user_in_area
-    from app.models.announcement import Announcement
+    from app.models.announcement_model import Announcement
     from app.models.user_model import User
 
     pending = (
@@ -98,7 +98,7 @@ def run_announcement_push_pass(db, batch_size: int = 500) -> int:
 
 def _notify_recipient(db, ann, citizen) -> None:
     """Add one citizen's notification and queue their push; both are skipped if they exist."""
-    from app.models.notification import Notification
+    from app.models.notification_model import Notification
     from app.services.outbox_service import queue_push
 
     recipient_key = f"announcement:{ann.id}:{citizen.id}"

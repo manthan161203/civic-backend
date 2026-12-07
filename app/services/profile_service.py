@@ -86,6 +86,10 @@ async def update_profile(session: AsyncSession, user: User, request: UpdateProfi
     # send it back with every edit.
     if "phone" in changes and changes["phone"] != user.phone:
         raise InvalidRequestError(PHONE_NEEDS_CODE_MESSAGE)
+    if changes.get("fcm_token"):
+        # Two accounts held one phone's token, so the one signed in before kept
+        # getting pushes on the phone the other person now uses (B23).
+        await repository.release_push_token(changes["fcm_token"], keep_user_id=user.id)
     for field_name in FREELY_EDITABLE_FIELDS:
         if field_name in changes:
             setattr(user, field_name, changes[field_name])

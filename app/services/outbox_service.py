@@ -40,6 +40,10 @@ logger = get_logger(__name__)
 LAST_ERROR_MAX_LENGTH = 500
 
 
+class PushTokenGoneError(Exception):
+    """The device token will never work again: the app was removed or the token replaced."""
+
+
 def _queue(
     db: Session,
     kind: OutboxKind,
@@ -131,6 +135,14 @@ def _claim_batch(db: Session, now: datetime, batch_size: int) -> list[OutboxMess
     return list(claimed)
 
 
+def _forget_push_token(db: Session, token: Optional[str]) -> None:
+    """Take a retired device token off every account that holds it."""
+    from app.models.user_model import User
+
+    if token:
+        db.execute(update(User).where(User.fcm_token == token).values(fcm_token=None))
+
+
 def drain_outbox(
     db: Session, *, now: Optional[datetime] = None, batch_size: int = OUTBOX_BATCH_SIZE
 ) -> int:
@@ -142,6 +154,17 @@ def drain_outbox(
         try:
             was_delivered = _deliver(message)
             error = None if was_delivered else "the provider refused or failed the message"
+        except PushTokenGoneError as token_gone:
+            # Retried until the last attempt and the token was never cleared, so every
+            # later push to that account was queued, retried and given up again (B23).
+            _forget_push_token(db, message.payload.get("token"))
+            message.status = OutboxStatus.DEAD
+            message.payload = {}
+            message.attempts = attempts
+            message.last_error = str(token_gone)[:LAST_ERROR_MAX_LENGTH]
+            message.claimed_at = None
+            db.commit()
+            continue
         except Exception as delivery_error:  # A provider SDK may raise anything.
             was_delivered = False
             error = f"{type(delivery_error).__name__}: {delivery_error}"[:LAST_ERROR_MAX_LENGTH]

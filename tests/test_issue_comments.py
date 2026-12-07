@@ -239,7 +239,7 @@ async def test_a_workers_public_comment_saves_a_notification_for_the_reporter(
     which only logged it; the mocked test above could not see that."""
     from sqlalchemy import select
 
-    from app.models.notification import Notification
+    from app.models.notification_model import Notification
 
     reporter = await make_async_user(async_session)
     worker = await make_async_user(async_session, UserRole.WORKER)

@@ -113,8 +113,8 @@ async def claim_refresh_token(session: AsyncSession, token: str) -> Optional[str
     return user_id
 
 
-async def revoke_refresh_token(session: AsyncSession, token: str) -> bool:
-    """Revoke one refresh token (logout). Never commits."""
+async def revoke_refresh_token(session: AsyncSession, token: str) -> Optional[uuid.UUID]:
+    """Revoke one refresh token (logout); the id of its user, if it existed. Never commits."""
     return await RefreshTokenRepository(session).revoke(hash_refresh_token(token))
 
 
@@ -128,6 +128,8 @@ async def end_all_sessions(session: AsyncSession, user_id: uuid.UUID) -> None:
     user = await session.get(User, user_id)
     if user is not None:
         user.tokens_valid_from = now_utc()
+        # No session is left on any device, so no device should get this account's pushes.
+        user.fcm_token = None
 
 
 def revoke_all_user_tokens(user_id: str, db: Session) -> None:
@@ -141,5 +143,7 @@ def revoke_all_user_tokens(user_id: str, db: Session) -> None:
         .where(RefreshToken.user_id == user_id, RefreshToken.is_revoked.is_(False))
         .values(is_revoked=True)
     )
+    # A deactivated account kept its device token, so its pushes still arrived (B23).
+    db.execute(update(User).where(User.id == user_id).values(fcm_token=None))
     db.commit()
     logger.info("Revoked every refresh token for user %s", user_id)
