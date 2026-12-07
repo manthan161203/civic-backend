@@ -11,6 +11,8 @@ class AiFeature(StrEnum):
     CHAT = "chat"
     INSIGHTS = "insights"
     TRANSCRIBE = "transcribe"
+    WARD_DIGEST = "ward_digest"
+    SLA_RISK = "sla_risk"
 
 
 # US dollars per million tokens (input, output including thinking), from the Gemini API

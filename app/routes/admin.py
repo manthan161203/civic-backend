@@ -22,12 +22,9 @@ Frontend Integration Notes:
 import re
 import secrets
 import uuid
-from collections import defaultdict
-from datetime import date, datetime, timedelta
-from functools import partial
+from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
-import anyio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -44,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity
-from app.constants.issues import AI_LOW_CONFIDENCE, FINISHED_ISSUE_STATUSES, UNNAMED_WORKER_LABEL
+from app.constants.issues import FINISHED_ISSUE_STATUSES, UNNAMED_WORKER_LABEL
 from app.core.database import get_async_session
 from app.core.deps import (
     apply_admin_scope,
@@ -55,7 +52,8 @@ from app.core.deps import (
 )
 from app.core.logger import get_logger
 from app.core.security import hash_password
-from app.services import admin_issue_service, insight_ai_service, leaderboard_service
+from app.services import admin_insight_service, admin_issue_service, leaderboard_service
+from app.schemas.admin_insight_schemas import AdminDashboardResponse
 from app.repositories.admin_issue_repository import AdminIssueFilters
 from app.schemas.admin_issue_schemas import AdminScopeResponse, BlockResponseRequest
 from app.core.pagination import PageParams
@@ -73,7 +71,6 @@ from app.schemas.admin import (
     AssignWorker,
     CreateWorker,
     CreateGeofenceRequest,
-    DashboardStats,
     GeofenceListResponse,
     GeofenceResponse,
     UpdateWorker,
@@ -108,66 +105,16 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
 # ── Dashboard ─────────────────────────────────────────────────────────────────
 
 
-@router.get("/dashboard", response_model=DashboardStats)
-def get_dashboard(
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get live dashboard statistics scoped to the admin's geographic area.
-
-    **Roles**: any admin.
-    """
-    try:
-        today_start = datetime.combine(date.today(), datetime.min.time())
-
-        base = db.query(Issue)
-        base = apply_admin_scope(base, current_user, Issue)
-
-        total_open = base.filter(Issue.status == "open").count()
-        total_in_progress = base.filter(Issue.status.in_(["assigned", "in_progress"])).count()
-        total_resolved_today = base.filter(
-            Issue.status == "resolved", Issue.resolved_at >= today_start
-        ).count()
-        total_issues = base.count()
-
-        total_workers_online = (
-            db.query(func.count(User.id))
-            .filter(User.role == "worker", User.is_online == True)
-            .scalar()
-            or 0
-        )
-
-        # Compute average resolution time in SQL (avoids loading all resolved issues into Python)
-        from sqlalchemy import extract
-
-        avg_resolution_seconds = (
-            apply_admin_scope(
-                db.query(
-                    func.avg(
-                        extract("epoch", Issue.resolved_at) - extract("epoch", Issue.created_at)
-                    )
-                ),
-                current_user,
-                Issue,
-            )
-            .filter(Issue.status == "resolved", Issue.resolved_at.isnot(None))
-            .scalar()
-        )
-        avg_hours = (
-            round(float(avg_resolution_seconds) / 3600, 1) if avg_resolution_seconds else None
-        )
-    except Exception as e:
-        logger.error(f"Error fetching dashboard stats: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to load dashboard data.")
-
-    return DashboardStats(
-        total_open=total_open,
-        total_in_progress=total_in_progress,
-        total_resolved_today=total_resolved_today,
-        total_issues=total_issues,
-        avg_resolution_hours=avg_hours,
-        total_workers_online=total_workers_online,
-    )
+@router.get(
+    "/dashboard",
+    response_model=AdminDashboardResponse,
+    summary="Legacy: use GET /api/v1/admin/dashboard",
+)
+async def get_dashboard(
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> AdminDashboardResponse:
+    return await admin_insight_service.get_dashboard(session, current_user)
 
 
 # ── Issues ────────────────────────────────────────────────────────────────────
@@ -3612,313 +3559,40 @@ def delete_geofence(
 # ── Analytics ─────────────────────────────────────────────────────────────────
 
 
-@router.get("/analytics", response_model=Dict)
-def get_analytics(
+@router.get(
+    "/analytics",
+    response_model=Dict,
+    summary="Legacy: use GET /api/v1/admin/analytics",
+)
+async def get_analytics(
     days: int = Query(30, ge=7, le=90),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Trend data for dashboard charts (scoped). **Roles**: any admin."""
-    try:
-        since = now_utc() - timedelta(days=days)
-        issues = apply_admin_scope(db.query(Issue), current_user, Issue).filter(
-            Issue.created_at >= since
-        )
-        issues = apply_not_deleted_filter(issues).all()
-
-        daily: Dict[str, int] = defaultdict(int)
-        by_type: Dict[str, int] = defaultdict(int)
-        by_status: Dict[str, int] = defaultdict(int)
-        by_priority: Dict[str, int] = defaultdict(int)
-        ward_counts: Dict[str, int] = defaultdict(int)
-
-        for i in issues:
-            daily[i.created_at.strftime("%Y-%m-%d")] += 1
-            by_type[i.issue_type] += 1
-            by_status[i.status] += 1
-            if i.priority:
-                by_priority[i.priority] += 1
-            if i.ward:
-                ward_counts[i.ward] += 1
-
-        top_wards = sorted(ward_counts.items(), key=lambda x: x[1], reverse=True)[:5]
-    except Exception as e:
-        logger.error(f"Error fetching analytics: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch analytics data.")
-
-    return {
-        "period_days": days,
-        "total_in_period": len(issues),
-        "daily_counts": dict(sorted(daily.items())),
-        "by_type": dict(by_type),
-        "by_status": dict(by_status),
-        "by_priority": dict(by_priority),
-        "top_wards": [{"ward": w, "count": c} for w, c in top_wards],
-    }
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    """The old shape: ``top_wards`` items are ``{"ward", "count"}``."""
+    analytics = await admin_insight_service.get_analytics(session, current_user, days)
+    body = analytics.model_dump(mode="json")
+    body["top_wards"] = [{"ward": item.key, "count": item.count} for item in analytics.top_wards]
+    return body
 
 
-#: A category must move by at least this fraction, off at least this many
-#: issues, before it is called out. Without both guards a category going from
-#: 1 issue to 3 is a "200% surge", which is noise dressed as a finding.
-_MOVEMENT_THRESHOLD = 0.25
-_MOVEMENT_MIN_BASE = 5
-
-#: Narrative cache: {(scope_key, days): (generated_at, text)}. Process-local.
-_INSIGHT_NARRATIVE_CACHE: Dict[tuple, tuple] = {}
-
-#: How long a generated narrative stays usable.
-#:
-#: Not keyed per calendar day: the numbers beside it are recomputed on every
-#: request, so a day-old sentence sitting next to a fresh `generated_at` would
-#: describe a dataset that no longer exists. Fifteen minutes keeps the cost off
-#: the page load while staying close enough to the figures it describes — and
-#: `narrative_generated_at` is returned so the console can date it explicitly.
-_NARRATIVE_TTL = timedelta(minutes=15)
-
-
-def _clear_insight_cache() -> None:
-    """Drop every cached narrative. Used by tests; harmless in production."""
-    _INSIGHT_NARRATIVE_CACHE.clear()
-
-
-def _scope_cache_key(user: User) -> str:
-    """Cache identity for an admin's visible dataset, not their user id.
-
-    Two ward admins in the same ward see identical figures, so they should share
-    a cache entry rather than each paying for a generation.
-    """
-    return f"{user.role}:{user.ward_id}:{user.taluka_id}:{user.district_id}"
-
-
-@router.get("/insights", response_model=dict)
-def get_insights(
+@router.get(
+    "/insights",
+    response_model=dict,
+    summary="Legacy: use GET /api/v1/admin/insights",
+)
+async def get_insights(
     days: int = Query(30, ge=7, le=90, description="Length of the current period"),
     narrative: bool = Query(
         True, description="Include a written summary if a provider is configured"
     ),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Aggregate insights for the admin's jurisdiction.
-
-    This replaces what the console was doing in the browser: paging through
-    ``/admin/issues`` 200 rows at a time up to a 2,000-row ceiling, aggregating
-    client-side, and rendering an amber banner admitting the figures were a
-    sample rather than a total. Every count below is computed in SQL over the
-    whole scoped dataset, so it is a total.
-
-    Three blocks:
-
-    * ``ai_quality`` — how much the classifier is producing, how confident it
-      is, and how much it has flagged as poorly resolved. This is the data the
-      AI-insights screen displays.
-    * ``movement`` — each issue type this period against the one before it.
-      Guarded twice, by percentage *and* by absolute base, because a category
-      going 1 → 3 is not a 200% surge worth an admin's attention.
-    * ``anomalies`` — wards whose share of reports moved sharply.
-
-    ``narrative`` is best-effort. If no provider key is configured, or the call
-    fails, the field is ``null`` and every number above is still returned — a
-    dashboard must not go blank because a third party is down.
-
-    **Roles**: any admin (scoped).
-    """
-    try:
-        now = now_utc()
-        current_start = now - timedelta(days=days)
-        previous_start = current_start - timedelta(days=days)
-
-        def scoped():
-            return apply_not_deleted_filter(apply_admin_scope(db.query(Issue), current_user, Issue))
-
-        # ── AI quality, in SQL rather than 2,000 rows over the wire ──────────
-        has_ai = (Issue.ai_confidence.isnot(None)) | (Issue.ai_resolution_quality.isnot(None))
-        ai_row = (
-            scoped()
-            .with_entities(
-                func.count(Issue.id).filter(has_ai).label("analysed"),
-                func.count(Issue.id)
-                .filter(Issue.ai_confidence.isnot(None), Issue.ai_confidence < AI_LOW_CONFIDENCE)
-                .label("low_confidence"),
-                func.count(Issue.id)
-                .filter(Issue.ai_resolution_quality == "poor")
-                .label("poor_resolutions"),
-                func.avg(Issue.ai_confidence).label("avg_confidence"),
-                func.count(Issue.id).label("total"),
-            )
-            .one()
-        )
-
-        # ── Category movement, period over period ────────────────────────────
-        def counts_by_type(start, end):
-            rows = (
-                scoped()
-                .filter(Issue.created_at >= start, Issue.created_at < end)
-                .with_entities(Issue.issue_type, func.count(Issue.id))
-                .group_by(Issue.issue_type)
-                .all()
-            )
-            return {issue_type: count for issue_type, count in rows}
-
-        current = counts_by_type(current_start, now)
-        previous = counts_by_type(previous_start, current_start)
-
-        movement = []
-        for issue_type in sorted(set(current) | set(previous)):
-            now_count = current.get(issue_type, 0)
-            then_count = previous.get(issue_type, 0)
-            # A category that did not exist last period has no meaningful
-            # percentage; report the delta and leave change_pct null rather
-            # than dividing by zero or inventing "infinite growth".
-            change_pct = (
-                round((now_count - then_count) / then_count * 100, 1) if then_count else None
-            )
-            movement.append(
-                {
-                    "issue_type": issue_type,
-                    "current": now_count,
-                    "previous": then_count,
-                    "delta": now_count - then_count,
-                    "change_pct": change_pct,
-                    "notable": (
-                        then_count >= _MOVEMENT_MIN_BASE
-                        and change_pct is not None
-                        and abs(change_pct) >= _MOVEMENT_THRESHOLD * 100
-                    ),
-                }
-            )
-        movement.sort(key=lambda m: abs(m["delta"]), reverse=True)
-
-        # ── Ward anomalies, same double guard ────────────────────────────────
-        def counts_by_ward(start, end):
-            rows = (
-                scoped()
-                .filter(Issue.created_at >= start, Issue.created_at < end, Issue.ward.isnot(None))
-                .with_entities(Issue.ward, func.count(Issue.id))
-                .group_by(Issue.ward)
-                .all()
-            )
-            return {ward: count for ward, count in rows}
-
-        ward_now = counts_by_ward(current_start, now)
-        ward_then = counts_by_ward(previous_start, current_start)
-
-        anomalies = []
-        for ward, now_count in ward_now.items():
-            then_count = ward_then.get(ward, 0)
-            if then_count < _MOVEMENT_MIN_BASE:
-                continue
-            change = (now_count - then_count) / then_count
-            if abs(change) >= _MOVEMENT_THRESHOLD:
-                anomalies.append(
-                    {
-                        "ward": ward,
-                        "current": now_count,
-                        "previous": then_count,
-                        "change_pct": round(change * 100, 1),
-                        "direction": "up" if change > 0 else "down",
-                    }
-                )
-        anomalies.sort(key=lambda a: abs(a["change_pct"]), reverse=True)
-        anomalies = anomalies[:10]
-
-        # ── Resolution throughput ────────────────────────────────────────────
-        resolved_now = (
-            scoped().filter(Issue.resolved_at >= current_start, Issue.resolved_at < now).count()
-        )
-        resolved_then = (
-            scoped()
-            .filter(Issue.resolved_at >= previous_start, Issue.resolved_at < current_start)
-            .count()
-        )
-        opened_now = sum(current.values())
-
-        payload = {
-            "period_days": days,
-            "period_start": current_start.isoformat(),
-            "generated_at": now.isoformat(),
-            "ai_quality": {
-                "total_issues": ai_row.total or 0,
-                "analysed": ai_row.analysed or 0,
-                "low_confidence": ai_row.low_confidence or 0,
-                "poor_resolutions": ai_row.poor_resolutions or 0,
-                "avg_confidence": (
-                    round(float(ai_row.avg_confidence), 3) if ai_row.avg_confidence else None
-                ),
-                "low_confidence_threshold": AI_LOW_CONFIDENCE,
-            },
-            "throughput": {
-                "opened": opened_now,
-                "resolved": resolved_now,
-                "resolved_previous": resolved_then,
-                # >1 means the backlog grew over the period.
-                "backlog_ratio": (round(opened_now / resolved_now, 2) if resolved_now else None),
-            },
-            "movement": movement,
-            "anomalies": anomalies,
-            "narrative": None,
-            "narrative_generated_at": None,
-        }
-    except Exception as e:
-        logger.error(f"Error building insights: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to build insights.")
-
-    if narrative:
-        text, generated_at = _insight_narrative(current_user, days, payload)
-        payload["narrative"] = text
-        payload["narrative_generated_at"] = generated_at.isoformat() if generated_at else None
-
-    return payload
-
-
-def _insight_narrative(current_user: User, days: int, payload: dict):
-    """A written summary of the aggregates, and when it was written.
-
-    Cached per (scope, period) for ``_NARRATIVE_TTL``. Without a cache this is
-    an LLM round-trip on every dashboard load — a per-view cost, and a
-    third-party dependency sitting in front of numbers that are already computed
-    and correct.
-
-    Never raises. A provider outage degrades the dashboard to numbers rather
-    than to a 500, which is why the caller drops this into an already-complete
-    payload rather than building the payload around it.
-
-    Returns:
-        ``(text, generated_at)``, either of which may be ``None``.
-    """
-    if not settings.GEMINI_API_KEY:
-        return None, None
-
-    key = (_scope_cache_key(current_user), days)
-    now = now_utc()
-
-    cached = _INSIGHT_NARRATIVE_CACHE.get(key)
-    if cached and now - cached[0] < _NARRATIVE_TTL:
-        return cached[1], cached[0]
-
-    try:
-        # This route is sync and runs in a worker thread; the summary is async, so it runs
-        # on the event loop while this thread waits for it.
-        text = anyio.from_thread.run(
-            partial(insight_ai_service.summarise_insights, payload, user_id=current_user.id)
-        )
-    except Exception as e:
-        # Warning, not error: every number is present and the dashboard is
-        # fully usable without this.
-        logger.warning(f"Insight narrative unavailable: {e}")
-        # Fall back to the expired entry if there is one — a 15-minute-old
-        # sentence, dated as such, beats no sentence at all.
-        return (cached[1], cached[0]) if cached else (None, None)
-
-    if not text:
-        return None, None
-
-    # Bounded so a long-running process cannot accumulate an entry per
-    # (scope, period) indefinitely.
-    if len(_INSIGHT_NARRATIVE_CACHE) > 256:
-        _INSIGHT_NARRATIVE_CACHE.clear()
-    _INSIGHT_NARRATIVE_CACHE[key] = (now, text)
-    return text, now
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    insights = await admin_insight_service.get_insights(
+        session, current_user, days, with_narrative=narrative
+    )
+    return insights.model_dump(mode="json")
 
 
 @router.post("/notifications/geofence", response_model=dict, status_code=status.HTTP_200_OK)

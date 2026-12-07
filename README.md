@@ -79,7 +79,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day, availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard, badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`, `admin/worker-complaints`, `admin/workers/leaderboard`, `admin/issues`, `admin/me/scope`). The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day, availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard, badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`, `admin/worker-complaints`, `admin/workers/leaderboard`, `admin/issues`, `admin/me/scope`, `admin/dashboard`, `admin/analytics`, `admin/insights` with the ward digest and SLA risks). The full list and order is in
 [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
@@ -127,6 +127,8 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `GEMINI_*_MODEL`, `AI_MONTHLY_BUDGET_USD` | Which Gemini model each task uses, and the monthly spending cap (calls stop when it is reached) |
 | `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day, shared by `/api/v1/chat` and `/chat` (default 30) |
 | `AI_TRANSCRIPTIONS_PER_USER_PER_DAY` | Voice notes per signed-in user per day, shared by `/api/v1/ai/transcriptions` and `/issues/transcribe` (default 10) |
+| `AI_WARD_DIGEST_ENABLED` | The written weekly ward digest for admins (`/api/v1/admin/insights/ward-digest`; default true; its numbers stay when false) |
+| `AI_SLA_RISK_ENABLED` | The written explanation of the SLA-risk list (`/api/v1/admin/insights/sla-risks`; default true; the list stays when false) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |
 | `EXTRA_CA_BUNDLE_PATH` | Development only: a TLS-inspecting firewall's CA, so outbound calls work behind it (see RUN-LOCALLY.md); refused in production |
@@ -145,6 +147,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #49 | `feat/v1-admin-dashboard-analytics` | Admin dashboard, analytics and insights on `/api/v1/admin`, and two AI features behind settings: a weekly ward digest and an explained SLA-risk list; fixes: the dashboard counted deleted issues, skipped closed ones in "resolved today" and counted online workers across the state, the charts loaded every issue into Python by UTC day, the written summary was cached per process |
 | #48 | `feat/v1-admin-dashboard-issues` | The admin issue list and actions on `/api/v1/admin/issues` (assign, escalate, delete, unblock, reply to a block, bulk unblock) and `/api/v1/admin/me/scope`; fixes: two assignment rules (assign ignored workers who turned the issue down; both pulled resolved issues back to assigned), deleted issues changed by admins, unblock and block replies answering 500 after saving, the bulk unblock telling no worker, `/me/scope` loading every place in the state |
 | #47 | `fix/local-photo-storage` | Local photo storage (the `uploads_data` volume) checked end to end: a stored photo's extension and served Content-Type follow its real type (a PNG was saved as `.jpg`), a client's filename can no longer shape the stored path, and every backup now archives the photos beside the database dump (verified, pruned, restore steps in RESTORE.md) |
 | #46 | `feat/v1-notifications-announcements` | Notification inbox, ward subscriptions and citizen announcements on `/api/v1`; push tokens cleared on sign-out, on ending every session, on deactivation, on a shared phone and when Firebase retires them (B23); migration `l0a1b2c3d4` indexes the inbox and `users.fcm_token`; fixes: subscribers never told of new issues, the subscription limit raced, citizens saw only state-wide announcements, the "needs a worker" admin alert never saved |

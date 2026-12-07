@@ -280,7 +280,7 @@ def _hours_between(start: datetime, end: datetime) -> float:
     return (end - start).total_seconds() / SECONDS_PER_HOUR
 
 
-def _summarize_sla(issue: Issue, now: datetime) -> SlaIssueSummary:
+def summarize_sla(issue: Issue, now: datetime) -> SlaIssueSummary:
     sla_hours = sla_hours_for(issue.priority)
     deadline = issue.created_at + timedelta(hours=sla_hours)
     return SlaIssueSummary(
@@ -302,7 +302,7 @@ async def get_sla_dashboard(session: AsyncSession, admin: User) -> SlaDashboardR
     """Escalated and at-risk open issues, and SLA compliance by priority, in the admin's scope."""
     now = now_utc()
     open_issues = await IssueRepository(session).list_open_listable(admin)
-    summaries = [_summarize_sla(issue, now) for issue in open_issues]
+    summaries = [summarize_sla(issue, now) for issue in open_issues]
     escalated = sorted((s for s in summaries if s.is_escalated), key=lambda s: s.created_at)
     at_risk = sorted(
         (s for s in summaries if not s.is_escalated and s.hours_remaining < AT_RISK_HOURS),
