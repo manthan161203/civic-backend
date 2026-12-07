@@ -186,6 +186,12 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    # Cookie sign-in for the admin console. Secure cookies need HTTPS: on by default in
+    # production, off locally (http://localhost). "none" is only for a console on a different
+    # site from the API, and then the cookies must be Secure.
+    AUTH_COOKIE_SECURE: Optional[bool] = None
+    AUTH_COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
+    AUTH_COOKIE_DOMAIN: str = ""
 
     # ── Integration backends ──────────────────────────────────────────────────
     # "console" logs what would have been sent instead of calling the provider.
@@ -370,6 +376,11 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENVIRONMENT == "production"
+
+    @property
+    def auth_cookie_secure(self) -> bool:
+        """Whether sign-in cookies are Secure: as set, or on in production."""
+        return self.is_production if self.AUTH_COOKIE_SECURE is None else self.AUTH_COOKIE_SECURE
 
     @property
     def cors_origin_list(self) -> List[str]:
@@ -567,6 +578,10 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
             "LOG_LEVEL must not be DEBUG in production — debug records include "
             "OTPs and other credentials"
         )
+
+    # ── Sign-in cookies ──────────────────────────────────────────────────────
+    if s.is_production and not s.auth_cookie_secure:
+        problems.append("AUTH_COOKIE_SECURE must not be false in production")
 
     # ── CORS ─────────────────────────────────────────────────────────────────
     origins = s.cors_origin_list
