@@ -349,14 +349,19 @@ setup; the AI features; then P5 and P6.
   - [ ] decide whether PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's
         rule (it accepts an offline worker, a worker who turned the issue down, and a finished
         issue)
-- [ ] admin 3, in two PRs:
+- [x] admin 3, in two PRs:
   - [x] messages and announcements on `/api/v1/admin` (`admin_message_service`,
         `admin_announcement_service`): an announcement's place must match its scope and lie in
         the admin's area (`location_service.resolve_place_in_admin_scope`), the places above it
         are filled in, state-wide is the super admin's; the push job sends a placeless ward,
         taluka or district announcement to nobody (it went to every citizen); messages take only
         their listed types and urgencies; legacy routes are adapters
-  - [ ] geofences and bulk (geofence) notifications
+  - [x] geofences and geofence broadcasts on `/api/v1/admin` (`admin_geofence_service`): a
+        broadcast reaches only people in the admin's area (an ad-hoc circle reached other
+        districts), its notifications, pushes and alert record are one transaction through the
+        outbox (it committed per recipient), title and body are bounded; moving or resizing a
+        zone runs the overlap check; a scoped admin with no area gets 403 (it created a
+        state-level zone it could not see); legacy routes are adapters
 - [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS,
       heatmap; bulk assign and `auto-assign-open` inside the admin's scope; `create_squad` checks
       its assistants

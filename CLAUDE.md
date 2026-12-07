@@ -170,7 +170,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   citizens for admins (`admin_citizen_service`), admin accounts, role changes and user deletion (`admin_account_service`),
   override grants (`admin_override_service`; enforced in the scope helpers),
   admin messages (`admin_message_service`), announcements admins post (`admin_announcement_service`; the place an
-  admin targets is checked by `location_service.resolve_place_in_admin_scope`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  admin targets is checked by `location_service.resolve_place_in_admin_scope`), geofences and geofence broadcasts
+  (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
