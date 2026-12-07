@@ -38,6 +38,17 @@ class ResolutionComparison(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=200)
 
 
+ModerationCategory = Literal["abuse", "hate", "harassment", "sexual", "threat", "spam", "none"]
+
+
+class ModerationVerdict(BaseModel):
+    """Whether a comment or description may stand without an admin looking at it."""
+
+    is_acceptable: bool
+    category: ModerationCategory
+    reason: Optional[str] = Field(default=None, max_length=200)
+
+
 class TranscriptionResponse(BaseModel):
     text: str = Field(..., description="The words spoken; empty when there was no speech")
     language: Language = Field(..., description="The language the audio was transcribed as")

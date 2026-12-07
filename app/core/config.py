@@ -264,6 +264,9 @@ class Settings(BaseSettings):
     # Compare a resolution's after-photo with the before-photo on GEMINI_SMART_MODEL; when false
     # (or the before-photo cannot be read) only the after-photo is checked, as before.
     AI_RESOLUTION_CHECK_ENABLED: bool = True
+    # The jobs process reads new public comments and issue descriptions and puts anything
+    # abusive or spam in the moderation queue (GET /api/v1/admin/flags); nothing is hidden.
+    AI_MODERATION_ENABLED: bool = True
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""
