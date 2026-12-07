@@ -25,16 +25,14 @@ from typing import Dict, List, Optional
 
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Field
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import func
 
 from app.core.time import now_utc
 from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity, UserRole
+from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity, IssueStatus, UserRole
 from app.core.database import get_async_session
 from app.core.deps import (
     apply_admin_scope,
@@ -47,11 +45,13 @@ from app.services import (
     admin_announcement_service,
     admin_message_service,
     admin_override_service,
+    admin_squad_service,
     admin_citizen_service,
     admin_geofence_service,
     admin_insight_service,
     admin_issue_service,
     admin_worker_service,
+    issue_export_service,
     leaderboard_service,
 )
 from app.repositories.admin_worker_repository import WorkerFilters
@@ -82,7 +82,16 @@ from app.schemas.admin_worker_schemas import (
 )
 from app.schemas.admin_insight_schemas import AdminDashboardResponse
 from app.repositories.admin_issue_repository import AdminIssueFilters
-from app.schemas.admin_issue_schemas import AdminScopeResponse, BlockResponseRequest
+from app.schemas.admin_issue_schemas import (
+    AdminScopeResponse,
+    AutoAssignOpenResponse,
+    BlockResponseRequest,
+    BulkIssueActionRequest,
+    BulkIssueActionResponse,
+)
+from app.schemas.squad_schemas import SquadCreateRequest, SquadResponse
+from app.api.v1.routes.admin.issue_routes import csv_response
+from fastapi.responses import Response
 from app.core.pagination import PageParams
 from app.database import get_db
 from app.models.issue_model import Issue
@@ -97,10 +106,8 @@ from app.schemas.auth_schemas import UserResponse
 from app.schemas.issue_schemas import IssueAdminListResponse, IssueAdminResponse
 from app.services.utils import (
     apply_not_deleted_filter,
-    apply_active_filter,
     validate_issue_status_filter,
 )
-from app.services.issue_access_service import get_readable_issue_or_404
 from app.core.exceptions import InvalidRequestError, ValidationError
 
 logger = get_logger("admin")
@@ -320,195 +327,33 @@ async def escalate_issue(
     return await admin_issue_service.escalate_issue(session, current_user, issue_id)
 
 
-# ── Bulk operations ───────────────────────────────────────────────────────────
+# ── Bulk operations (legacy adapters: use /api/v1/admin/issues/bulk, /auto-assign-open) ──
 
 
-class BulkIssueRequest(BaseModel):
-    """Bulk operation request body."""
-
-    issue_ids: List[uuid.UUID] = Field(
-        ..., min_length=1, max_length=100, description="List of issue UUIDs"
-    )
-    action: str = Field(..., description="Action: close | escalate | assign")
-    worker_id: Optional[uuid.UUID] = Field(None, description="Required for 'assign' action")
-    priority: Optional[str] = Field(
-        None, description="For 'set_priority' action: urgent/high/medium/low"
-    )
-
-
-@router.post("/issues/bulk")
-def bulk_issue_action(
-    body: BulkIssueRequest,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Perform bulk actions on multiple issues.
-
-    Actions:
-    - ``close``        — set status to ``closed``
-    - ``escalate``     — set ``is_escalated=true``
-    - ``assign``       — assign all to a specific worker (requires ``worker_id``)
-    - ``set_priority`` — update priority (requires ``priority``)
-
-    **Roles**: any admin (scoped to their area).
-
-    Returns:
-        ``{"processed": int, "skipped": int}``
-    """
-    allowed = {"close", "escalate", "assign", "set_priority"}
-    if body.action not in allowed:
-        raise HTTPException(
-            status_code=400, detail=f"Invalid action. Must be one of: {', '.join(allowed)}"
-        )
-
-    if body.action == "assign" and not body.worker_id:
-        raise HTTPException(status_code=400, detail="worker_id required for 'assign' action")
-    if body.action == "set_priority" and not body.priority:
-        raise HTTPException(status_code=400, detail="priority required for 'set_priority' action")
-
-    worker = None
-    if body.action == "assign":
-        worker_q = db.query(User).filter(User.id == body.worker_id, User.role == "worker")
-        worker_q = apply_active_filter(worker_q)
-        worker = worker_q.first()
-        if not worker:
-            raise HTTPException(status_code=404, detail="Worker not found or inactive")
-
-    try:
-        issues = (
-            apply_admin_scope(db.query(Issue), current_user, Issue)
-            .filter(Issue.id.in_(body.issue_ids))
-            .all()
-        )
-
-        processed = 0
-        for issue in issues:
-            if body.action == "close":
-                issue.status = "closed"
-                processed += 1
-            elif body.action == "escalate" and not issue.is_escalated:
-                issue.is_escalated = True
-                issue.escalated_at = now_utc()
-                processed += 1
-            elif body.action == "assign" and worker:
-                issue.assigned_worker_id = worker.id
-                issue.status = "assigned"
-                processed += 1
-                # Notify worker of assignment
-                try:
-                    from app.services.notification_service import notify_localized
-
-                    notify_localized(
-                        db=db,
-                        user=worker,
-                        key="assignment",
-                        notification_type="assignment",
-                        issue_id=str(issue.id),
-                        issue_type=issue.issue_type,
-                        ward=issue.ward or "your area",
-                    )
-                except Exception:
-                    pass  # don't break the loop if notification fails
-            elif body.action == "set_priority":
-                issue.priority = body.priority
-                processed += 1
-
-        db.commit()
-        skipped = len(body.issue_ids) - processed
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Bulk action error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Bulk operation failed.")
-
-    logger.info(
-        f"Admin {current_user.id} bulk '{body.action}': {processed} processed, {skipped} skipped"
-    )
-    return {"processed": processed, "skipped": skipped}
+@router.post(
+    "/issues/bulk",
+    response_model=BulkIssueActionResponse,
+    summary="Legacy: use POST /api/v1/admin/issues/bulk",
+)
+async def bulk_issue_action(
+    body: BulkIssueActionRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> BulkIssueActionResponse:
+    return await admin_issue_service.act_on_many(session, current_user, body)
 
 
-@router.post("/issues/auto-assign-open", response_model=dict)
-def auto_assign_open_issues(
+@router.post(
+    "/issues/auto-assign-open",
+    response_model=AutoAssignOpenResponse,
+    summary="Legacy: use POST /api/v1/admin/issues/auto-assign-open",
+)
+async def auto_assign_open_issues(
     limit: int = Query(50, ge=1, le=200, description="Max issues to process in one call"),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Trigger geo-routing auto-assignment for all unassigned open issues in the admin's scope.
-
-    Useful after workers come online, or after a batch import of issues.
-    Processes up to ``limit`` issues per call (default 50) to avoid timeouts.
-
-    Returns:
-        ``{"assigned": int, "skipped": int, "total_open": int}``
-
-    **Roles**: any admin (scoped to their area).
-    """
-    from app.services.geo_service import auto_assign
-    from app.services.notification_service import notify_localized
-
-    try:
-        query = (
-            apply_admin_scope(db.query(Issue), current_user, Issue)
-            .filter(
-                Issue.status == "open",
-                Issue.assigned_worker_id.is_(None),
-            )
-            .order_by(Issue.is_escalated.desc(), Issue.created_at.asc())
-            .limit(limit)
-        )
-        query = apply_not_deleted_filter(query)
-        open_issues = query.all()
-        total_open = apply_admin_scope(db.query(func.count(Issue.id)), current_user, Issue).filter(
-            Issue.status == "open", Issue.assigned_worker_id.is_(None)
-        )
-        total_open = apply_not_deleted_filter(total_open).scalar() or 0
-
-        # Assign everything first, then commit once, then notify.
-        #
-        # This was one COMMIT per issue plus one notify (another commit, plus a
-        # blocking FCM round-trip) inside the loop — up to 400 commits and 200
-        # push calls in a single HTTP request at limit=200. Worse, the handler
-        # below raised 500 with no rollback, so a failure at issue 137 left 136
-        # issues assigned while telling the admin the operation had failed.
-        assigned = []
-        skipped_count = 0
-        for issue in open_issues:
-            if auto_assign(issue, db):
-                assigned.append(issue)
-            else:
-                skipped_count += 1
-
-        db.commit()
-        assigned_count = len(assigned)
-
-        # Notifications are best-effort and come after the state is durable, so
-        # a push failure cannot undo the assignments.
-        for issue in assigned:
-            try:
-                db.refresh(issue)
-                if issue.assigned_worker:
-                    notify_localized(
-                        db=db,
-                        user=issue.assigned_worker,
-                        key="assignment",
-                        notification_type="assignment",
-                        issue_id=str(issue.id),
-                        issue_type=issue.issue_type,
-                        ward=issue.ward or "your area",
-                    )
-            except Exception as e:
-                logger.warning("Assignment notification failed for issue %s: %s", issue.id, e)
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Auto-assign open issues error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Auto-assignment failed.")
-
-    logger.info(
-        f"Admin {current_user.id} triggered auto-assign: "
-        f"{assigned_count} assigned, {skipped_count} skipped, {total_open} total open"
-    )
-    return {"assigned": assigned_count, "skipped": skipped_count, "total_open": total_open}
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> AutoAssignOpenResponse:
+    return await admin_issue_service.auto_assign_open(session, current_user, limit)
 
 
 @router.delete(
@@ -537,93 +382,26 @@ async def delete_issue(
     await admin_issue_service.delete_issue(session, current_user, issue_id)
 
 
-# ── CSV Export ────────────────────────────────────────────────────────────────
+# ── CSV export (legacy adapter: use /api/v1/admin/issues/export) ──────────────
 
 
-@router.get("/issues/export")
-def export_issues(
-    status_filter: Optional[str] = Query(None, alias="status"),
-    issue_type: Optional[str] = Query(None),
-    ward: Optional[str] = Query(None),
+@router.get(
+    "/issues/export",
+    response_class=Response,
+    summary="Legacy: use GET /api/v1/admin/issues/export",
+)
+async def export_issues(
+    status_filter: Optional[IssueStatus] = Query(None, alias="status"),
+    issue_type: Optional[str] = Query(None, max_length=100),
+    ward: Optional[str] = Query(None, max_length=200),
     days: int = Query(30, ge=1, le=365),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Export issues as a downloadable CSV file (admin-scoped). **Roles**: any admin."""
-    import csv
-    import io
-    from fastapi.responses import StreamingResponse
-
-    # Before the try: its `except Exception` would turn the 422 into a 500.
-    validate_issue_status_filter(status_filter)
-
-    try:
-        since = now_utc() - timedelta(days=days)
-        query = apply_admin_scope(db.query(Issue), current_user, Issue).filter(
-            Issue.created_at >= since
-        )
-        query = apply_not_deleted_filter(query)
-
-        if status_filter:
-            query = query.filter(Issue.status == status_filter)
-        if issue_type:
-            query = query.filter(Issue.issue_type == issue_type)
-        if ward:
-            query = query.filter(Issue.ward == ward)
-
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(
-            [
-                "id",
-                "issue_type",
-                "severity",
-                "priority",
-                "status",
-                "department",
-                "ward",
-                "address",
-                "description",
-                "upvote_count",
-                "is_escalated",
-                "is_blocked",
-                "created_at",
-                "resolved_at",
-            ]
-        )
-        count = 0
-        for i in query.order_by(Issue.created_at.desc()).yield_per(500):
-            writer.writerow(
-                [
-                    str(i.id),
-                    i.issue_type,
-                    i.severity,
-                    i.priority,
-                    i.status,
-                    i.department or "",
-                    i.ward or "",
-                    i.address or "",
-                    (i.description or "").replace("\n", " "),
-                    i.upvote_count,
-                    i.is_escalated,
-                    i.is_blocked,
-                    i.created_at.isoformat() if i.created_at else "",
-                    i.resolved_at.isoformat() if i.resolved_at else "",
-                ]
-            )
-            count += 1
-
-        output.seek(0)
-    except Exception as e:
-        logger.error(f"Error exporting issues: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to export issues.")
-
-    logger.info(f"Admin {current_user.id} exported {count} issues")
-    return StreamingResponse(
-        iter([output.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=issues_export.csv"},
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> Response:
+    export = await issue_export_service.export_issues(
+        session, current_user, days=days, status=status_filter, issue_type=issue_type, ward=ward
     )
+    return csv_response(export)
 
 
 # ── Admin scope context ───────────────────────────────────────────────────────
@@ -1514,152 +1292,55 @@ def get_active_sos(
         raise HTTPException(status_code=500, detail="Failed to fetch SOS issues.")
 
 
-# ── Squads (Multi-Worker) ────────────────────────────────────────────────────
+# ── Squads (legacy adapters: use /api/v1/admin/issues/{issue_id}/squad) ───────
 
 
-@router.post("/squads", response_model=Dict, status_code=status.HTTP_201_CREATED)
-def create_squad(
+@router.post(
+    "/squads",
+    response_model=Dict,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use POST /api/v1/admin/issues/{issue_id}/squad",
+)
+async def create_squad(
     issue_id: uuid.UUID = Query(..., description="Issue UUID to create squad for"),
     lead_worker_id: uuid.UUID = Query(..., description="Lead worker UUID"),
-    assistant_ids: str = Query("", description="Comma-separated assistant worker UUIDs"),
+    assistant_ids: str = Query("", max_length=1000, description="Comma-separated worker UUIDs"),
     notes: Optional[str] = Query(None, description="Squad notes"),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Create a multi-worker squad for a large issue.
-
-    Assigns a lead worker and optional assistants to collaboratively resolve
-    complex issues like fallen trees or major pipe bursts.
-
-    **Roles**: any admin.
-    """
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    """The old shape: member ids, not people; a malformed assistant id is a 400."""
     try:
-        from app.models.issue_squad import IssueSquad
-
-        # Scoped: this assigned a lead worker to any issue in the country for
-        # any of the four admin roles.
-        issue = db.query(Issue).filter(Issue.id == issue_id)
-        issue = apply_admin_scope(issue, current_user, Issue)
-        issue = apply_not_deleted_filter(issue).first()
-        if not issue:
-            raise HTTPException(status_code=404, detail="Issue not found")
-
-        # Parse assistant IDs
-        parsed_assistants = []
-        if assistant_ids.strip():
-            parsed_assistants = [a.strip() for a in assistant_ids.split(",") if a.strip()]
-
-        # Verify lead worker exists
-        lead = db.query(User).filter(User.id == lead_worker_id, User.role == "worker").first()
-        if not lead:
-            raise HTTPException(status_code=404, detail="Lead worker not found")
-
-        # Check no existing squad
-        existing = db.query(IssueSquad).filter(IssueSquad.issue_id == issue_id).first()
-        if existing:
-            raise HTTPException(status_code=409, detail="Squad already exists for this issue")
-
-        squad = IssueSquad(
-            issue_id=issue_id,
+        request = SquadCreateRequest(
             lead_worker_id=lead_worker_id,
-            assistant_ids=parsed_assistants,
+            assistant_ids=[part.strip() for part in assistant_ids.split(",") if part.strip()],
             notes=notes,
         )
-        db.add(squad)
-
-        # Also assign lead worker to the issue
-        issue.assigned_worker_id = lead_worker_id
-        if issue.status == "open":
-            issue.status = "assigned"
-
-        db.commit()
-        db.refresh(squad)
-
-        # Notify all squad members
-        from app.services.notification_service import notify
-
-        all_worker_ids = [str(lead_worker_id)] + parsed_assistants
-        for wid in all_worker_ids:
-            worker = db.query(User).filter(User.id == wid).first()
-            if worker:
-                notify(
-                    db=db,
-                    user_id=wid,
-                    title="Squad Assignment",
-                    body=f"You've been assigned to a squad for {issue.issue_type} issue in {issue.ward or 'your area'}.",
-                    notification_type="assignment",
-                    issue_id=str(issue.id),
-                    fcm_token=worker.fcm_token,
-                )
-
-        logger.info(
-            f"Squad created for issue {issue_id}: lead={lead_worker_id}, assistants={parsed_assistants}"
-        )
-
-        return {
-            "id": str(squad.id),
-            "issue_id": str(squad.issue_id),
-            "lead_worker_id": str(squad.lead_worker_id),
-            "assistant_ids": squad.assistant_ids,
-            "status": squad.status,
-            "notes": squad.notes,
-            "created_at": squad.created_at.isoformat(),
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating squad: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to create squad.")
+    except PydanticValidationError as error:
+        raise InvalidRequestError(error.errors()[0]["msg"]) from error
+    squad = await admin_squad_service.create_squad(session, current_user, issue_id, request)
+    return {
+        "id": str(squad.id),
+        "issue_id": str(squad.issue_id),
+        "lead_worker_id": str(request.lead_worker_id),
+        "assistant_ids": [str(assistant_id) for assistant_id in request.assistant_ids],
+        "status": squad.status,
+        "notes": squad.notes,
+        "created_at": squad.created_at.isoformat(),
+    }
 
 
-@router.get("/squads/{issue_id}", response_model=Dict)
-def get_squad(
+@router.get(
+    "/squads/{issue_id}",
+    response_model=SquadResponse,
+    summary="Legacy: use GET /api/v1/admin/issues/{issue_id}/squad",
+)
+async def get_squad(
     issue_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get squad details for an issue. **Roles**: any admin."""
-    # The issue must be inside the admin's scope; outside it the squad does not
-    # exist as far as this admin is concerned. Checked before the try, whose
-    # `except Exception` would turn the 404 into a 500.
-    get_readable_issue_or_404(db, issue_id, current_user)
-    try:
-        from app.models.issue_squad import IssueSquad
-
-        squad = db.query(IssueSquad).filter(IssueSquad.issue_id == issue_id).first()
-        if not squad:
-            raise HTTPException(status_code=404, detail="No squad found for this issue")
-
-        # One query for the lead and every assistant, instead of one per person.
-        # assistant_ids is a JSON column, so its ids come back as strings.
-        assistant_ids = [uuid.UUID(str(assistant_id)) for assistant_id in squad.assistant_ids]
-        member_ids = [squad.lead_worker_id, *assistant_ids]
-        members = {
-            member.id: member for member in db.query(User).filter(User.id.in_(member_ids)).all()
-        }
-        lead = members.get(squad.lead_worker_id)
-        assistants = [
-            {"id": str(member.id), "name": member.name, "phone": member.phone}
-            for member in (members.get(assistant_id) for assistant_id in assistant_ids)
-            if member is not None
-        ]
-
-        return {
-            "id": str(squad.id),
-            "issue_id": str(squad.issue_id),
-            "lead_worker": {"id": str(lead.id), "name": lead.name, "phone": lead.phone}
-            if lead
-            else None,
-            "assistants": assistants,
-            "status": squad.status,
-            "notes": squad.notes,
-            "created_at": squad.created_at.isoformat(),
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching squad: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch squad.")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> SquadResponse:
+    return await admin_squad_service.get_squad(session, current_user, issue_id)
 
 
 # ── Geofences (legacy adapters: use /api/v1/admin/geofences) ──────────────────

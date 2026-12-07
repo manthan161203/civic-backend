@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 from sqlalchemy import Select, func, select, update
 
+from app.constants.enums import IssueStatus
 from app.constants.issues import AI_LOW_CONFIDENCE, AI_POOR_RESOLUTION_QUALITY
 from app.models.issue_model import Issue
 from app.models.location_model import District, Taluka, Ward
@@ -71,6 +72,63 @@ class AdminIssueRepository(BaseRepository[Issue]):
         return statement.where(Issue.is_blocked.is_(True)).order_by(
             Issue.blocked_at.asc().nullslast(), Issue.id
         )
+
+    async def lock_live_in_scope(
+        self, admin: User, issue_ids: Sequence[uuid.UUID]
+    ) -> Sequence[Issue]:
+        """The live issues among ``issue_ids`` inside the admin's area, row-locked in id order
+        so two bulk actions over the same issues cannot deadlock."""
+        in_scope_ids = restrict_to_listable_issues(select(Issue.id), admin)
+        rows = await self.session.scalars(
+            select(Issue)
+            .where(Issue.id.in_(issue_ids), Issue.id.in_(in_scope_ids.scalar_subquery()))
+            .order_by(Issue.id)
+            .with_for_update(of=Issue)
+            .execution_options(populate_existing=True)
+        )
+        return rows.all()
+
+    def _select_waiting_in_scope(self, admin: User, selected: Any) -> Select[Any]:
+        return restrict_to_listable_issues(select(selected), admin).where(
+            Issue.status == IssueStatus.OPEN, Issue.assigned_worker_id.is_(None)
+        )
+
+    async def list_waiting_ids_in_scope(self, admin: User, limit: int) -> list[uuid.UUID]:
+        """Open, unassigned live issues in the admin's area: escalated first, then oldest."""
+        rows = await self.session.scalars(
+            self._select_waiting_in_scope(admin, Issue.id)
+            .order_by(Issue.is_escalated.desc(), Issue.created_at.asc(), Issue.id)
+            .limit(limit)
+        )
+        return list(rows.all())
+
+    async def count_waiting_in_scope(self, admin: User) -> int:
+        count = await self.session.scalar(
+            self._select_waiting_in_scope(admin, func.count(Issue.id))
+        )
+        return int(count or 0)
+
+    def select_for_export(
+        self,
+        admin: User,
+        *,
+        since: datetime,
+        status: Optional[str],
+        issue_type: Optional[str],
+        ward: Optional[str],
+    ) -> Select[Any]:
+        """Live issues in the admin's area reported since ``since``, newest first."""
+        statement = restrict_to_listable_issues(select(Issue), admin).where(
+            Issue.created_at >= since
+        )
+        for column, value in (
+            (Issue.status, status),
+            (Issue.issue_type, issue_type),
+            (Issue.ward, ward),
+        ):
+            if value is not None:
+                statement = statement.where(column == value)
+        return statement.order_by(Issue.created_at.desc(), Issue.id.desc())
 
     async def count_active_tasks(self, worker_id: uuid.UUID) -> int:
         count = await self.session.scalar(

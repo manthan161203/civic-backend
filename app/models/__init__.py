@@ -12,7 +12,7 @@ from app.models.issue_model import Issue
 from app.models.issue_bookmark_model import IssueBookmark
 from app.models.issue_comment_model import IssueComment
 from app.models.issue_flag_model import IssueFlag
-from app.models.issue_squad import IssueSquad
+from app.models.issue_squad_model import IssueSquad
 from app.models.issue_vote_model import IssueVote
 from app.models.location_model import District, Taluka, Ward
 from app.models.notification_model import Notification

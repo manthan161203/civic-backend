@@ -7,6 +7,10 @@
   issue, and an active worker inside the admin's area who is online, available, below
   ``ADMIN_ASSIGNMENT_TASK_LIMIT`` and has not turned this issue down. A resolved or closed
   issue used to be pulled back to "assigned" with its resolution left in place.
+- A bulk action uses the same rules issue by issue (assign checks the worker once, then
+  skips finished issues, issues the worker turned down, and any past the task limit); it
+  skipped none of them, reached deleted issues, took a worker from anywhere and answered 500
+  for an unknown priority. The auto-assign sweep answered 500 on every call.
 - Unblocking, one or many, tells each worker; the bulk route told nobody, and the single
   route and the reply to a block had no message templates, so they answered 500 after
   saving.
@@ -34,12 +38,20 @@ from app.repositories.issue_repository import IssueRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.admin_issue_schemas import (
     AdminScopeResponse,
+    AutoAssignOpenResponse,
     BlockResponseRequest,
+    BulkIssueActionRequest,
+    BulkIssueActionResponse,
     BulkUnblockResponse,
 )
 from app.schemas.api_response_schemas import PageResponse
 from app.schemas.issue_schemas import IssueAdminResponse
-from app.services.issue_command_service import lock_live_issue, notify_about_issue, set_issue_status
+from app.services.issue_command_service import (
+    auto_assign_waiting_issue,
+    lock_live_issue,
+    notify_about_issue,
+    set_issue_status,
+)
 
 logger = get_logger(__name__)
 
@@ -56,7 +68,8 @@ def _to_admin_response(issue: Issue) -> IssueAdminResponse:
     return IssueAdminResponse.model_validate(issue)
 
 
-async def _lock_issue_in_scope(session: AsyncSession, issue_id: uuid.UUID, admin: User) -> Issue:
+async def lock_issue_in_scope(session: AsyncSession, issue_id: uuid.UUID, admin: User) -> Issue:
+    """The live issue, row-locked, if it lies in the admin's area; 404 otherwise."""
     issue = await lock_live_issue(session, issue_id)
     if issue is None or not await IssueRepository(session).is_within_admin_scope(issue_id, admin):
         raise ResourceNotFoundError("Issue", issue_id)
@@ -123,13 +136,8 @@ async def get_scope(session: AsyncSession, admin: User) -> AdminScopeResponse:
 # ── Changes ───────────────────────────────────────────────────────────────────
 
 
-async def assign_worker(
-    session: AsyncSession, admin: User, issue_id: uuid.UUID, worker_id: uuid.UUID
-) -> IssueAdminResponse:
-    """Give the issue to a worker by hand: a first assignment or a reassignment."""
-    issue = await _lock_issue_in_scope(session, issue_id, admin)
-    if issue.status in FINISHED_ISSUE_STATUSES:
-        raise InvalidRequestError("A resolved or closed issue cannot be assigned; reopen it first")
+async def _get_assignable_worker(session: AsyncSession, admin: User, worker_id: uuid.UUID) -> User:
+    """An active worker inside the admin's area who is online and taking work."""
     users = UserRepository(session)
     worker = await users.find_active_worker(worker_id)
     if worker is None:
@@ -140,7 +148,22 @@ async def assign_worker(
         raise InvalidRequestError("Worker is offline (not connected)")
     if not worker.is_available:
         raise InvalidRequestError("Worker is not accepting new assignments")
-    if str(worker_id) in {str(refused_by) for refused_by in issue.rejected_by_ids or []}:
+    return worker
+
+
+def _was_refused_by(issue: Issue, worker_id: uuid.UUID) -> bool:
+    return str(worker_id) in {str(refused_by) for refused_by in issue.rejected_by_ids or []}
+
+
+async def assign_worker(
+    session: AsyncSession, admin: User, issue_id: uuid.UUID, worker_id: uuid.UUID
+) -> IssueAdminResponse:
+    """Give the issue to a worker by hand: a first assignment or a reassignment."""
+    issue = await lock_issue_in_scope(session, issue_id, admin)
+    if issue.status in FINISHED_ISSUE_STATUSES:
+        raise InvalidRequestError("A resolved or closed issue cannot be assigned; reopen it first")
+    await _get_assignable_worker(session, admin, worker_id)
+    if _was_refused_by(issue, worker_id):
         raise InvalidRequestError("This worker previously rejected this issue")
     active_tasks = await AdminIssueRepository(session).count_active_tasks(worker_id)
     if active_tasks >= ADMIN_ASSIGNMENT_TASK_LIMIT and issue.assigned_worker_id != worker_id:
@@ -166,10 +189,105 @@ async def assign_worker(
     return await _respond(session, issue_id)
 
 
+async def act_on_many(
+    session: AsyncSession, admin: User, request: BulkIssueActionRequest
+) -> BulkIssueActionResponse:
+    """Close, escalate, assign or reprioritise many issues; each follows the single-issue rule.
+
+    Issues outside the admin's area, deleted, or already in the requested state are skipped.
+    """
+    repository = AdminIssueRepository(session)
+    worker_id = request.worker_id
+    active_tasks = 0
+    if request.action == "assign":
+        if worker_id is None:
+            raise InvalidRequestError("worker_id is required for the assign action")
+        await _get_assignable_worker(session, admin, worker_id)
+        active_tasks = await repository.count_active_tasks(worker_id)
+    newly_assigned: list[uuid.UUID] = []
+    processed = 0
+    for issue in await repository.lock_live_in_scope(admin, request.issue_ids):
+        if request.action == "close":
+            if issue.status == IssueStatus.CLOSED:
+                continue
+            set_issue_status(issue, IssueStatus.CLOSED)
+        elif request.action == "escalate":
+            if issue.is_escalated:
+                continue
+            issue.is_escalated = True
+            issue.escalated_at = now_utc()
+        elif request.action == "set_priority":
+            if request.priority is None or issue.priority == request.priority:
+                continue
+            issue.priority = request.priority
+        else:
+            if (
+                worker_id is None
+                or issue.status in FINISHED_ISSUE_STATUSES
+                or issue.assigned_worker_id == worker_id
+                or _was_refused_by(issue, worker_id)
+                or active_tasks >= ADMIN_ASSIGNMENT_TASK_LIMIT
+            ):
+                continue
+            issue.assigned_worker_id = worker_id
+            set_issue_status(issue, IssueStatus.ASSIGNED)
+            active_tasks += 1
+            newly_assigned.append(issue.id)
+        processed += 1
+    await session.commit()
+    for issue_id in newly_assigned:
+        await notify_about_issue(
+            session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+        )
+    logger.info(
+        "Admin %s bulk %s: %d of %d issue(s) changed",
+        admin.id,
+        request.action,
+        processed,
+        len(request.issue_ids),
+    )
+    return BulkIssueActionResponse(
+        processed=processed, skipped=len(set(request.issue_ids)) - processed
+    )
+
+
+async def auto_assign_open(
+    session: AsyncSession, admin: User, limit: int
+) -> AutoAssignOpenResponse:
+    """Route up to ``limit`` open, unassigned issues in the admin's area, escalated first.
+
+    Each issue is its own transaction, so a failure part way leaves the earlier ones
+    assigned and says so. Admins are not alerted per issue that found no worker: the
+    count comes back here.
+    """
+    repository = AdminIssueRepository(session)
+    total_open = await repository.count_waiting_in_scope(admin)
+    issue_ids = await repository.list_waiting_ids_in_scope(admin, limit)
+    assigned = 0
+    for issue_id in issue_ids:
+        if await auto_assign_waiting_issue(
+            session,
+            issue_id,
+            description="admin auto-assign sweep",
+            notify_admins_if_unassigned=False,
+        ):
+            assigned += 1
+    logger.info(
+        "Admin %s auto-assign sweep: %d of %d assigned, %d open",
+        admin.id,
+        assigned,
+        len(issue_ids),
+        total_open,
+    )
+    return AutoAssignOpenResponse(
+        assigned=assigned, skipped=len(issue_ids) - assigned, total_open=total_open
+    )
+
+
 async def escalate_issue(
     session: AsyncSession, admin: User, issue_id: uuid.UUID
 ) -> IssueAdminResponse:
-    issue = await _lock_issue_in_scope(session, issue_id, admin)
+    issue = await lock_issue_in_scope(session, issue_id, admin)
     if issue.is_escalated:
         raise InvalidRequestError("Issue is already escalated")
     issue.is_escalated = True
@@ -181,7 +299,7 @@ async def escalate_issue(
 
 async def delete_issue(session: AsyncSession, admin: User, issue_id: uuid.UUID) -> None:
     """Hide the issue everywhere; the row stays for the audit trail."""
-    issue = await _lock_issue_in_scope(session, issue_id, admin)
+    issue = await lock_issue_in_scope(session, issue_id, admin)
     issue.is_deleted = True
     issue.deleted_at = now_utc()
     await session.commit()
@@ -191,7 +309,7 @@ async def delete_issue(session: AsyncSession, admin: User, issue_id: uuid.UUID) 
 async def unblock_issue(
     session: AsyncSession, admin: User, issue_id: uuid.UUID, admin_notes: str
 ) -> IssueAdminResponse:
-    issue = await _lock_issue_in_scope(session, issue_id, admin)
+    issue = await lock_issue_in_scope(session, issue_id, admin)
     if not issue.is_blocked:
         raise InvalidRequestError("Task is not blocked")
     issue.is_blocked = False
@@ -210,7 +328,7 @@ async def respond_to_block(
     session: AsyncSession, admin: User, issue_id: uuid.UUID, request: BlockResponseRequest
 ) -> IssueAdminResponse:
     """A reply to the worker about their blocked task; the task stays blocked."""
-    issue = await _lock_issue_in_scope(session, issue_id, admin)
+    issue = await lock_issue_in_scope(session, issue_id, admin)
     if not issue.is_blocked:
         raise InvalidRequestError("Task is not blocked")
     reply = f"[Admin Response from {admin.name or admin.id}]: {request.message}"

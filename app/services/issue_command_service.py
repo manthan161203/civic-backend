@@ -940,17 +940,36 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
 
 
 async def reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
+    await auto_assign_waiting_issue(session, issue_id, description="reassignment after reopen")
+
+
+async def auto_assign_waiting_issue(
+    session: AsyncSession,
+    issue_id: uuid.UUID,
+    *,
+    description: str,
+    notify_admins_if_unassigned: bool = True,
+) -> bool:
+    """Route an open, unassigned issue to a worker and tell them; whether it was assigned.
+
+    The issue is locked first, so an admin who assigned someone in the meantime wins.
+    """
     from app.services.geo_service import auto_assign
     from app.services.notification_service import notify_localized
 
-    def reassign(sync_session: Session) -> None:
+    assigned = False
+
+    def assign(sync_session: Session) -> None:
+        nonlocal assigned
         issue = sync_session.get(Issue, issue_id, with_for_update=True, populate_existing=True)
-        # An admin may have assigned someone between the reopen and this moment.
         if issue is None or not _is_waiting_for_a_worker(issue):
             return
-        if not auto_assign(issue, sync_session):
+        if not auto_assign(
+            issue, sync_session, notify_admins_if_unassigned=notify_admins_if_unassigned
+        ):
             return
         sync_session.commit()
+        assigned = True
         if issue.assigned_worker is not None:
             notify_localized(
                 db=sync_session,
@@ -962,4 +981,5 @@ async def reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) ->
                 ward=issue.ward or "your area",
             )
 
-    await _run_side_effect(session, "reassignment after reopen", reassign)
+    await _run_side_effect(session, description, assign)
+    return assigned

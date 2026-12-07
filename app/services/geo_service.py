@@ -202,7 +202,7 @@ def rejected_worker_ids(issue) -> List[uuid.UUID]:
     return rejected
 
 
-def auto_assign(issue, db: Session) -> bool:
+def auto_assign(issue, db: Session, *, notify_admins_if_unassigned: bool = True) -> bool:
     """Find the best worker and assign them to the issue.
 
     Respects issue department for routing.
@@ -215,6 +215,8 @@ def auto_assign(issue, db: Session) -> bool:
     Args:
         issue: Issue ORM object to assign.
         db:    SQLAlchemy database session.
+        notify_admins_if_unassigned: tell every super admin when no worker is found. An
+            admin's own sweep turns it off: they get the count, not one alert per issue.
 
     Returns:
         True if a worker was found and assigned, False otherwise.
@@ -237,6 +239,8 @@ def auto_assign(issue, db: Session) -> bool:
             },
         )
 
+        if not notify_admins_if_unassigned:
+            return False
         # Notify admins for manual assignment
         try:
             from app.services.notification_service import notify_localized
