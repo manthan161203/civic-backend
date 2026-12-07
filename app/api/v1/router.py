@@ -41,6 +41,7 @@ from app.api.v1.routes import (
     reward_routes,
     setup_routes,
     survey_routes,
+    sync_routes,
     ward_subscription_routes,
     worker_complaint_routes,
     worker_routes,
@@ -86,6 +87,7 @@ api_v1_router.include_router(notification_routes.router)
 api_v1_router.include_router(ward_subscription_routes.router)
 api_v1_router.include_router(announcement_routes.router)
 api_v1_router.include_router(public_routes.router)
+api_v1_router.include_router(sync_routes.router)
 api_v1_router.include_router(admin_insight_routes.router)
 api_v1_router.include_router(admin_issue_routes.router)
 api_v1_router.include_router(admin_scope_routes.router)

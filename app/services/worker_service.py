@@ -7,6 +7,9 @@
   any end before the start).
 """
 
+from datetime import datetime
+from typing import Optional
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ResourceNotFoundError
@@ -61,9 +64,27 @@ async def update_availability(
 
 
 async def update_location(
-    session: AsyncSession, worker: User, request: WorkerLocationRequest
+    session: AsyncSession,
+    worker: User,
+    request: WorkerLocationRequest,
+    *,
+    recorded_at: Optional[datetime] = None,
 ) -> WorkerLocationResponse:
-    updated_at = now_utc()
+    """Store the worker's position. ``recorded_at`` dates a fix taken offline; a fix older
+    than the one already stored is ignored, so a late sync cannot move a worker back."""
+    updated_at = recorded_at or now_utc()
+    if (
+        worker.location_updated_at is not None
+        and worker.latitude is not None
+        and worker.longitude is not None
+        and updated_at < worker.location_updated_at
+    ):
+        await session.commit()
+        return WorkerLocationResponse(
+            latitude=worker.latitude,
+            longitude=worker.longitude,
+            updated_at=worker.location_updated_at,
+        )
     worker.latitude = request.latitude
     worker.longitude = request.longitude
     worker.location_updated_at = updated_at

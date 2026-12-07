@@ -10,7 +10,8 @@
 
 import uuid
 from collections.abc import Sequence
-from typing import cast
+from datetime import datetime
+from typing import Optional, cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -92,8 +93,14 @@ async def _ensure_reply_depth(repository: CommentRepository, parent_id: uuid.UUI
 
 
 async def add_comment(
-    session: AsyncSession, issue_id: uuid.UUID, user: User, request: IssueCommentCreate
+    session: AsyncSession,
+    issue_id: uuid.UUID,
+    user: User,
+    request: IssueCommentCreate,
+    *,
+    written_at: Optional[datetime] = None,
 ) -> IssueCommentResponse:
+    """``written_at`` dates a note written offline, so it sits where it belongs in the thread."""
     issue = await get_readable_issue(session, issue_id, user)
     repository = CommentRepository(session)
     parent = None
@@ -110,6 +117,7 @@ async def add_comment(
         body=request.body.strip(),
         parent_id=request.parent_id,
         is_internal=is_internal,
+        **({"created_at": written_at} if written_at is not None else {}),
     )
     session.add(comment)
     await session.commit()

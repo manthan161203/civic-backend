@@ -9,7 +9,7 @@ import asyncio
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import func, inspect, select
@@ -205,12 +205,17 @@ async def _remember_custom_type(session: AsyncSession, label: str, suggested_by:
 
 
 async def report_issue(
-    session: AsyncSession, reporter: User, request: IssueCreate
+    session: AsyncSession,
+    reporter: User,
+    request: IssueCreate,
+    *,
+    reported_at: Optional[datetime] = None,
 ) -> IssueResponse:
     """Save a new issue, mark it a duplicate or auto-assign it, and send the alerts.
 
     An SOS is urgent and escalated at once, and warns citizens within 500 m and
-    the super admins.
+    the super admins. ``reported_at`` dates a report written offline (sync checks its
+    range), so SLA hours count from when the citizen wrote it.
     """
     await _ensure_under_daily_limit(session, reporter)
     repository = IssueRepository(session)
@@ -261,6 +266,8 @@ async def report_issue(
         is_blocked=False,
         sos_radius_notified=False,
     )
+    if reported_at is not None:
+        issue.created_at = reported_at
 
     duplicate = await repository.find_duplicate_nearby(
         issue_type, request.latitude, request.longitude, now - NEARBY_DUPLICATE_WINDOW
