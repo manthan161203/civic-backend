@@ -32,13 +32,34 @@ from app.core.time import now_utc
 
 logger = get_logger("email_service")
 
-INVITATION_SUBJECT = "Your Civic Worker Account Invitation"
+INVITATION_SUBJECT = "Your Civic worker account is ready"
 INVITATION_VALID_DAYS = 7
 SENDER_DISPLAY_NAME = "Civic"
 # The SMTP port that is TLS from the first byte; every other port negotiates with STARTTLS.
 IMPLICIT_TLS_PORT = 465
 # A request waits on this send, so a mail server that hangs must not hold it for long.
 SMTP_TIMEOUT_SECONDS = 20
+
+# The light palette of packages/ui-tokens in civic-frontend, so the email looks like the console
+# and the app. Copied as hex values: mail clients cannot read the CSS variables the web uses.
+EMAIL_COLORS = {
+    "canvas": "#f8fafc",
+    "surface": "#ffffff",
+    "surface-tint": "#eff4ff",
+    "border": "#e5e7eb",
+    "ink": "#111827",
+    "ink-muted": "#4b5563",
+    "ink-subtle": "#6b7280",
+    "primary": "#1d4ed8",
+    "primary-soft": "#eff4ff",
+    "on-primary": "#ffffff",
+    "warning-soft": "#fef3c7",
+    "warning-strong": "#78350f",
+}
+EMAIL_FONT = (
+    "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+)
+EMAIL_MONO_FONT = "'IBM Plex Mono', SFMono-Regular, Menlo, Consolas, monospace"
 
 
 async def send_worker_invitation(
@@ -163,120 +184,161 @@ def _sender_domain(sender: str) -> str | None:
 
 
 def _build_text_email(worker_name: str, phone: str, temp_password: str) -> str:
-    """Build plaintext version of the invitation email."""
+    """The plaintext part: the same content as the HTML part, in the same order."""
     greeting = f"Hello {worker_name.title()}," if worker_name and worker_name.strip() else "Hello,"
+    expiry_date = _format_expiry_date()
 
     return f"""{greeting}
 
-You have been invited to join Civic as a Worker. Here are your login credentials:
+An administrator has created a Civic worker account for you. Use these details to sign
+in to the Civic app for the first time.
 
-Phone: {phone}
-Temporary Password: {temp_password}
+  Phone number:        {phone}
+  Temporary password:  {temp_password}
 
-This password is randomly generated and only visible in this email. Please keep it secure and change it immediately after logging in.
+Change this password by {expiry_date}. An account still using it after that date is
+deactivated.
 
-IMPORTANT: You must change your password within {INVITATION_VALID_DAYS} days of receiving this email.
-Your account will be deactivated if you do not change your password by {_format_expiry_date()}.
+How to get started
+  1. Install the Civic app: {settings.APP_DOWNLOAD_URL}
+  2. Sign in with your phone number and the temporary password.
+  3. Choose a new password when the app asks.
+  4. Complete your profile, then start accepting tasks.
 
-How to get started:
-1. Download the Civic mobile app from the App Store or Google Play.
-2. Open the app and log in with your phone number and temporary password, or use OTP if available.
-3. Change your password immediately when prompted.
-4. Complete your profile and begin accepting tasks.
+Civic will never ask for this password by phone, SMS or email.
 
-Need help? Contact your administrator or email {settings.SUPPORT_EMAIL}.
+Need help? Email {settings.SUPPORT_EMAIL} or visit {settings.APP_HELP_URL}
 
-Useful links:
-- App download: {settings.APP_DOWNLOAD_URL}
-- Help center: {settings.APP_HELP_URL}
-
-Best regards,
-The Civic Team"""
+The Civic Team
+This is an automated message; replies are not monitored."""
 
 
 def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
-    """Build HTML version of the invitation email.
+    """The HTML part, in the look of the Civic admin console and app.
 
-    Every value is escaped: the name is typed by an admin, and a random password can contain
-    characters such as ``<`` or ``&`` that HTML would otherwise swallow.
+    Tables and inline styles only: Gmail, Outlook and Apple Mail all render those the same,
+    while a <style> block is dropped by some of them. Every value is escaped: the name is
+    typed by an admin, and a random password can contain characters such as ``<`` or ``&``.
     """
-    greeting = (
-        f"Hello <strong>{html.escape(worker_name.title())}</strong>,"
-        if worker_name and worker_name.strip()
-        else "Hello,"
-    )
+    name = html.escape(worker_name.title()) if worker_name and worker_name.strip() else ""
+    greeting = f"Hello {name}," if name else "Hello,"
     expiry_date = _format_expiry_date()
     safe_phone = html.escape(phone)
+    phone_link = html.escape(
+        "tel:" + "".join(c for c in phone if c.isdigit() or c == "+"), quote=True
+    )
     safe_password = html.escape(temp_password)
     download_url = html.escape(settings.APP_DOWNLOAD_URL, quote=True)
+    help_url = html.escape(settings.APP_HELP_URL, quote=True)
     support_email = html.escape(settings.SUPPORT_EMAIL, quote=True)
+    preheader = (
+        f"Your Civic worker account is ready. Change the temporary password by {expiry_date}."
+    )
+    colors = EMAIL_COLORS
+
+    steps = (
+        "Install the Civic app from the App Store or Google Play.",
+        "Sign in with your phone number and the temporary password.",
+        "Choose a new password when the app asks.",
+        "Complete your profile, then start accepting tasks.",
+    )
+    step_rows = "".join(
+        f"""<tr>
+          <td width="28" valign="top" style="padding:0 12px 12px 0;">
+            <div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:{colors["primary-soft"]};color:{colors["primary"]};font-size:12px;font-weight:700;text-align:center;">{number}</div>
+          </td>
+          <td valign="top" style="padding:2px 0 12px 0;font-size:14px;line-height:20px;color:{colors["ink-muted"]};">{text}</td>
+        </tr>"""
+        for number, text in enumerate(steps, start=1)
+    )
 
     return f"""<!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <meta charset="utf-8">
-    <style>
-        body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #333; }}
-        .container {{ max-width: 600px; margin: 0 auto; padding: 20px; }}
-        .header {{ background-color: #1a56db; color: white; padding: 20px; border-radius: 8px; text-align: center; }}
-        .content {{ background-color: #f9fafb; padding: 30px; border-radius: 8px; margin-top: 20px; }}
-        .credentials {{ background-color: white; border: 2px solid #e5e7eb; padding: 20px; border-radius: 6px; margin: 20px 0; }}
-        .credential-row {{ margin: 12px 0; font-family: monospace; }}
-        .label {{ color: #6b7280; font-weight: 600; }}
-        .value {{ color: #000; font-size: 16px; margin-top: 4px; }}
-        .warning {{ background-color: #fef3c7; border-left: 4px solid #f59e0b; padding: 12px; margin: 20px 0; border-radius: 4px; }}
-        .footer {{ text-align: center; color: #9ca3af; font-size: 12px; margin-top: 30px; }}
-        .button {{ display: inline-block; background-color: #1a56db; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; margin: 20px 0; }}
-    </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
+  <title>{html.escape(INVITATION_SUBJECT)}</title>
 </head>
-<body>
-    <div class="container">
-        <div class="header">
-            <h1 style="margin: 0;">Welcome to Civic</h1>
-            <p style="margin: 10px 0 0 0;">Worker Account Invitation</p>
-        </div>
+<body style="margin:0;padding:0;background:{colors["canvas"]};">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">{html.escape(preheader)}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{colors["canvas"]};">
+    <tr>
+      <td align="center" style="padding:32px 16px;font-family:{EMAIL_FONT};">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
 
-        <div class="content">
-            <p>{greeting}</p>
-            <p>You have been invited to join <strong>Civic</strong> as a Worker. Below are your temporary login credentials:</p>
+          <tr>
+            <td style="padding:0 4px 20px 4px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td width="36" height="36" align="center" valign="middle" style="width:36px;height:36px;border-radius:9px;background:{colors["primary"]};color:{colors["on-primary"]};font-size:18px;font-weight:700;">C</td>
+                  <td style="padding-left:10px;">
+                    <div style="font-size:16px;font-weight:700;color:{colors["ink"]};line-height:20px;">Civic</div>
+                    <div style="font-size:12px;color:{colors["primary"]};line-height:16px;">Community Platform</div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
 
-            <div class="credentials">
-                <div class="credential-row">
-                    <div class="label">Phone Number:</div>
-                    <div class="value">{safe_phone}</div>
-                </div>
-                <div class="credential-row">
-                    <div class="label">Temporary Password:</div>
-                    <div class="value">{safe_password}</div>
-                </div>
-            </div>
+          <tr>
+            <td style="background:{colors["surface"]};border:1px solid {colors["border"]};border-radius:12px;padding:32px;">
+              <h1 style="margin:0 0 16px 0;font-size:22px;line-height:28px;font-weight:700;color:{colors["ink"]};">Your worker account is ready</h1>
+              <p style="margin:0 0 8px 0;font-size:15px;line-height:22px;color:{colors["ink"]};">{greeting}</p>
+              <p style="margin:0 0 24px 0;font-size:15px;line-height:22px;color:{colors["ink-muted"]};">An administrator has created a Civic worker account for you. Use these details to sign in to the Civic app for the first time.</p>
 
-            <div class="warning">
-                <strong style="color: #d97706;">⚠️ Important:</strong>
-                <p style="margin: 8px 0 0 0; color: #b45309;">You must change your password within <strong>{INVITATION_VALID_DAYS} days</strong> of receiving this email. Your account will be deactivated if you do not change your password by <strong>{expiry_date}</strong>.</p>
-            </div>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:{colors["surface-tint"]};border-radius:10px;">
+                <tr>
+                  <td style="padding:20px 20px 8px 20px;">
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:{colors["ink-subtle"]};">Phone number</div>
+                    <div style="padding-top:4px;font-size:16px;line-height:22px;color:{colors["ink"]};"><a href="{phone_link}" style="color:{colors["ink"]};text-decoration:none;">{safe_phone}</a></div>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:12px 20px 20px 20px;">
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:{colors["ink-subtle"]};">Temporary password</div>
+                    <div style="margin-top:6px;padding:12px 14px;background:{colors["surface"]};border:1px dashed {colors["border"]};border-radius:8px;font-family:{EMAIL_MONO_FONT};font-size:20px;line-height:26px;letter-spacing:1px;color:{colors["ink"]};">{safe_password}</div>
+                  </td>
+                </tr>
+              </table>
 
-            <h3 style="color: #1a56db;">Getting Started:</h3>
-            <ol>
-                <li>Download the Civic mobile app from the App Store or Google Play.</li>
-                <li>Open the app and log in with your phone number and temporary password, or use OTP if available.</li>
-                <li>Change your password immediately when prompted.</li>
-                <li>Complete your profile and start accepting tasks.</li>
-            </ol>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;background:{colors["warning-soft"]};border-radius:10px;">
+                <tr>
+                  <td style="padding:14px 16px;font-size:14px;line-height:20px;color:{colors["warning-strong"]};">
+                    Change this password by <strong>{expiry_date}</strong>. An account still using it after that date is deactivated.
+                  </td>
+                </tr>
+              </table>
 
-            <div style="margin-top: 20px;">
-                <a href="{download_url}" class="button">Download the App</a>
-            </div>
+              <h2 style="margin:28px 0 14px 0;font-size:16px;line-height:22px;font-weight:700;color:{colors["ink"]};">How to get started</h2>
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                {step_rows}
+              </table>
 
-            <p style="margin-top: 24px; color: #374151;">This password is randomly generated and only visible in this email. Keep it secure and do not share it.</p>
-            <p style="margin-top: 18px; color: #6b7280;">Need help? Contact your administrator or email <a href="mailto:{support_email}" style="color: #1a56db; text-decoration: none;">{support_email}</a>.</p>
-        </div>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:12px;">
+                <tr>
+                  <td align="center" style="border-radius:8px;background:{colors["primary"]};">
+                    <a href="{download_url}" style="display:inline-block;padding:12px 22px;font-size:15px;font-weight:600;color:{colors["on-primary"]};text-decoration:none;border-radius:8px;">Get the Civic app</a>
+                  </td>
+                </tr>
+              </table>
 
-        <div class="footer">
-            <p>© Civic Platform. All rights reserved.</p>
-            <p>This is an automated email. Please do not reply directly to this message.</p>
-        </div>
-    </div>
+              <p style="margin:28px 0 0 0;padding-top:20px;border-top:1px solid {colors["border"]};font-size:13px;line-height:19px;color:{colors["ink-subtle"]};">Civic will never ask for this password by phone, SMS or email. Keep it to yourself until you have changed it.</p>
+            </td>
+          </tr>
+
+          <tr>
+            <td align="center" style="padding:24px 16px 0 16px;font-size:12px;line-height:18px;color:{colors["ink-subtle"]};">
+              Need help? Email <a href="mailto:{support_email}" style="color:{colors["primary"]};text-decoration:none;">{support_email}</a> or visit the <a href="{help_url}" style="color:{colors["primary"]};text-decoration:none;">help centre</a>.<br>
+              © Civic Platform · This is an automated message; replies are not monitored.
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>"""
 
