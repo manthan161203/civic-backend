@@ -60,11 +60,12 @@ SMS_DOWN: dict[int | str, dict[str, Any]] = {503: {"description": "The SMS could
 async def send_sign_in_code(
     request: Request, body: SendOTPRequest, session: AsyncSession = Depends(get_async_session)
 ) -> ApiResponse[SendOTPResponse]:
-    code = await auth_service.send_sign_in_code(session, body.phone)
+    sent = await auth_service.send_sign_in_code(session, body.phone)
     return ApiResponse(
         data=SendOTPResponse(
-            message="OTP sent successfully",
-            dev_otp=code if settings.OTP_ECHO_IN_RESPONSE else None,
+            # Says where the code went (phone or email), so the app can tell the user.
+            message=sent.message,
+            dev_otp=sent.code if settings.OTP_ECHO_IN_RESPONSE else None,
         )
     )
 

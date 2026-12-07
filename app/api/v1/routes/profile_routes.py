@@ -116,11 +116,11 @@ async def send_phone_change_code(
     current_user: User = Depends(get_current_user_async),
     session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[SendOTPResponse]:
-    code = await profile_service.send_phone_change_code(session, current_user, body.new_phone)
+    sent = await profile_service.send_phone_change_code(session, current_user, body.new_phone)
     return ApiResponse(
         data=SendOTPResponse(
             message="OTP sent to new phone number",
-            dev_otp=code if settings.OTP_ECHO_IN_RESPONSE else None,
+            dev_otp=sent.code if settings.OTP_ECHO_IN_RESPONSE else None,
         )
     )
 

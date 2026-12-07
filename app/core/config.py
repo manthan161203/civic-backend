@@ -195,6 +195,11 @@ class Settings(BaseSettings):
     AADHAAR_BACKEND: Literal["surepass", "idfy", "console"] = "surepass"
     GOOGLE_AUTH_BACKEND: Literal["google", "console"] = "google"
 
+    # Where one-time codes (sign-in, password reset) go: "sms" through SMS_BACKEND; "email" to
+    # the account's email address through EMAIL_BACKEND, while SMS sender registration (DLT) is
+    # pending; or "both". A phone-number change is always proved by SMS to the new number.
+    OTP_DELIVERY: Literal["sms", "email", "both"] = "sms"
+
     # Optional integrations — only validated in production when switched on.
     GOOGLE_AUTH_ENABLED: bool = False
     AADHAAR_ENABLED: bool = False
@@ -255,7 +260,14 @@ class Settings(BaseSettings):
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""
+    # The DLT-approved one-time-code template, sent through MSG91's OTP API.
     MSG91_TEMPLATE_ID: str = ""
+    # Issue status texts (assigned, work started, resolved): one DLT-approved flow per language,
+    # each with the variables issue_type, issue_number and update. A language without its own
+    # flow falls back to English; with no flow at all, status texts are not sent.
+    MSG91_STATUS_FLOW_ID_EN: str = ""
+    MSG91_STATUS_FLOW_ID_HI: str = ""
+    MSG91_STATUS_FLOW_ID_GU: str = ""
 
     # ── Push — Firebase FCM ───────────────────────────────────────────────────
     FIREBASE_CREDENTIALS_PATH: str = "credentials/firebase-adminsdk.json"
@@ -561,10 +573,10 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
         return problems
 
     # ── Credentials only a serving process needs ─────────────────────────────
-    # SMS is first because it matters most: phone OTP is the only login path
-    # that works for every role, and the bootstrap admin has no password. If
-    # MSG91 is misconfigured, nobody can log in — including you.
-    if s.SMS_BACKEND == "msg91":
+    # Codes are first because they matter most: the one-time code is the only login path
+    # that works for every role, and the bootstrap admin has no password. If its channel
+    # is misconfigured, nobody can log in — including you.
+    if s.SMS_BACKEND == "msg91" and s.OTP_DELIVERY in ("sms", "both"):
         if not s.MSG91_API_KEY:
             problems.append(
                 "MSG91_API_KEY is not set — no user could log in, since phone "
@@ -572,6 +584,12 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
             )
         if not s.MSG91_TEMPLATE_ID:
             problems.append("MSG91_TEMPLATE_ID is not set")
+    # Email codes need a real mail server; the console backend is already refused above.
+    if s.OTP_DELIVERY in ("email", "both") and s.EMAIL_BACKEND == "smtp" and not s.SMTP_HOST:
+        problems.append(
+            "OTP_DELIVERY sends sign-in codes by email, but SMTP_HOST is not set — "
+            "nobody could sign in with a code"
+        )
 
     if s.EMAIL_BACKEND == "smtp":
         for field in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"):
@@ -639,6 +657,18 @@ def collect_warnings(s: "Settings") -> List[str]:
                 "SETUP_TOKEN is not set — POST /setup/admin is unauthenticated "
                 "while no admin account exists"
             )
+
+    if s.OTP_DELIVERY == "email":
+        notes.append(
+            "OTP_DELIVERY=email — sign-in codes go to the account's email address; a phone "
+            "number with no account email cannot get a code, and phone-number changes are "
+            "refused until SMS is set up"
+        )
+    if s.SMS_BACKEND == "msg91" and not s.MSG91_STATUS_FLOW_ID_EN:
+        notes.append(
+            "MSG91_STATUS_FLOW_ID_EN is not set — issue status texts (assigned, work started, "
+            "resolved) are not sent by SMS"
+        )
 
     # Without this note a deploy with no AI key starts cleanly while every AI feature is
     # silently off. A warning, not a failure: running without AI is a legitimate choice.

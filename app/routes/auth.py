@@ -53,9 +53,9 @@ router = APIRouter(prefix="/auth", tags=["Auth (legacy)"])
 async def send_otp_route(
     request: Request, body: SendOTPRequest, session: AsyncSession = Depends(get_async_session)
 ) -> SendOTPResponse:
-    code = await auth_service.send_sign_in_code(session, body.phone)
+    sent = await auth_service.send_sign_in_code(session, body.phone)
     return SendOTPResponse(
-        message="OTP sent successfully", dev_otp=code if settings.OTP_ECHO_IN_RESPONSE else None
+        message=sent.message, dev_otp=sent.code if settings.OTP_ECHO_IN_RESPONSE else None
     )
 
 

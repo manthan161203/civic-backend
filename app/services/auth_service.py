@@ -8,6 +8,7 @@ so they never include provider errors, codes or tokens.
 import asyncio
 import re
 import uuid
+from dataclasses import dataclass
 from typing import Optional
 
 from sqlalchemy.exc import IntegrityError
@@ -28,8 +29,12 @@ from app.core.security import hash_password, verify_password
 from app.models.user_model import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schemas import RegisterRequest, TokenResponse, UserResponse
+from app.services.otp_delivery_service import (
+    NoEmailForCodeError,
+    deliver_code,
+    plan_code_delivery,
+)
 from app.services.otp_service import OtpCooldownError, OtpPurpose, consume_otp, issue_otp
-from app.services.sms_service import send_otp
 from app.services.token_service import (
     TokenPair,
     claim_refresh_token,
@@ -47,6 +52,16 @@ INVALID_CODE_MESSAGE = "Invalid or expired OTP"
 DEACTIVATED_MESSAGE = "Account is deactivated"
 INVALID_CREDENTIALS_MESSAGE = "Invalid credentials"
 SMS_FAILED_MESSAGE = "Failed to send OTP via SMS. Please try again."
+EMAIL_FAILED_MESSAGE = "Failed to send the code by email. Please try again."
+
+
+@dataclass(frozen=True)
+class SentCode:
+    """A code that went out: the code itself (echoed only in development) and the message that
+    tells the user where to look for it (their phone, their email, or both)."""
+
+    code: str
+    message: str
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -116,8 +131,14 @@ async def _finish_sign_in(
     )
 
 
-async def send_phone_code(session: AsyncSession, phone: str, purpose: OtpPurpose) -> str:
-    """Issue a code and text it. Raises 429 inside the cooldown and 503 when SMS fails."""
+async def send_phone_code(session: AsyncSession, phone: str, purpose: OtpPurpose) -> SentCode:
+    """Issue a code and send it where OTP_DELIVERY says (SMS, the account's email, or both).
+
+    Raises 429 inside the cooldown and 503 when no channel took the code. Where the code can
+    go is settled first (``plan_code_delivery`` raises 400 or 503 when nowhere), so such a
+    request stores no code and starts no cooldown.
+    """
+    delivery = await plan_code_delivery(session, phone, purpose)
     try:
         code = await issue_otp(session, phone, purpose)
     except OtpCooldownError as cooldown:
@@ -125,17 +146,19 @@ async def send_phone_code(session: AsyncSession, phone: str, purpose: OtpPurpose
             f"Please wait {cooldown.retry_after_seconds} seconds before requesting another OTP.",
             cooldown.retry_after_seconds,
         ) from cooldown
-    if not await send_otp(phone, code):
-        logger.error("SMS delivery failed for a %s code", purpose.value)
-        raise ServiceUnavailableError(SMS_FAILED_MESSAGE)
-    return code
+    if not await deliver_code(delivery, code, purpose):
+        logger.error("Delivery failed for a %s code", purpose.value)
+        raise ServiceUnavailableError(
+            SMS_FAILED_MESSAGE if delivery.phone else EMAIL_FAILED_MESSAGE
+        )
+    return SentCode(code=code, message=delivery.sent_message)
 
 
 # ── Phone code ────────────────────────────────────────────────────────────────
 
 
-async def send_sign_in_code(session: AsyncSession, phone: str) -> str:
-    """Text a sign-in code to ``phone`` and return it (the route echoes it only in development)."""
+async def send_sign_in_code(session: AsyncSession, phone: str) -> SentCode:
+    """Send a sign-in code for ``phone``; the route echoes the code only in development."""
     return await send_phone_code(session, phone, OtpPurpose.LOGIN)
 
 
@@ -220,10 +243,13 @@ async def request_password_reset(session: AsyncSession, identifier: str) -> None
         user = await _find_by_identifier(session, identifier)
         if user is None or not user.phone:
             return
+        delivery = await plan_code_delivery(session, user.phone, OtpPurpose.PASSWORD_RESET)
         code = await issue_otp(session, user.phone, OtpPurpose.PASSWORD_RESET)
-        if not await send_otp(user.phone, code):
-            logger.error("SMS delivery failed for a password-reset code (user %s)", user.id)
-    except OtpCooldownError:
+        if not await deliver_code(delivery, code, OtpPurpose.PASSWORD_RESET):
+            logger.error("Delivery failed for a password-reset code (user %s)", user.id)
+    except (OtpCooldownError, NoEmailForCodeError):
+        # No email on the account while codes go by email: nothing to send, and the same
+        # generic answer as for an unknown account.
         return
     except Exception:
         # Still a generic success to the caller; the failure is in the log.

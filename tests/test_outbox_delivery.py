@@ -81,7 +81,7 @@ async def test_status_sms_is_queued_not_sent_during_auto_assignment(
 ):
     monkeypatch.setattr(settings, "SMS_BACKEND", "msg91")
     monkeypatch.setattr(settings, "MSG91_API_KEY", "test-key")  # pragma: allowlist secret
-    monkeypatch.setattr(settings, "MSG91_TEMPLATE_ID", "test-template")
+    monkeypatch.setattr(settings, "MSG91_STATUS_FLOW_ID_EN", "test-status-flow")
     http_post = MagicMock()
     monkeypatch.setattr("httpx.Client.post", http_post)
     reporter = await make_async_user(async_session)

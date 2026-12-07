@@ -31,7 +31,7 @@ from app.schemas.profile_schemas import (
     ExportedRewardTransaction,
     MyDataExport,
 )
-from app.services.auth_service import INVALID_CODE_MESSAGE, send_phone_code
+from app.services.auth_service import INVALID_CODE_MESSAGE, SentCode, send_phone_code
 from app.services.otp_service import OtpPurpose, consume_otp
 from app.services.storage import upload_image_or_raise
 from app.services.token_service import end_all_sessions
@@ -114,8 +114,8 @@ async def update_profile_photo(
     return user
 
 
-async def send_phone_change_code(session: AsyncSession, user: User, new_phone: str) -> str:
-    """Text a code to the new number, to prove the user has it."""
+async def send_phone_change_code(session: AsyncSession, user: User, new_phone: str) -> SentCode:
+    """Text a code to the new number, to prove the user has it (always by SMS, never email)."""
     if await UserRepository(session).is_phone_taken(new_phone, except_user_id=user.id):
         raise ConflictError(PHONE_TAKEN_MESSAGE)
     return await send_phone_code(session, new_phone, OtpPurpose.PHONE_CHANGE)

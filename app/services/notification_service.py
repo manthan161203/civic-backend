@@ -22,7 +22,7 @@ Usage:
 import uuid
 from datetime import timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -360,24 +360,45 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     },
 }
 
-# SMS templates for key lifecycle events (short, SMS-friendly)
-_SMS_TEMPLATES: dict[str, dict[str, str]] = {
+# Issue status texts sent by SMS. India's DLT rules let a business send only texts registered
+# word for word, so each language has ONE template and the specifics are its variables:
+# issue_type, issue_number, and update (what happened). Register exactly these texts, with each
+# {name} written as DLT's variable ({#var#}) and named the same in the MSG91 flow; the flow IDs
+# go in MSG91_STATUS_FLOW_ID_EN / _HI / _GU. Each update phrase stays under DLT's 30-character
+# limit for one variable.
+STATUS_SMS_TEMPLATES: dict[str, str] = {
+    "en": "Civic: your {issue_type} report #{issue_number} {update}. Track it in the Civic app.",
+    "hi": "Civic: आपकी {issue_type} रिपोर्ट #{issue_number} {update}। Civic ऐप में देखें।",
+    "gu": "Civic: તમારી {issue_type} ફરિયાદ #{issue_number} {update}. Civic એપમાં જુઓ.",
+}
+STATUS_SMS_UPDATES: dict[str, dict[str, str]] = {
     "assigned": {
-        "en": "Your {issue_type} report #{issue_id_short} has been assigned to a worker. Track it in the Civic app.",
-        "hi": "आपकी {issue_type} रिपोर्ट #{issue_id_short} एक कर्मचारी को सौंपी गई। Civic ऐप में ट्रैक करें।",
-        "gu": "તમારી {issue_type} ફરિયાદ #{issue_id_short} કર્મચારીને સોંપાઈ. Civic એપમાં ટ્રૅક કરો.",
+        "en": "has been assigned to a worker",
+        "hi": "एक कर्मचारी को सौंपी गई है",
+        "gu": "કર્મચારીને સોંપાઈ છે",
     },
     "in_progress": {
-        "en": "Work started on your {issue_type} report #{issue_id_short}. A worker is on it!",
-        "hi": "आपकी {issue_type} रिपोर्ट #{issue_id_short} पर काम शुरू हुआ। कर्मचारी काम कर रहा है!",
-        "gu": "તમારી {issue_type} ફરિયાદ #{issue_id_short} પર કામ શરૂ. કર્મચારી કામ કરી રહ્યો છે!",
+        "en": "is being worked on",
+        "hi": "पर काम शुरू हो गया है",
+        "gu": "પર કામ શરૂ થયું છે",
     },
     "resolved": {
-        "en": "Your {issue_type} issue #{issue_id_short} has been resolved! Open the Civic app to rate the service.",
-        "hi": "आपकी {issue_type} समस्या #{issue_id_short} हल हो गई! सेवा रेट करने के लिए Civic ऐप खोलें।",
-        "gu": "તમારી {issue_type} સમસ્યા #{issue_id_short} ઉકેલાઈ! સેવા રેટ કરવા Civic એપ ખોલો.",
+        "en": "has been resolved",
+        "hi": "हल हो गई है",
+        "gu": "ઉકેલાઈ ગઈ છે",
     },
 }
+MSG91_FLOW_URL = "https://control.msg91.com/api/v5/flow"
+MSG91_TIMEOUT_SECONDS = 10
+
+
+def _status_flow_id(lang: str) -> str:
+    """The MSG91 flow for status texts in ``lang``, or "" when none is configured."""
+    return {
+        "en": settings.MSG91_STATUS_FLOW_ID_EN,
+        "hi": settings.MSG91_STATUS_FLOW_ID_HI,
+        "gu": settings.MSG91_STATUS_FLOW_ID_GU,
+    }.get(lang, "")
 
 
 def _localize(lang: Optional[str], key: str, **kwargs) -> tuple[str, str]:
@@ -670,36 +691,74 @@ def queue_status_sms(
     phone: Optional[str],
     lang: Optional[str],
     sms_key: str,
-    **kwargs,
+    *,
+    issue_type: str,
+    issue_id_short: str,
 ) -> bool:
     """Queue an SMS status update for key issue lifecycle events. Commits.
 
-    Only keys with an SMS template are sent (assigned, in_progress, resolved). The jobs
-    process delivers it through MSG91 (``deliver_sms``); requests never call MSG91.
+    Only keys with an update phrase are sent (assigned, in_progress, resolved). The jobs
+    process delivers it through MSG91 (``deliver_sms``); requests never call MSG91. The message
+    is queued with its template variables, because MSG91 sends DLT-registered templates, not
+    free text; the rendered text is what the console backend logs.
 
     Returns:
-        True if a message was queued.
+        True if a message was queued; False when there is no phone, no such update, or no MSG91
+        flow configured to send it (queuing it would only retry until it died).
     """
     if not phone:
         return False
-    template = _SMS_TEMPLATES.get(sms_key)
-    if not template:
+    updates = STATUS_SMS_UPDATES.get(sms_key)
+    if not updates:
         return False
-    lang = lang if lang in ("en", "hi", "gu") else "en"
-    queue_sms(db, phone=phone, message=template.get(lang, template["en"]).format(**kwargs))
+    lang = lang if lang in STATUS_SMS_TEMPLATES else "en"
+    if settings.SMS_BACKEND != "console":
+        if not _status_flow_id(lang):
+            lang = "en"
+        if not _status_flow_id(lang):
+            return False
+    variables = {
+        "issue_type": issue_type.replace("_", " "),
+        "issue_number": issue_id_short,
+        "update": updates[lang],
+    }
+    queue_sms(
+        db,
+        phone=phone,
+        message=STATUS_SMS_TEMPLATES[lang].format(**variables),
+        template={"lang": lang, "variables": variables},
+    )
     return True
 
 
-def deliver_sms(phone: str, message: str) -> bool:
-    """Send one text message through MSG91. Called only by the outbox drainer."""
+def deliver_sms(phone: str, message: str, template: Optional[dict[str, Any]] = None) -> bool:
+    """Send one status text through MSG91's flow API. Called only by the outbox drainer.
+
+    ``template`` holds the language and variables of a DLT-registered status template; a text
+    queued without one cannot go through MSG91, which sends only registered templates.
+    """
     if settings.SMS_BACKEND == "console":
         logger.info("[console] SMS → %s: %s", mask_phone(phone), message)
         return True
 
     # Not `return True`: an unconfigured MSG91 means the status update was never
     # delivered, and the outbox should record that and retry.
-    if not settings.MSG91_API_KEY or not settings.MSG91_TEMPLATE_ID:
+    if not settings.MSG91_API_KEY:
         logger.error("MSG91 is not configured — cannot send status SMS to %s", mask_phone(phone))
+        return False
+    if not template:
+        logger.error(
+            "A free-text SMS to %s cannot go through MSG91, which sends only DLT templates",
+            mask_phone(phone),
+        )
+        return False
+    flow_id = _status_flow_id(template["lang"])
+    if not flow_id:
+        logger.error(
+            "No MSG91 status flow for language %s — cannot send status SMS to %s",
+            template["lang"],
+            mask_phone(phone),
+        )
         return False
 
     import httpx
@@ -710,16 +769,34 @@ def deliver_sms(phone: str, message: str) -> bool:
         "content-type": "application/json",
     }
     payload = {
-        "flow_id": settings.MSG91_TEMPLATE_ID,
-        "mobiles": phone.lstrip("+"),
-        "message": message,
+        "template_id": flow_id,
+        "short_url": "0",
+        "recipients": [{"mobiles": phone.lstrip("+"), **template["variables"]}],
     }
-    with httpx.Client(timeout=10) as client:
-        resp = client.post("https://control.msg91.com/api/v5/flow/", json=payload, headers=headers)
-    if resp.status_code == 200:
+    try:
+        with httpx.Client(timeout=MSG91_TIMEOUT_SECONDS) as client:
+            response = client.post(MSG91_FLOW_URL, json=payload, headers=headers)
+        response_body = response.json()
+    except httpx.HTTPError:
+        logger.warning(
+            "Could not reach MSG91 for a status SMS to %s", mask_phone(phone), exc_info=True
+        )
+        return False
+    except ValueError:
+        logger.warning(
+            "MSG91 answered a status SMS to %s with a body that is not JSON", mask_phone(phone)
+        )
+        return False
+    # MSG91 can answer 200 with {"type": "error"}: only "success" in the body means it went out.
+    if response.status_code == 200 and response_body.get("type") == "success":
         logger.info("SMS status update sent to %s", mask_phone(phone))
         return True
-    logger.warning("SMS send failed for %s: %s", mask_phone(phone), resp.status_code)
+    logger.warning(
+        "MSG91 refused a status SMS to %s: status=%s, message=%s",
+        mask_phone(phone),
+        response.status_code,
+        response_body.get("message"),
+    )
     return False
 
 
