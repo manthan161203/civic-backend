@@ -412,7 +412,11 @@ setup; the AI features; then P5 and P6.
         `AI_TRANSLATION_ENABLED`): a worker or admin who can read the issue gets its description
         and the comments they can read in en, hi or gu, in one model call cached for a week by
         content; the originals are unchanged; a failed answer is never cached
-  - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule
+  - [x] duplicates by meaning (`semantic_duplicate_service`, migration `o3d4e5f6a7`,
+        `AI_SEMANTIC_DUPLICATES_ENABLED`): a new report's description is embedded
+        (`issues.description_embedding REAL[]`) and compared in Python with the embedded originals
+        of any type within 50 m and 48 h; at cosine 0.88 or more it is marked a duplicate as the
+        type rule does; no backfill (the owner's choice)
   - [ ] a written explanation of the worker suggestions (moved here from admin 2, which ranks and
         gives the reasons in code), behind its own setting
 
