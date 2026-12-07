@@ -18,8 +18,8 @@ from app.models.issue_vote_model import IssueVote
 from app.models.notification import Notification
 from app.models.reward import RewardTransaction, UserBadge
 from app.models.ward_subscription import WardSubscription
-from app.models.worker_complaint import WorkerComplaint
-from app.models.worker_shift import WorkerShift
+from app.models.worker_complaint_model import WorkerComplaint
+from app.models.worker_shift_model import WorkerShift
 
 EXPORTED_NOTIFICATION_LIMIT = 200
 

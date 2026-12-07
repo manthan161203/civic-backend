@@ -26,18 +26,6 @@ class WorkerStatusUpdate(BaseModel):
     is_online: bool = Field(..., description="true = available for tasks, false = offline")
 
 
-class LocationUpdate(BaseModel):
-    """Request body for ``PUT /workers/location``.
-
-    Attributes:
-        latitude: GPS latitude (-90 to +90).
-        longitude: GPS longitude (-180 to +180).
-    """
-
-    latitude: float = Field(..., ge=-90, le=90, description="GPS latitude")
-    longitude: float = Field(..., ge=-180, le=180, description="GPS longitude")
-
-
 class TaskAcceptReject(BaseModel):
     """Request body for ``POST /workers/tasks/{id}/reject``.
 

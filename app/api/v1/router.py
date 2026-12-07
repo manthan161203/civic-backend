@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from app.api.v1.routes.admin import custom_issue_type_routes as admin_custom_issue_type_routes
 from app.api.v1.routes.admin import dispute_routes as admin_dispute_routes
 from app.api.v1.routes.admin import survey_routes as admin_survey_routes
+from app.api.v1.routes.admin import worker_complaint_routes as admin_worker_complaint_routes
 from app.api.v1.routes import (
     ai_routes,
     auth_routes,
@@ -22,6 +23,8 @@ from app.api.v1.routes import (
     location_routes,
     profile_routes,
     survey_routes,
+    worker_complaint_routes,
+    worker_routes,
     worker_task_routes,
 )
 
@@ -56,6 +59,9 @@ api_v1_router.include_router(dispute_routes.router)
 api_v1_router.include_router(survey_routes.router)
 api_v1_router.include_router(custom_issue_type_routes.router)
 api_v1_router.include_router(worker_task_routes.router)
+api_v1_router.include_router(worker_routes.router)
+api_v1_router.include_router(worker_complaint_routes.router)
 api_v1_router.include_router(admin_dispute_routes.router)
 api_v1_router.include_router(admin_survey_routes.router)
 api_v1_router.include_router(admin_custom_issue_type_routes.router)
+api_v1_router.include_router(admin_worker_complaint_routes.router)

@@ -1,9 +1,9 @@
 """
 Worker Routes (legacy paths)
 ============================
-The task endpoints are adapters over ``app/services/worker_task_service.py``, which
-``/api/v1/workers/me`` also serves; they keep the old response shapes. Status, location
-and the leaderboard move with their own domains (roadmap P4).
+Adapters over ``worker_task_service`` and ``worker_service``, which ``/api/v1/workers/me``
+also serves; they keep the old response shapes. The leaderboard moves with rewards
+(roadmap P4).
 """
 
 import uuid
@@ -18,13 +18,17 @@ from app.core.database import get_async_session
 from app.core.deps import require_role, require_role_async
 from app.core.logger import get_logger
 from app.core.pagination import PageParams
-from app.core.time import now_utc
 from app.database import get_db
 from app.models.user_model import User
 from app.schemas.issue_schemas import IssueResponse
-from app.schemas.worker import LocationUpdate, TaskAcceptReject, WorkerStatusUpdate
+from app.schemas.worker import TaskAcceptReject, WorkerStatusUpdate
+from app.schemas.worker_schemas import (
+    WorkerAvailabilityRequest,
+    WorkerLocationRequest,
+    WorkerLocationResponse,
+)
 from app.schemas.worker_task_schemas import WorkerTaskStatsResponse
-from app.services import worker_task_service
+from app.services import worker_service, worker_task_service
 from app.services.issue_command_service import UploadedPhoto
 from app.services.utils import get_users_by_role, validate_issue_status_filter
 
@@ -39,42 +43,20 @@ HISTORY_STATUSES = frozenset(
 )
 
 
-@router.put("/status", response_model=dict)
-def update_worker_status(
+@router.put(
+    "/status",
+    response_model=dict,
+    summary="Legacy: use PUT /api/v1/workers/me/availability",
+)
+async def update_worker_status(
     body: WorkerStatusUpdate,
-    current_user: User = Depends(require_role("worker", "admin")),
-    db: Session = Depends(get_db),
-):
-    """Toggle worker online/offline availability.
-
-    Workers must be online to receive new task assignments via auto-routing.
-
-    **Roles**: worker, admin.
-
-    Returns:
-        ``{"is_online": true/false}``
-
-    Raises:
-        401: Not authenticated.
-        403: User role is not worker or admin.
-    """
-    try:
-        current_user.is_online = body.is_online
-        db.commit()
-    except Exception as e:
-        logger.error(f"Error updating status for worker {current_user.id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to update status. Please try again.",
-        )
-
-    logger.info(
-        f"Worker {current_user.id} status changed to {'online' if body.is_online else 'offline'}"
+    current_user: User = Depends(require_role_async(UserRole.WORKER, UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    availability = await worker_service.update_availability(
+        session, current_user, WorkerAvailabilityRequest(is_online=body.is_online)
     )
-    return {"is_online": current_user.is_online}
-
-
-# NOTE: PUT /availability endpoint is defined in features.py with typed Pydantic model.
+    return {"is_online": availability.is_online}
 
 
 @router.get("/leaderboard", response_model=list[dict])
@@ -271,43 +253,17 @@ async def get_worker_stats(
     return await worker_task_service.get_today_stats(session, current_user)
 
 
-@router.put("/location", response_model=dict)
-def update_location(
-    body: LocationUpdate,
-    current_user: User = Depends(require_role("worker")),
-    db: Session = Depends(get_db),
-):
-    """Update the worker's live GPS location.
-
-    Should be called periodically by the worker app (e.g. every 30-60 seconds)
-    to enable geo-based task routing.
-
-    **Roles**: worker.
-
-    Returns:
-        ``{"latitude", "longitude", "updated_at"}``
-
-    Raises:
-        401: Not authenticated.
-        403: Not a worker.
-    """
-    try:
-        current_user.latitude = body.latitude
-        current_user.longitude = body.longitude
-        current_user.location_updated_at = now_utc()
-        db.commit()
-    except Exception as e:
-        logger.error(f"Error updating location for worker {current_user.id}: {e}", exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to update location.",
-        )
-
-    return {
-        "latitude": body.latitude,
-        "longitude": body.longitude,
-        "updated_at": current_user.location_updated_at,
-    }
+@router.put(
+    "/location",
+    response_model=WorkerLocationResponse,
+    summary="Legacy: use PUT /api/v1/workers/me/location",
+)
+async def update_location(
+    body: WorkerLocationRequest,
+    current_user: User = Depends(require_worker),
+    session: AsyncSession = Depends(get_async_session),
+) -> WorkerLocationResponse:
+    return await worker_service.update_location(session, current_user, body)
 
 
 @router.post(

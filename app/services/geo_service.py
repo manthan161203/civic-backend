@@ -382,38 +382,35 @@ def _select_best(
 
 
 def _split_by_shift(candidates: list, now: datetime, db: Session):
-    """Split candidates into those currently within their shift and those outside.
+    """Split candidates into those on shift at the local ``now`` and those off it.
 
-    Workers with no shifts configured are considered always in-shift.
+    A worker with no shifts at all is always on shift. A worker with a schedule is on
+    shift only while one of their shifts covers ``now``, including yesterday's shift
+    that crossed midnight. Before, a worker with no shift today counted as on shift,
+    and a shift like 22:00-06:00 never matched at all.
 
     Returns:
         (in_shift, out_of_shift) — two lists of User objects.
     """
-    from app.models.worker_shift import WorkerShift
-
-    in_shift, out_of_shift = [], []
-    today_dow = now.weekday()  # 0=Monday
-    current_time = now.strftime("%H:%M")
+    from app.models.worker_shift_model import WorkerShift
+    from app.utils.shift_schedule import is_on_shift
 
     worker_ids = [w.id for w in candidates]
-    shifts = (
+    shifts_by_worker: dict[uuid.UUID, list[tuple[int, str, str]]] = {}
+    for shift in (
         db.query(WorkerShift)
-        .filter(
-            WorkerShift.worker_id.in_(worker_ids),
-            WorkerShift.day_of_week == today_dow,
-            WorkerShift.is_active == True,
-        )
+        .filter(WorkerShift.worker_id.in_(worker_ids), WorkerShift.is_active.is_(True))
         .all()
-    )
-    shift_map = {str(s.worker_id): s for s in shifts}
+    ):
+        shifts_by_worker.setdefault(shift.worker_id, []).append(
+            (shift.day_of_week, shift.start_time, shift.end_time)
+        )
 
+    in_shift, out_of_shift = [], []
     for worker in candidates:
-        shift = shift_map.get(str(worker.id))
-        if shift is None:
-            in_shift.append(worker)
-        elif shift.start_time <= current_time <= shift.end_time:
+        schedule = shifts_by_worker.get(worker.id)
+        if schedule is None or is_on_shift(schedule, now):
             in_shift.append(worker)
         else:
             out_of_shift.append(worker)
-
     return in_shift, out_of_shift
