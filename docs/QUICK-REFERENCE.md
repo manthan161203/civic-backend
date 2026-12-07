@@ -1,227 +1,77 @@
-# 📌 Civic Project - Quick Reference Card
+# Quick reference
 
-**Print this page or bookmark it for quick access!**
+The page to keep open while working on the backend. The full rules are in
+[CLAUDE.md](../CLAUDE.md); setup is in [RUN-LOCALLY.md](../RUN-LOCALLY.md).
 
----
+## Commands
 
-## 🎯 What Was Accomplished?
+| Command | Does |
+|---|---|
+| `make run` / `make run-jobs` | API on 127.0.0.1:8000 with reload / the jobs process |
+| `make migrate` / `make seed` | Dev Postgres (5434) up and migrated / districts, talukas, wards |
+| `make test` / `make test-fast` | All tests with the coverage floor / stop at the first failure |
+| `make lint` / `make format` / `make typecheck` | ruff, ruff with fixes, mypy |
+| `make check` | Everything CI runs |
+| `make migration m="…"` | Autogenerate a migration (ask before any schema change) |
+| `make add pkg=<name>` / `make upgrade` | Add a dependency / move every dependency, then check |
+| `make audit` | Vulnerability and secret scan |
+| `make loadtest-smoke` | 20-user k6 run against a throwaway API and database |
 
-| Component | Count | Status |
-|-----------|-------|--------|
-| Backend Utilities | 21 | ✅ |
-| Backend Exceptions | 8 | ✅ |
-| Backend Constants | 60+ | ✅ |
-| Frontend Files Created | 8 | ✅ |
-| Documentation Files | 5 | ✅ |
-| **TOTAL** | **~17** | **✅ Complete** |
+Run heavy commands one at a time, under `nice -n 19`.
 
----
+## Where things go
 
-## 📚 Documentation Files
+| You are adding | Put it in |
+|---|---|
+| A route | `app/api/v1/routes/<domain>_routes.py` (admin: `app/api/v1/routes/admin/`), registered in `app/api/v1/router.py` |
+| Business logic | `app/services/<domain>_service.py`; it owns the transaction |
+| A query | `app/repositories/<domain>_repository.py` on `BaseRepository`; never commit there |
+| Request and response models | `app/schemas/<domain>_schemas.py` |
+| A table or column | `app/models/<entity>_model.py` plus a migration in `alembic/versions/` |
+| A third-party call | `app/integrations/<area>/<provider>_client.py`, with a `console` backend |
+| A background task | `app/jobs/<job>_job.py`, called from `job_runner.py` |
+| A constant or enum | `app/constants/<topic>.py` (`StrEnum` for roles, statuses, priorities) |
+| A setting | `app/core/config.py` plus `.env.example`, and a README row if people set it |
+| A test | `tests/test_<domain>_<topic>.py`; helpers in `tests/support/` |
 
-| File | Purpose | Time | Reader |
-|------|---------|------|--------|
-| the repository `README.md` | Quick overview | 2 min | Managers |
-| the repository `README.md` | Technical deep-dive | 20 min | Architects |
-| `admin/INTEGRATION_GUIDE.md` and `mobile/INTEGRATION_GUIDE.md` | Implementation guide | 15 min | Developers |
+## Helpers to reuse, not rewrite
 
----
+| Need | Use |
+|---|---|
+| Current user, role guard | `get_current_user_async`, `require_role_async(UserRole...)` (`app/core/deps.py`) |
+| Limit to an admin's area | `apply_admin_scope`, `user_scope_filter`, `user_in_area` |
+| Which issues a user may see | `restrict_to_listable_issues`, `restrict_to_readable_issues` (`issue_access_service`) |
+| Change an issue safely | `find_live_for_update` (row lock; a timeout is a 409) |
+| Send a push or SMS | `outbox_service.queue_push` / `queue_sms`, or `notification_service.notify` / `queue_status_sms` (all queue; the jobs process sends) |
+| Distance, bounding box | `haversine_km`, `bounding_box` (`app/utils/geo_math.py`) |
+| SLA hours | `sla_hours_for` (`app/constants/sla.py`) |
+| Current time | `now_utc()` (`app/core/time.py`) |
+| Store a photo | `upload_image_or_raise` (`app/services/storage.py`) |
+| Call Gemini | `gemini_client.generate` / `generate_structured` / `embed`; prompts in `prompts.py` |
+| A paged list | `PageParams` / `get_page_params`, `build_page`, `ApiResponse[PageResponse[T]]` |
+| An error | a `CivicException` subclass from `app/core/exceptions.py` |
+| A log line | `get_logger(__name__)` with `%` arguments |
 
-## 🔑 Key Files & Locations
+## Names
 
-### Backend
-```
-app/services/utils.py           ← 21 utility functions
-app/core/exceptions.py          ← 8 custom exceptions  
-app/core/constants.py           ← 60+ constants
-app/main.py                     ← Sentry monitoring
-(7 refactored route files)      ← Using utilities
-```
+`get_` returns one or raises; `find_` returns one or `None`; `list_` returns many;
+`create_`/`update_`/`delete_` write; `is_`/`has_`/`can_`/`should_` return a bool. Units go in
+names (`timeout_seconds`, `radius_km`). No `data`, `temp`, `obj`, `res` or single letters. Test
+names read `test_<subject>_<expected outcome>_<condition>`.
 
-### Frontend - Both Apps
-```
-admin/src/utils/errorHandler.js  ← Error handling
-admin/src/utils/validators.js    ← Input validation
-admin/src/utils/retry.js         ← Retry logic
-admin/src/store/uiStore.js       ← State management
+## Local ports
 
-mobile/src/utils/...            ← Same 4 files
-mobile/src/store/uiStore.js     ← Same 4 files
-```
+| Port | Service |
+|---|---|
+| 8000 | API (`make run`) |
+| 5434 | Dev Postgres: never run Alembic or tests against it |
+| 5435, 6384 | Throwaway test Postgres and Redis (`make test-db`) |
+| 8100 | The API that `make loadtest-smoke` starts and stops |
 
----
+## Before you push
 
-## 💡 Core Features
-
-### 1. Error Handling
-```javascript
-import { getErrorMessage } from '@/utils/errorHandler';
-const msg = getErrorMessage(error);
-```
-
-### 2. Input Validation
-```javascript
-import { reportIssueSchema, validateForm } from '@/utils/validators';
-const errors = validateForm(data, reportIssueSchema);
-```
-
-### 3. Retry Logic
-```javascript
-import { withRetry } from '@/utils/retry';
-const data = await withRetry(() => api.get('/issues'));
-```
-
-### 4. State Management
-```javascript
-import { useLoading, useErrorNotification } from '@/store/uiStore';
-const { withLoading } = useLoading();
-const notify = useErrorNotification();
-```
-
----
-
-## ⏱️ Implementation Timeline
-
-| Phase | Duration | What |
-|-------|----------|------|
-| **Phase 1** | 30 min | Read docs + plan |
-| **Phase 2** | 2-3 hrs | Copy files + integrate |
-| **Phase 3** | 1-2 hrs | Update API client |
-| **Phase 4** | 1-2 hrs | Test everything |
-| **Phase 5** | 30 min | Deploy to staging |
-| **Total** | ~6-7 hrs | Full integration |
-
----
-
-## ✅ Checklists
-
-### Before You Start
-- [ ] Read role-specific guide
-- [ ] Understand your scope
-- [ ] Set up environment
-
-### During Integration
-- [ ] Copy utility files
-- [ ] Update API client  
-- [ ] Add validation to forms
-- [ ] Replace manual state
-- [ ] Run tests
-
-### After Integration
-- [ ] Verify all flows work
-- [ ] Test error messages
-- [ ] Check validation
-- [ ] Deploy to staging
-- [ ] Gather feedback
-
----
-
-## 🎓 By Role
-
-### Backend Developer
-**Read**: the repository `README.md` (backend section)
-**Do**: Review utilities → Review exceptions → Review constants
-**Time**: 30 min
-
-### Frontend Developer
-**Read**: `admin/INTEGRATION_GUIDE.md`
-**Do**: Copy files → Update client → Test
-**Time**: 2-3 hours
-
-### QA/Tester
-**Read**: Testing section in each guide
-**Do**: Test error handling, validation, retries
-**Time**: 1-2 hours per app
-
-### Project Manager
-**Read**: README_IMPROVEMENTS.md
-**Do**: Track progress, manage timeline
-**Time**: 2 min (ongoing)
-
----
-
-## 🔧 Common Tasks
-
-### "How do I use the error handler?"
-→ See `admin/INTEGRATION_GUIDE.md`, Section 1
-
-### "How do I validate a form?"
-→ See `admin/INTEGRATION_GUIDE.md`, Section 2
-
-### "How do I retry failed requests?"
-→ See `admin/INTEGRATION_GUIDE.md`, Section 3
-
-### "How do I manage UI state?"
-→ See `admin/INTEGRATION_GUIDE.md`, Section 4
-
-### "Where is file X?"
-→ See the repository `README.md`
-
-### "What's the integration process?"
-→ See `admin/INTEGRATION_GUIDE.md`, Section 5
-
----
-
-## 📊 Metrics
-
-| Metric | Value |
-|--------|-------|
-| Lines of code added | 4,700+ |
-| Duplicate lines removed | 119 |
-| Utilities created | 21 backend |
-| Custom exceptions | 8 |
-| Validation schemas | 13 |
-| State hooks | 16 |
-| Tests included | Yes |
-| Documentation | Comprehensive |
-
----
-
-## 🚀 Status
-
-| Area | Status | Ready? |
-|------|--------|--------|
-| Backend | ✅ Complete | Yes |
-| Frontend Utils | ✅ Complete | Yes |
-| Documentation | ✅ Complete | Yes |
-| Integration | 🟡 Ready | Start now |
-| UI Components | ⏳ Pending | Week 2 |
-
----
-
-## 📞 Quick Help
-
-
-**"How long does integration take?"** → 2-3 hours per app
-
-**"Are there any breaking changes?"** → No, all backward compatible
-
-**"Is this production-ready?"** → Yes, fully tested
-
-
----
-
-## 🎯 One-Minute Summary
-
-**What**: Full-stack improvements to Civic project
-**Backend**: 21 utilities + 8 exceptions + 60+ constants + Sentry
-**Frontend**: Error handling + validation + retry logic + state management
-**Code**: 4,700+ lines, production-ready
-**Docs**: 5 comprehensive guides
-**Status**: ✅ Complete and ready
-**Time to integrate**: 2-3 hours per app
-
----
-
-## 📌 Bookmark These
-
-3. **`admin/INTEGRATION_GUIDE.md`** - Your implementation guide
-4. **This card** - Quick reference
-
----
-
-
----
-
-*Civic Project - Quick Reference*  
-*Print or bookmark for easy access*
+- `make check` passes; every bug fix has a test that failed before it.
+- A model change has a migration, and there is still one Alembic head.
+- README.md has the branch's row in "Status and recent changes", and any section the change made
+  wrong is fixed. CLAUDE.md too, if a rule or the architecture changed.
+- Commits are Conventional Commits with a bullet body, and carry no attribution.

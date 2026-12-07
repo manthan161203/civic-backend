@@ -33,6 +33,9 @@ make run-jobs                # background jobs, in a second terminal
 - Creating the first admin and signing in without SMS: [RUN-LOCALLY.md](RUN-LOCALLY.md)
 - The whole stack in Docker instead: `make docker-up`
 - Backups and restore: [RESTORE.md](RESTORE.md)
+- How it fits together, the security model, a working reference and calling the API by hand:
+  [docs/OVERVIEW.md](docs/OVERVIEW.md), [docs/SECURITY.md](docs/SECURITY.md),
+  [docs/QUICK-REFERENCE.md](docs/QUICK-REFERENCE.md), [docs/POSTMAN-SETUP.md](docs/POSTMAN-SETUP.md)
 
 `make help` lists every target. The ones used daily:
 
@@ -156,6 +159,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #80 | `docs/rewrite-stale-docs` | docs/OVERVIEW, QUICK-REFERENCE, POSTMAN-SETUP and SECURITY rewritten from the code |
 | #79 | `chore/raise-coverage-floor` | Coverage floor 45% → 75% (measured 78.6%) |
 | #78 | `chore/dev-cors-origins` | `.env.example` lists the local console origins instead of `*`, which refuses the console's sign-in cookies; RUN-LOCALLY explains it |
 | #77 | `chore/k6-load-test` | k6 load test in `scripts/loadtest/` (one seeded citizen per virtual user, targets as thresholds); `make loadtest-smoke` runs 20 users against a throwaway API and database |
