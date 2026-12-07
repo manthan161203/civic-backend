@@ -277,7 +277,7 @@ setup; the AI features; then P5 and P6.
         list without the citizen's id; only the state admin approves a custom type, and a new
         label is counted with one upsert; legacy routes are adapters; the comment, vote, bookmark,
         flag, dispute, survey and custom-type models renamed to `*_model.py` (B18, B19, B20)
-- [ ] workers and worker tasks, in two PRs:
+- [x] workers and worker tasks, in two PRs:
   - [x] tasks on `/api/v1/workers/me` (`worker_task_service`, `WorkerTaskRepository`): list,
         history, stats, accept, reject, block, resolve; deleted issues are never tasks; every
         change takes the issue's row lock; one resolution path (`announce_resolution`) for PATCH
@@ -285,7 +285,16 @@ setup; the AI features; then P5 and P6.
         SMS and bookmark alerts too (B21, the PATCH half); escalation, blocked-task and
         poor-resolution alerts go to the admins over the issue's ward; auto-assign locks the
         chosen worker's row and counts their tasks again; legacy task routes are adapters
-  - [ ] status and availability merged, location, shifts, complaints
+  - [x] availability, location and shifts on `/api/v1/workers/me` (`worker_service`,
+        `WorkerShiftRepository`): `is_online` and `is_available` in one call; a shift is one
+        upsert per day and may cross midnight (`app/utils/shift_schedule.py`), which routing now
+        honours, and a worker with a schedule is off shift on a day off; complaints on
+        `/api/v1/worker-complaints` and `/api/v1/admin/worker-complaints`
+        (`worker_complaint_service`): a complaint names an issue the caller reported and is about
+        its worker, one open per citizen per issue, alerts the admins over the issue, photos off
+        the event loop and capped, the per-worker summary scoped, a decided complaint final;
+        legacy routes are adapters; worker shift and complaint models renamed to `*_model.py`
+        and typed with `Mapped`
 - [ ] notifications, announcements, rewards (one leaderboard implementation instead of three;
       one meaning of points and completed tasks, B21; clear `fcm_token` on sign-out, B23)
 - [ ] admin 1: dashboard, analytics, insights, issues; AI ward digest and an explained SLA-breach
