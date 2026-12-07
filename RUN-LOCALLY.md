@@ -148,7 +148,7 @@ any of them.
 | `CLOUDINARY_*` (3 vars) | Cloud photo storage | Photos are stored on local disk under `UPLOADS_DIR`. Fine for local |
 | `EMAIL_BACKEND=smtp` + `SMTP_*` | Real worker-invitation emails (Gmail works: `smtp.gmail.com`, 587, an app password; see `.env.example`) | `EMAIL_BACKEND=console` logs the recipient only; the temporary password comes back in the admin API response |
 | `FIREBASE_CREDENTIALS_PATH` | Real push notifications | `PUSH_BACKEND=console` logs them. In-app notification rows are still created, so the bell badge works |
-| `GOOGLE_CLIENT_ID` | Google sign-in on mobile | Button is inert; OTP and password sign-in both work |
+| `GOOGLE_CLIENT_ID` (+ optional `GOOGLE_IOS_CLIENT_ID`) | Google sign-in in the app and the admin console | The button is hidden; OTP and password sign-in both work |
 | `AADHAR_KYC_*` | Real Aadhaar verification | `AADHAAR_BACKEND=console` accepts any well-formed number |
 | `SENTRY_DSN` | Error reporting | Errors go to the console. Both apps now have a structured logger with a one-line sink swap — see `src/lib/logger.js` |
 | Google Maps JS key | Map panes in the admin console | Grey boxes |

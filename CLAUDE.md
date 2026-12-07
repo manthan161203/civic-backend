@@ -212,6 +212,10 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - A device token (`users.fcm_token`) belongs to one account at a time. Setting it takes it off any
   other account; sign-out, `end_all_sessions` and deactivation clear it; the outbox clears a token
   Firebase retires. Never queue a push for a token without going through the account that holds it.
+- Google sign-in joins an existing account by email only when `users.email_verified_at` is set
+  (an email-only code was used, Google vouched for a new account, or an admin invited the
+  worker). A user who types a new address on their profile clears it. Never link on an
+  address the user only typed.
 - One-time codes are issued and checked only through `app/services/otp_service.py`: stored as an
   HMAC, bound to a purpose, burned after `MAX_ATTEMPTS` wrong guesses, consumed atomically,
   and issued under a per-phone advisory lock so parallel sends give one code.

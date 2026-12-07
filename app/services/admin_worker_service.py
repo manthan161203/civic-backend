@@ -241,6 +241,8 @@ async def create_worker(
     worker = User(
         phone=request.phone,
         email=request.email,
+        # The inviting admin vouches for the address (the user's decision, 2026-12-07).
+        email_verified_at=now_utc(),
         name=request.name,
         ward=request.ward,
         ward_id=ward_id,
