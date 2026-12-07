@@ -42,7 +42,7 @@ from app.database import Base
 if TYPE_CHECKING:
     from app.models.issue_comment_model import IssueComment
     from app.models.issue_vote_model import IssueVote
-    from app.models.notification import Notification
+    from app.models.notification_model import Notification
     from app.models.user_model import User
 
 

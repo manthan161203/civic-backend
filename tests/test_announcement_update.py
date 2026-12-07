@@ -23,7 +23,7 @@ is a delete plus a new post, not an edit.
 from datetime import timedelta
 
 from app.core.time import now_utc
-from app.models.announcement import Announcement
+from app.models.announcement_model import Announcement
 
 from tests.conftest import auth_header, make_user
 

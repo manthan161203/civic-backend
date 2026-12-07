@@ -24,13 +24,14 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Optional
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
 from app.core.config import settings
 from app.core.logger import get_logger
-from app.models.notification import Notification
-from app.services.outbox_service import queue_push, queue_sms
+from app.models.notification_model import Notification
+from app.services.outbox_service import PushTokenGoneError, queue_push, queue_sms
 from app.utils.phone_masking import mask_phone
 
 logger = get_logger("notification")
@@ -129,6 +130,22 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "gu": (
             "AI ગુણવત્તા તપાસ નિષ્ફળ",
             "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) ઉકેલાઈ ગઈ ચિહ્નિત, પણ AI એ અધૂરો ઉકેલ શોધ્યો. કૃપા કરી સમીક્ષા કરો.",
+        ),
+    },
+    # Auto-assignment found no worker. This key was missing, so the alert raised a
+    # KeyError and no admin was ever told an issue needed a worker by hand.
+    "manual_assignment_required": {
+        "en": (
+            "Issue needs a worker",
+            "No worker is available for issue #{issue_id_short} ({issue_type}, {ward}). Please assign one.",
+        ),
+        "hi": (
+            "समस्या के लिए कर्मचारी चाहिए",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) के लिए कोई कर्मचारी उपलब्ध नहीं है। कृपया किसी को सौंपें।",
+        ),
+        "gu": (
+            "સમસ્યા માટે કર્મચારી જોઈએ",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) માટે કોઈ કર્મચારી ઉપલબ્ધ નથી. કૃપા કરી કોઈને સોંપો.",
         ),
     },
     "sos_alert": {
@@ -447,6 +464,9 @@ def notify(
         db.commit()
         logger.info(f"Notification saved for user {user_id}: [{notification_type}] {title}")
     except Exception as e:
+        # Roll back before raising: a failed insert left the caller's transaction aborted,
+        # and its next statement failed too.
+        db.rollback()
         logger.error(f"Failed to save notification for user {user_id}: {e}", exc_info=True)
         raise
 
@@ -550,23 +570,27 @@ def notify_ward_subscribers(
     """
     try:
         from app.models.user_model import User
-        from app.models.ward_subscription import WardSubscription
+        from app.models.ward_subscription_model import WardSubscription
 
-        if issue.ward_id:
-            subs = (
-                db.query(WardSubscription).filter(WardSubscription.ward_id == issue.ward_id).all()
-            )
-        else:
-            # No structured ward_id — skip subscription push
+        if not issue.ward_id:
+            # No structured ward_id: nobody can have subscribed to it.
             return 0
-
-        count = 0
-        for sub in subs:
-            user = db.query(User).filter(User.id == sub.user_id, User.is_active == True).first()
-            # Don't notify the reporter themselves (they already know)
-            if user and user.fcm_token and str(user.id) != str(issue.reporter_id):
-                queue_push(db, token=user.fcm_token, title=title, body=body, commit=False)
-                count += 1
+        # One query for every subscriber; it used to load each one separately. The
+        # reporter already knows about their own issue.
+        tokens = db.scalars(
+            select(User.fcm_token)
+            .join(WardSubscription, WardSubscription.user_id == User.id)
+            .where(
+                WardSubscription.ward_id == issue.ward_id,
+                User.is_active.is_(True),
+                User.fcm_token.is_not(None),
+                User.id != issue.reporter_id,
+            )
+            .distinct()
+        ).all()
+        for token in tokens:
+            queue_push(db, token=token, title=title, body=body, commit=False)
+        count = len(tokens)
         db.commit()
 
         if count:
@@ -584,7 +608,8 @@ def deliver_push(token: str, title: str, body: str, data: Optional[dict] = None)
 
     Called only by the outbox drainer in the jobs process; requests queue pushes with
     ``outbox_service.queue_push``. With ``PUSH_BACKEND="console"``, only logs.
-    Failure is logged and returned, and the outbox retries it.
+    Failure is logged and returned, and the outbox retries it. A token Firebase has
+    retired raises ``PushTokenGoneError`` instead, which ends the retries.
 
     Args:
         token: Target device FCM registration token.
@@ -617,6 +642,9 @@ def deliver_push(token: str, title: str, body: str, data: Optional[dict] = None)
         response = messaging.send(message)
         logger.info(f"FCM push sent successfully: {response}")
         return True
+    except (messaging.UnregisteredError, messaging.SenderIdMismatchError) as gone:
+        # Retrying a token Firebase has retired only fails again, every time.
+        raise PushTokenGoneError(f"FCM token ...{token[-6:]} is no longer valid") from gone
     except Exception as e:
         logger.error(f"FCM push failed for token ...{token[-6:]}: {e}", exc_info=True)
         return False

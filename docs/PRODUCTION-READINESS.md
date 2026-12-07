@@ -295,7 +295,7 @@ setup; the AI features; then P5 and P6.
         the event loop and capped, the per-worker summary scoped, a decided complaint final;
         legacy routes are adapters; worker shift and complaint models renamed to `*_model.py`
         and typed with `Mapped`
-- [ ] notifications, announcements, rewards, in two PRs:
+- [x] notifications, announcements, rewards, in two PRs:
   - [x] rewards and one leaderboard (`leaderboard_service`, `RewardRepository`) on
         `/api/v1/rewards` and `/api/v1/admin/workers/leaderboard`: every board ranks by ledger
         points, a completed task is a live resolved or closed issue, ranks count from the page
@@ -304,8 +304,16 @@ setup; the AI features; then P5 and P6.
         reopen, an admin or an accepted dispute undoes it; the weekly streak needs finished
         work; migration `k9f0a1b2c3` pays past PATCH resolutions; legacy boards are adapters;
         reward models renamed to `reward_model.py` and typed
-  - [ ] notifications, ward subscriptions, citizen announcements; clear `fcm_token` on
-        sign-out and on a shared device (B23); the notifications index
+  - [x] the inbox on `/api/v1/me/notifications` (`notification_inbox_service`), ward
+        subscriptions on `/api/v1/me/ward-subscriptions` (`ward_subscription_service`; the limit
+        counted under the citizen's row lock; new issues now push to subscribers, which never
+        happened) and announcements on `/api/v1/announcements` (`announcement_service`; a reader
+        sees the state's and their own ward's, taluka's, district's and followed wards', where
+        citizens used to get state-wide only); `fcm_token` cleared on sign-out, on ending every
+        session, on deactivation and on a shared phone, and a token Firebase retires is dropped
+        after one try (B23); the "needs a worker" admin alert saves; migration `l0a1b2c3d4`
+        indexes the inbox and `users.fcm_token`; legacy routes are adapters; notification,
+        announcement and ward-subscription models renamed to `*_model.py` and typed
 - [ ] admin 1: dashboard, analytics, insights, issues; AI ward digest and an explained SLA-breach
       risk list
 - [ ] admin 2: workers, citizens, sub-admins, overrides; worker-assignment suggestions ranked by

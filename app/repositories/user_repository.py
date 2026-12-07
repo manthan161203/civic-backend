@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Optional
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, update
 
 from app.constants.enums import UserRole
 from app.core.deps import user_scope_filter
@@ -108,4 +108,15 @@ class UserRepository(BaseRepository[User]):
             select(User).where(
                 User.id == user_id, User.role == UserRole.WORKER, User.is_active.is_(True)
             )
+        )
+
+    async def clear_push_token(self, user_id: uuid.UUID) -> None:
+        await self.session.execute(update(User).where(User.id == user_id).values(fcm_token=None))
+
+    async def release_push_token(self, fcm_token: str, *, keep_user_id: uuid.UUID) -> None:
+        """Take the device token off every other account, which signed in on this phone before."""
+        await self.session.execute(
+            update(User)
+            .where(User.fcm_token == fcm_token, User.id != keep_user_id)
+            .values(fcm_token=None)
         )

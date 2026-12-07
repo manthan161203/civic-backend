@@ -27,30 +27,20 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
 
-from app.core.time import now_utc
 from app.constants.enums import FlagReason, IssuePriority, IssueStatus, UserRole
 from app.core.database import get_async_session
 from app.core.deps import (
-    get_current_user,
     get_current_user_async,
-    require_role,
     require_role_async,
 )
 from app.core.pagination import PageParams
 from app.core.logger import get_logger
-from app.database import get_db
-from app.models.announcement import Announcement
 from app.services.utils import (
-    apply_pagination,
     validate_issue_status_filter,
 )
-from app.models.location_model import Ward
 from app.models.user_model import User
-from app.models.ward_subscription import WardSubscription
 from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.schemas.issue_feedback_schemas import FlagCreateRequest
 from app.schemas.worker_schemas import (
@@ -58,7 +48,15 @@ from app.schemas.worker_schemas import (
     WorkerShiftRequest,
     WorkerShiftResponse,
 )
-from app.services import flag_service, issue_query_service, vote_service, worker_service
+from app.schemas.ward_subscription_schemas import WardSubscriptionResponse
+from app.services import (
+    announcement_service,
+    flag_service,
+    issue_query_service,
+    vote_service,
+    ward_subscription_service,
+    worker_service,
+)
 from app.services.issue_query_service import IssueFilters
 
 logger = get_logger("features")
@@ -179,7 +177,7 @@ async def search_issues(
     filters = IssueFilters(
         status=IssueStatus(status_filter) if status_filter else None,
         priority=IssuePriority(priority)
-        if priority in IssuePriority.__members__.values()
+        if priority is not None and priority in set(IssuePriority)
         else None,
         issue_type=issue_type,
         ward=ward,
@@ -276,227 +274,94 @@ async def delete_shift(
     await worker_service.delete_shift(session, current_user, day_of_week)
 
 
-# ── Ward subscriptions ────────────────────────────────────────────────────────
-
-
-@router.get("/me/subscriptions")
-def list_subscriptions(
-    current_user: User = Depends(require_role("citizen")),
-    db: Session = Depends(get_db),
-):
-    """List all wards I am subscribed to for issue notifications.
-
-    **Roles**: citizen only.
-
-    **Optimization**: Batch-load all wards in one query (not N+1).
-    """
-    subs = db.query(WardSubscription).filter(WardSubscription.user_id == current_user.id).all()
-
-    if not subs:
-        return []
-
-    # Batch-load all wards at once instead of querying per subscription
-    ward_ids = [s.ward_id for s in subs]
-    wards = db.query(Ward).filter(Ward.id.in_(ward_ids)).all()
-    ward_map = {w.id: w for w in wards}
-
-    result = []
-    for s in subs:
-        ward = ward_map.get(s.ward_id)
-        result.append(
-            {
-                "ward_id": str(s.ward_id),
-                "ward_name": ward.name if ward else None,
-                "ward_number": ward.ward_number if ward else None,
-                "subscribed_at": s.created_at.isoformat() if s.created_at else None,
-            }
-        )
-    return result
+# ── Ward subscriptions and announcements (adapters) ──────────────────────────
 
 
 class SubscribeRequest(BaseModel):
     ward_id: uuid.UUID = Field(..., description="UUID of the ward to subscribe to")
 
 
-@router.post("/me/subscriptions", status_code=status.HTTP_201_CREATED)
-def subscribe_to_ward(
+class SubscribedResponse(BaseModel):
+    ward_id: str
+    ward_name: Optional[str] = None
+    message: str
+
+
+@router.get(
+    "/me/subscriptions",
+    response_model=list[WardSubscriptionResponse],
+    summary="Legacy: use GET /api/v1/me/ward-subscriptions",
+)
+async def list_subscriptions(
+    current_user: User = Depends(require_role_async(UserRole.CITIZEN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> list[WardSubscriptionResponse]:
+    return await ward_subscription_service.list_subscriptions(session, current_user)
+
+
+@router.post(
+    "/me/subscriptions",
+    response_model=SubscribedResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use PUT /api/v1/me/ward-subscriptions/{ward_id}",
+    responses={
+        400: {"description": "Subscription limit reached"},
+        404: {"description": "Ward not found"},
+        409: {"description": "Already subscribed"},
+    },
+)
+async def subscribe_to_ward(
     body: SubscribeRequest,
-    current_user: User = Depends(require_role("citizen")),
-    db: Session = Depends(get_db),
-):
-    """Subscribe to issue notifications for a ward.
-
-    You will receive push notifications when new issues are filed in this ward.
-    Maximum 10 subscriptions per citizen.
-
-    **Roles**: citizen only.
-
-    Raises:
-        404: Ward not found.
-        409: Already subscribed.
-        400: Subscription limit reached (10 wards max).
-    """
-    ward = db.query(Ward).filter(Ward.id == body.ward_id).first()
-    if not ward:
-        raise HTTPException(status_code=404, detail="Ward not found")
-
-    count = db.query(WardSubscription).filter(WardSubscription.user_id == current_user.id).count()
-    if count >= 10:
-        raise HTTPException(status_code=400, detail="Maximum 10 ward subscriptions allowed")
-
-    try:
-        sub = WardSubscription(id=uuid.uuid4(), user_id=current_user.id, ward_id=body.ward_id)
-        db.add(sub)
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Already subscribed to this ward")
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error subscribing to ward: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to subscribe.")
-
-    logger.info(f"Citizen {current_user.id} subscribed to ward {body.ward_id}")
-    return {
-        "ward_id": str(body.ward_id),
-        "ward_name": ward.name,
-        "message": "Subscribed successfully",
-    }
-
-
-@router.delete("/me/subscriptions/{ward_id}", status_code=status.HTTP_204_NO_CONTENT)
-def unsubscribe_from_ward(
-    ward_id: uuid.UUID,
-    current_user: User = Depends(require_role("citizen")),
-    db: Session = Depends(get_db),
-):
-    """Unsubscribe from issue notifications for a ward.
-
-    **Roles**: citizen only.
-    """
-    sub = (
-        db.query(WardSubscription)
-        .filter(
-            WardSubscription.user_id == current_user.id,
-            WardSubscription.ward_id == ward_id,
-        )
-        .first()
+    current_user: User = Depends(require_role_async(UserRole.CITIZEN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> SubscribedResponse:
+    subscription, is_new = await ward_subscription_service.subscribe(
+        session, current_user, body.ward_id
     )
-    if not sub:
-        raise HTTPException(status_code=404, detail="Subscription not found")
-    db.delete(sub)
-    db.commit()
-    logger.info(f"Citizen {current_user.id} unsubscribed from ward {ward_id}")
+    if not is_new:
+        raise ConflictError("Already subscribed to this ward")
+    return SubscribedResponse(
+        ward_id=str(subscription.ward_id),
+        ward_name=subscription.ward_name,
+        message="Subscribed successfully",
+    )
 
 
-# ── Public announcements ──────────────────────────────────────────────────────
+@router.delete(
+    "/me/subscriptions/{ward_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Legacy: use DELETE /api/v1/me/ward-subscriptions/{ward_id}",
+)
+async def unsubscribe_from_ward(
+    ward_id: uuid.UUID,
+    current_user: User = Depends(require_role_async(UserRole.CITIZEN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> None:
+    await ward_subscription_service.unsubscribe(session, current_user, ward_id)
 
 
-@router.get("/announcements")
-def list_public_announcements(
+@router.get("/announcements", summary="Legacy: use GET /api/v1/announcements")
+async def list_public_announcements(
     ward_id: Optional[uuid.UUID] = Query(None, description="Filter by ward UUID"),
     taluka_id: Optional[uuid.UUID] = Query(None, description="Filter by taluka UUID"),
     district_id: Optional[uuid.UUID] = Query(None, description="Filter by district UUID"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db),
-):
-    """List active announcements relevant to a citizen's location.
-
-    Returns announcements matching the provided location parameters
-    plus all state-wide (scope=state) announcements.
-    Expired announcements are excluded automatically.
-
-    FIX: HIGH PRIORITY BUG #7 - Missing jurisdiction checks
-    Citizens can only see announcements for their own ward or subscribed wards.
-
-    **Roles**: any authenticated user.
-    """
-    try:
-        # FIX: Validate citizen jurisdiction - prevent cross-ward access
-        if current_user.role == "citizen" and (ward_id or taluka_id or district_id):
-            # Citizens can only see announcements for their own ward
-            citizen_ward_id = current_user.ward_id
-
-            if ward_id and ward_id != citizen_ward_id:
-                # Check if citizen is subscribed to this ward
-                # WardSubscription's column is user_id. `citizen_id` does not
-                # exist, so this raised AttributeError — which the bare
-                # `except Exception` below turned into a 500. The access control
-                # "worked" only by accident, with the wrong status code and an
-                # ERROR-level log line for every legitimate denial.
-                is_subscribed = (
-                    db.query(WardSubscription)
-                    .filter(
-                        WardSubscription.user_id == current_user.id,
-                        WardSubscription.ward_id == ward_id,
-                    )
-                    .first()
-                )
-                if not is_subscribed:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="You can only view announcements for your own ward or subscribed wards",
-                    )
-
-            # Citizens cannot access taluka or district level announcements
-            if taluka_id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Citizens can only view ward-level announcements",
-                )
-            if district_id:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Citizens can only view ward-level announcements",
-                )
-
-        now = now_utc()
-        base = db.query(Announcement).filter(
-            (Announcement.expires_at.is_(None)) | (Announcement.expires_at > now)
-        )
-
-        filters = [Announcement.scope == "state"]
-        if ward_id:
-            filters.append(Announcement.ward_id == ward_id)
-        if taluka_id:
-            filters.append(Announcement.taluka_id == taluka_id)
-        if district_id:
-            filters.append(Announcement.district_id == district_id)
-
-        # Combine with OR so state-wide always appears
-        from sqlalchemy import or_ as _or
-
-        query = base.filter(_or(*filters))
-
-        total = query.count()
-        items = query.order_by(Announcement.created_at.desc())
-        paginated, page, size = apply_pagination(items, page, size)
-        items = paginated.all()
-    except HTTPException:
-        # Let the three deliberate 403s above through. Without this they were
-        # caught by the handler below and re-raised as 500 "Failed to fetch
-        # announcements", so a client that was correctly denied could not tell
-        # a permission decision from a server fault.
-        raise
-    except Exception as e:
-        logger.error(f"Error listing public announcements: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch announcements.")
-
+    current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    """The old page shape; each item now also carries its place and ``ward_name``."""
+    announcements = await announcement_service.list_for_reader(
+        session,
+        current_user,
+        PageParams(page=page, size=size),
+        ward_id=ward_id,
+        taluka_id=taluka_id,
+        district_id=district_id,
+    )
     return {
-        "total": total,
-        "page": page,
-        "size": size,
-        "items": [
-            {
-                "id": str(a.id),
-                "title": a.title,
-                "body": a.body,
-                "scope": a.scope,
-                "expires_at": a.expires_at.isoformat() if a.expires_at else None,
-                "created_at": a.created_at.isoformat() if a.created_at else None,
-            }
-            for a in items
-        ],
+        "total": announcements.total,
+        "page": announcements.page,
+        "size": announcements.size,
+        "items": [item.model_dump(mode="json") for item in announcements.items],
     }

@@ -26,7 +26,7 @@ from app.database import Base
 if TYPE_CHECKING:
     from app.models.admin_message import AdminMessage
     from app.models.issue_model import Issue
-    from app.models.notification import Notification
+    from app.models.notification_model import Notification
 
 
 class User(Base):
@@ -98,7 +98,9 @@ class User(Base):
         Boolean, default=True, nullable=False
     )  # accepting new assignments
 
-    fcm_token: Mapped[Optional[str]] = mapped_column(String, nullable=True)
+    # The device this account last signed in on. Indexed: signing in on a phone another
+    # account used clears the token from that account, so it stops getting their pushes.
+    fcm_token: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
 
     # Profile photo URL (stored by upload service)
     profile_photo_url: Mapped[Optional[str]] = mapped_column(String, nullable=True)

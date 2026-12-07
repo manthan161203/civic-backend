@@ -253,7 +253,9 @@ def auto_assign(issue, db: Session) -> bool:
                     db=db,
                     user=admin,
                     key="manual_assignment_required",
-                    notification_type="alert",
+                    # "alert" is not a notification_type, so this insert failed and the
+                    # admins were never told an issue needed a worker by hand.
+                    notification_type="system",
                     issue_id=str(issue.id),
                     issue_id_short=str(issue.id)[:8],
                     issue_type=issue.issue_type,

@@ -157,7 +157,9 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   surveys and custom issue types (`dispute_service`, `survey_service`, `custom_issue_type_service`), a worker's
   tasks (`worker_task_service`), availability, location and shifts (`worker_service`; shift times in
   `app/utils/shift_schedule.py`, also used by routing), complaints about workers (`worker_complaint_service`), points and every leaderboard
-  (`leaderboard_service` on `RewardRepository`; paying and taking back a resolution in `rewards_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  (`leaderboard_service` on `RewardRepository`; paying and taking back a resolution in `rewards_service`),
+  the notification inbox (`notification_inbox_service`), ward subscriptions (`ward_subscription_service`),
+  what announcements a reader sees (`announcement_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
@@ -191,6 +193,9 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
 - `ENVIRONMENT=production` refuses unsafe config at startup (`validate_settings` in
   `app/core/config.py`). Never weaken that check to make something start.
 - Uploads go through `upload_image_or_raise` (`app/services/storage.py`).
+- A device token (`users.fcm_token`) belongs to one account at a time. Setting it takes it off any
+  other account; sign-out, `end_all_sessions` and deactivation clear it; the outbox clears a token
+  Firebase retires. Never queue a push for a token without going through the account that holds it.
 - One-time codes are issued and checked only through `app/services/otp_service.py`: stored as an
   HMAC, bound to a purpose, burned after `MAX_ATTEMPTS` wrong guesses, consumed atomically,
   and issued under a per-phone advisory lock so parallel sends give one code.

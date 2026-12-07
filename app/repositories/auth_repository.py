@@ -109,14 +109,14 @@ class RefreshTokenRepository(BaseRepository[RefreshToken]):
             .with_for_update()
         )
 
-    async def revoke(self, token_hash: str) -> bool:
-        revoked_id = await self.session.scalar(
+    async def revoke(self, token_hash: str) -> Optional[uuid.UUID]:
+        """Revoke the token; the id of its user, or None when no such token exists."""
+        return await self.session.scalar(
             update(RefreshToken)
             .where(RefreshToken.token_hash == token_hash)
             .values(is_revoked=True)
-            .returning(RefreshToken.id)
+            .returning(RefreshToken.user_id)
         )
-        return revoked_id is not None
 
     async def revoke_all_for_user(self, user_id: uuid.UUID) -> None:
         await self.session.execute(
