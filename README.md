@@ -156,6 +156,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #78 | `chore/dev-cors-origins` | `.env.example` lists the local console origins instead of `*`, which refuses the console's sign-in cookies; RUN-LOCALLY explains it |
 | #77 | `chore/k6-load-test` | k6 load test in `scripts/loadtest/` (one seeded citizen per virtual user, targets as thresholds); `make loadtest-smoke` runs 20 users against a throwaway API and database |
 | #76 | `feat/admin-cookie-auth` | The admin console can sign in with httpOnly cookies (`X-Auth-Mode: cookie`); cookie writes need `X-CSRF-Token`; mobile keeps bearer tokens; `AUTH_COOKIE_*` settings |
 | #75 | `feat/signed-upload-urls` | Local photos are served at `/uploads` only on signed links (HMAC, valid to the end of the next day); stored URLs and Cloudinary links unchanged |
