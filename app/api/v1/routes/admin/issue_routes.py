@@ -1,0 +1,195 @@
+"""``/api/v1/admin/issues``: the issues in the admin's area, and what the admin does with them."""
+
+import uuid
+from typing import Any, Optional
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity, IssueStatus
+from app.core.database import get_async_session
+from app.core.deps import require_role_async
+from app.core.pagination import PageParams, build_page, get_page_params
+from app.models.user_model import User
+from app.repositories.admin_issue_repository import AdminIssueFilters
+from app.schemas.admin_issue_schemas import (
+    AiFlag,
+    BlockResponseRequest,
+    BulkUnblockRequest,
+    BulkUnblockResponse,
+    IssueAssignRequest,
+    IssueUnblockRequest,
+)
+from app.schemas.api_response_schemas import ApiResponse, PageResponse
+from app.schemas.issue_schemas import IssueAdminResponse
+from app.services import admin_issue_service
+
+router = APIRouter(prefix="/admin/issues", tags=["Admin: issues"])
+
+require_admin = require_role_async(*ADMIN_ROLES)
+
+ADMIN_ONLY: dict[int | str, dict[str, Any]] = {
+    401: {"description": "Not signed in"},
+    403: {"description": "Not an admin"},
+}
+ISSUE_CHANGE: dict[int | str, dict[str, Any]] = {
+    **ADMIN_ONLY,
+    404: {"description": "No live issue with this id in your area"},
+    409: {"description": "Someone else is changing this issue right now"},
+}
+
+
+@router.get(
+    "",
+    response_model=ApiResponse[PageResponse[IssueAdminResponse]],
+    summary="Live issues in your area, newest first, with filters and search",
+    responses={
+        **ADMIN_ONLY,
+        422: {"description": "An unknown status, severity, priority or AI flag"},
+    },
+)
+async def list_issues(
+    status_filter: Optional[IssueStatus] = Query(None, alias="status"),
+    issue_type: Optional[str] = Query(None),
+    ward: Optional[str] = Query(None),
+    severity: Optional[IssueSeverity] = Query(None),
+    priority: Optional[IssuePriority] = Query(None),
+    department: Optional[str] = Query(None),
+    is_escalated: Optional[bool] = Query(None),
+    is_blocked: Optional[bool] = Query(None),
+    ai_flag: Optional[AiFlag] = Query(None, description="The insights screen's drill-down"),
+    search: Optional[str] = Query(None, max_length=200, description="Description, address or ward"),
+    page: PageParams = Depends(get_page_params),
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[PageResponse[IssueAdminResponse]]:
+    filters = AdminIssueFilters(
+        status=status_filter,
+        issue_type=issue_type,
+        ward=ward,
+        severity=severity,
+        priority=priority,
+        department=department,
+        is_escalated=is_escalated,
+        is_blocked=is_blocked,
+        ai_flag=ai_flag,
+        search=search,
+    )
+    return ApiResponse(data=await admin_issue_service.list_issues(session, admin, filters, page))
+
+
+@router.get(
+    "/blocked",
+    response_model=ApiResponse[PageResponse[IssueAdminResponse]],
+    summary="Blocked issues in your area, blocked longest first",
+    responses=ADMIN_ONLY,
+)
+async def list_blocked_issues(
+    page: PageParams = Depends(get_page_params),
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[PageResponse[IssueAdminResponse]]:
+    issues, total = await admin_issue_service.list_blocked(
+        session, admin, offset=page.offset, limit=page.size
+    )
+    return ApiResponse(data=build_page(issues, total, page))
+
+
+@router.post(
+    "/bulk-unblock",
+    response_model=ApiResponse[BulkUnblockResponse],
+    summary="Unblock many blocked issues in your area at once; each worker is told",
+    responses={**ADMIN_ONLY, 422: {"description": "No ids, more than 500, or no notes"}},
+)
+async def bulk_unblock(
+    body: BulkUnblockRequest,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[BulkUnblockResponse]:
+    result = await admin_issue_service.unblock_many(
+        session, admin, body.issue_ids, body.admin_notes
+    )
+    return ApiResponse(data=result)
+
+
+@router.post(
+    "/{issue_id}/assign",
+    response_model=ApiResponse[IssueAdminResponse],
+    summary="Assign or reassign the issue to a worker in your area",
+    responses={
+        **ISSUE_CHANGE,
+        400: {
+            "description": "The issue is finished, or the worker is offline, unavailable, full, "
+            "or turned it down"
+        },
+        403: {"description": "Not an admin, or the worker is outside your area"},
+    },
+)
+async def assign_worker(
+    issue_id: uuid.UUID,
+    body: IssueAssignRequest,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[IssueAdminResponse]:
+    issue = await admin_issue_service.assign_worker(session, admin, issue_id, body.worker_id)
+    return ApiResponse(data=issue)
+
+
+@router.post(
+    "/{issue_id}/escalate",
+    response_model=ApiResponse[IssueAdminResponse],
+    summary="Escalate the issue",
+    responses={**ISSUE_CHANGE, 400: {"description": "Already escalated"}},
+)
+async def escalate_issue(
+    issue_id: uuid.UUID,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[IssueAdminResponse]:
+    return ApiResponse(data=await admin_issue_service.escalate_issue(session, admin, issue_id))
+
+
+@router.post(
+    "/{issue_id}/unblock",
+    response_model=ApiResponse[IssueAdminResponse],
+    summary="Clear the block on the issue and tell its worker",
+    responses={**ISSUE_CHANGE, 400: {"description": "The issue is not blocked"}},
+)
+async def unblock_issue(
+    issue_id: uuid.UUID,
+    body: IssueUnblockRequest,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[IssueAdminResponse]:
+    issue = await admin_issue_service.unblock_issue(session, admin, issue_id, body.admin_notes)
+    return ApiResponse(data=issue)
+
+
+@router.post(
+    "/{issue_id}/block-responses",
+    response_model=ApiResponse[IssueAdminResponse],
+    summary="Reply to the worker about the block; the issue stays blocked",
+    responses={**ISSUE_CHANGE, 400: {"description": "The issue is not blocked"}},
+)
+async def respond_to_block(
+    issue_id: uuid.UUID,
+    body: BlockResponseRequest,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[IssueAdminResponse]:
+    issue = await admin_issue_service.respond_to_block(session, admin, issue_id, body)
+    return ApiResponse(data=issue)
+
+
+@router.delete(
+    "/{issue_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Hide the issue everywhere; the record stays for the audit trail",
+    responses=ISSUE_CHANGE,
+)
+async def delete_issue(
+    issue_id: uuid.UUID,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> None:
+    await admin_issue_service.delete_issue(session, admin, issue_id)

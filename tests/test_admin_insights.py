@@ -354,39 +354,7 @@ def test_only_aggregates_are_sent_to_the_model(client, db, citizen, super_admin)
     assert "Nehru Road" not in serialised
 
 
-# ── the drill-down filter that replaces the client-side scan ──────────────────
-
-
-def test_ai_flag_filters_to_low_confidence(client, db, citizen, super_admin):
-    _make_issue(db, citizen, ai_confidence=0.2)
-    _make_issue(db, citizen, ai_confidence=0.9)
-    _make_issue(db, citizen)
-
-    response = client.get(
-        "/admin/issues", params={"ai_flag": "low_confidence"}, headers=auth_header(super_admin)
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["total"] == 1
-
-
-def test_ai_flag_filters_to_poor_resolutions(client, db, citizen, super_admin):
-    _make_issue(db, citizen, ai_resolution_quality="poor")
-    _make_issue(db, citizen, ai_resolution_quality="good")
-
-    response = client.get(
-        "/admin/issues", params={"ai_flag": "poor_resolution"}, headers=auth_header(super_admin)
-    )
-    assert response.json()["total"] == 1
-
-
-def test_an_unknown_ai_flag_is_rejected_not_ignored(client, db, citizen, super_admin):
-    """Ignoring it would show every issue under a 'low confidence' tab."""
-    _make_issue(db, citizen)
-
-    response = client.get(
-        "/admin/issues", params={"ai_flag": "nonsense"}, headers=auth_header(super_admin)
-    )
-    assert response.status_code == 422, response.text
+# The ai_flag drill-down on /admin/issues is tested in tests/test_admin_issues.py.
 
 
 # ── access ────────────────────────────────────────────────────────────────────
