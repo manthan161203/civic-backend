@@ -35,7 +35,6 @@ dependencies = [
     # FastAPI needs this to parse uploads and form fields; nothing imports it by name.
     "python-multipart",
     "redis",
-    "requests",
     "sentry-sdk",
     "slowapi",
     "sqlalchemy",
@@ -46,8 +45,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "detect-secrets",
-    "factory-boy",
-    "faker",
     "mypy",
     "pip-audit",
     "pre-commit",
@@ -55,7 +52,6 @@ dev = [
     "pytest-asyncio",
     "pytest-cov",
     "pytest-env",
-    "pytest-mock",
     "ruff",
 ]
 
