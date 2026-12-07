@@ -1,17 +1,24 @@
 """``/api/v1/ai``: AI helpers for the signed-in user."""
 
+import uuid
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants.enums import Language, UserRole
+from app.constants.enums import ADMIN_ROLES, Language, UserRole
 from app.core.config import settings
+from app.core.database import get_async_session
 from app.core.deps import get_current_user_async, require_role_async
 from app.core.rate_limit import limiter
 from app.models.user_model import User
-from app.schemas.ai_schemas import ReportAssistResponse, TranscriptionResponse
+from app.schemas.ai_schemas import (
+    IssueTranslationResponse,
+    ReportAssistResponse,
+    TranscriptionResponse,
+)
 from app.schemas.api_response_schemas import ApiResponse
-from app.services import report_assist_service, transcription_service
+from app.services import report_assist_service, transcription_service, translation_service
 
 router = APIRouter(prefix="/ai", tags=["AI"])
 
@@ -22,6 +29,8 @@ REPORT_TEXT_MAX_LENGTH = 2000
 
 # The people who may file a report (POST /api/v1/issues) may ask for a draft of one.
 require_reporter = require_role_async(UserRole.CITIZEN, UserRole.ADMIN)
+# Translation serves the people who act on issues.
+require_staff = require_role_async(UserRole.WORKER, *ADMIN_ROLES)
 
 TRANSCRIPTION_ERRORS: dict[int | str, dict[str, Any]] = {
     401: {"description": "Not signed in"},
@@ -98,3 +107,29 @@ async def create_report_draft(
     )
     message = "" if draft.is_available else "Suggestions are unavailable; please fill in the form."
     return ApiResponse(data=draft, message=message)
+
+
+@router.get(
+    "/issues/{issue_id}/translation",
+    response_model=ApiResponse[IssueTranslationResponse],
+    summary="The issue's description and comments translated; the originals are unchanged",
+    responses={
+        401: {"description": "Not signed in"},
+        403: {"description": "Not a worker or admin, or a worker not assigned to the issue"},
+        404: {"description": "No such issue that you can read"},
+        422: {"description": "The language is not en, hi or gu"},
+    },
+)
+async def get_issue_translation(
+    issue_id: uuid.UUID,
+    language: Optional[Language] = Query(
+        None, description="The language to translate into; the user's own when left out"
+    ),
+    current_user: User = Depends(require_staff),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[IssueTranslationResponse]:
+    translation = await translation_service.translate_issue(
+        session, issue_id, current_user, language or Language(current_user.language)
+    )
+    message = "" if translation.is_available else "Translation is unavailable right now."
+    return ApiResponse(data=translation, message=message)

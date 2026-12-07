@@ -408,7 +408,10 @@ setup; the AI features; then P5 and P6.
         `source` "ai" and no reporter in the admins' queue (`GET /api/v1/admin/flags`); nothing
         is hidden or deleted (the owner's choice), and text the model could not read is
         retried on the next pass
-  - [ ] translation of issue text and comments for workers and admins, keeping the original
+  - [x] translation (`translation_service`, `GET /api/v1/ai/issues/{issue_id}/translation`,
+        `AI_TRANSLATION_ENABLED`): a worker or admin who can read the issue gets its description
+        and the comments they can read in en, hi or gu, in one model call cached for a week by
+        content; the originals are unchanged; a failed answer is never cached
   - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule
   - [ ] a written explanation of the worker suggestions (moved here from admin 2, which ranks and
         gives the reasons in code), behind its own setting
