@@ -87,6 +87,18 @@ async def plan_code_delivery(
     return CodeDelivery(phone=phone if channel in ("sms", "both") else None, email=email)
 
 
+def is_email_proven_by_code(purpose: OtpPurpose) -> bool:
+    """True when a used code of this purpose shows the user reads the account's email.
+
+    Only with ``OTP_DELIVERY=email``: in ``both`` the code also went by SMS, so whoever
+    typed it may have read it from the phone.
+    """
+    return settings.OTP_DELIVERY == "email" and purpose in (
+        OtpPurpose.LOGIN,
+        OtpPurpose.PASSWORD_RESET,
+    )
+
+
 async def deliver_code(delivery: CodeDelivery, code: str, purpose: OtpPurpose) -> bool:
     """Send the code on every planned channel; True if at least one of them took it."""
     was_sent = False

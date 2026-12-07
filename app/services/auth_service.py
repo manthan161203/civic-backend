@@ -26,12 +26,14 @@ from app.core.exceptions import (
 )
 from app.core.logger import get_logger
 from app.core.security import hash_password, verify_password
+from app.core.time import now_utc
 from app.models.user_model import User
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schemas import RegisterRequest, TokenResponse, UserResponse
 from app.services.otp_delivery_service import (
     NoEmailForCodeError,
     deliver_code,
+    is_email_proven_by_code,
     plan_code_delivery,
 )
 from app.services.otp_service import OtpCooldownError, OtpPurpose, consume_otp, issue_otp
@@ -53,6 +55,15 @@ DEACTIVATED_MESSAGE = "Account is deactivated"
 INVALID_CREDENTIALS_MESSAGE = "Invalid credentials"
 SMS_FAILED_MESSAGE = "Failed to send OTP via SMS. Please try again."
 EMAIL_FAILED_MESSAGE = "Failed to send the code by email. Please try again."
+GOOGLE_FAILED_MESSAGE = "Google sign-in failed. Please try again."
+GOOGLE_NO_ACCOUNT_MESSAGE = "No Civic account uses this Google account."
+GOOGLE_EMAIL_UNPROVEN_MESSAGE = (
+    "An account already uses this email address, but it has not been confirmed. Sign in with "
+    "your phone number or password instead."
+)
+GOOGLE_OTHER_ACCOUNT_MESSAGE = (
+    "This email address belongs to an account that signs in with a different Google account."
+)
 
 
 @dataclass(frozen=True)
@@ -98,6 +109,12 @@ def is_pending_worker_invitation(user: User) -> bool:
         and user.must_change_password
         and user.invitation_sent_at is not None
     )
+
+
+def _mark_email_proven_by_code(user: User, purpose: OtpPurpose) -> None:
+    """A code that went only to the account's email shows the user reads that address."""
+    if user.email and is_email_proven_by_code(purpose):
+        user.email_verified_at = now_utc()
 
 
 def _ensure_can_sign_in(user: User) -> None:
@@ -175,6 +192,7 @@ async def sign_in_with_code(session: AsyncSession, phone: str, code: str) -> Tok
         logger.info("New account created by phone sign-in (user_id=%s)", user.id)
     else:
         _ensure_can_sign_in(user)
+        _mark_email_proven_by_code(user, OtpPurpose.LOGIN)
     return await _finish_sign_in(session, user, method="phone code")
 
 
@@ -276,6 +294,7 @@ async def reset_password(
     user.password_hash = await hash_password_off_loop(new_password)
     user.must_change_password = False
     user.invitation_sent_at = None
+    _mark_email_proven_by_code(user, OtpPurpose.PASSWORD_RESET)
     await end_all_sessions(session, user.id)
     return await _finish_sign_in(
         session, user, method="password reset", include_must_change_password=False
@@ -340,8 +359,17 @@ async def sign_out(session: AsyncSession, refresh_token: str) -> None:
 # ── Google ────────────────────────────────────────────────────────────────────
 
 
-async def sign_in_with_google(session: AsyncSession, id_token: str) -> TokenResponse:
-    """Sign in with a Google ID token: by Google id, else by verified email, else a new account."""
+async def sign_in_with_google(
+    session: AsyncSession, id_token: str, *, create_account: bool = True
+) -> TokenResponse:
+    """Sign in with a Google ID token: by Google id, else by a confirmed email, else a new account.
+
+    An existing account is joined by email only when Civic has confirmed that address
+    (``email_verified_at``). A user can type any address on their own profile, so linking on
+    an unconfirmed one let whoever saved someone's address first receive their Google
+    sign-ins. With ``create_account`` false (the admin console) an unknown Google account is
+    refused instead of becoming a new citizen.
+    """
     from app.integrations.google_auth.google_auth_client import verify_google_id_token
 
     try:
@@ -349,8 +377,8 @@ async def sign_in_with_google(session: AsyncSession, id_token: str) -> TokenResp
         google_account = await asyncio.to_thread(verify_google_id_token, id_token)
     except ValueError as error:
         # Never the error text: it carries token fragments and client ids.
-        logger.warning("Google sign-in rejected: %s", error)
-        raise AuthenticationError("Google sign-in failed. Please try again.") from error
+        logger.warning("Google sign-in rejected")
+        raise AuthenticationError(GOOGLE_FAILED_MESSAGE) from error
 
     repository = UserRepository(session)
     google_id = google_account["google_id"]
@@ -362,13 +390,21 @@ async def sign_in_with_google(session: AsyncSession, id_token: str) -> TokenResp
     if user is None and email:
         user = await repository.find_by_email(email)
         if user is not None:
+            if user.email_verified_at is None:
+                raise ConflictError(GOOGLE_EMAIL_UNPROVEN_MESSAGE)
+            if user.google_id is not None:
+                raise ConflictError(GOOGLE_OTHER_ACCOUNT_MESSAGE)
             user.google_id = google_id
             logger.info("Linked a Google account to existing user %s", user.id)
     if user is None:
+        if not create_account:
+            raise AuthenticationError(GOOGLE_NO_ACCOUNT_MESSAGE)
         user = User(
             id=uuid.uuid4(),
             google_id=google_id,
             email=email,
+            # Google vouched for the address, so it counts as confirmed.
+            email_verified_at=now_utc() if email else None,
             name=google_account.get("name"),
             is_active=True,
         )
