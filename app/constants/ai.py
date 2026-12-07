@@ -13,6 +13,7 @@ class AiFeature(StrEnum):
     TRANSCRIBE = "transcribe"
     WARD_DIGEST = "ward_digest"
     SLA_RISK = "sla_risk"
+    REPORT_ASSIST = "report_assist"
 
 
 # US dollars per million tokens (input, output including thinking), from the Gemini API

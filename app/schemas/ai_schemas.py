@@ -31,3 +31,29 @@ class ResolutionVerification(BaseModel):
 class TranscriptionResponse(BaseModel):
     text: str = Field(..., description="The words spoken; empty when there was no speech")
     language: Language = Field(..., description="The language the audio was transcribed as")
+
+
+REPORT_DESCRIPTION_MAX_LENGTH = 1000
+
+
+class ReportSuggestion(BaseModel):
+    """A draft report from a photo, voice note or text; the citizen edits and files it."""
+
+    issue_type: IssueTypeEnum
+    severity: Literal["high", "medium", "low"]
+    description: str = Field(
+        max_length=REPORT_DESCRIPTION_MAX_LENGTH,
+        description="A first line that sums the problem up, then the details, in the citizen's language",
+    )
+    confidence: float = Field(ge=0.0, le=1.0)
+
+
+class ReportAssistResponse(BaseModel):
+    """Nothing is filed: the app fills the report form with ``suggestion`` for the citizen."""
+
+    is_available: bool = Field(
+        description="False when AI is off, has no key, is over budget or failed; fill the form by hand"
+    )
+    suggestion: Optional[ReportSuggestion] = None
+    transcript: Optional[str] = Field(default=None, description="The voice note's words, if any")
+    language: Language
