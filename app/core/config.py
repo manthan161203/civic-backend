@@ -289,7 +289,6 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: str = ""
 
     # ── Aadhaar KYC provider ──────────────────────────────────────────────────
-    AADHAR_KYC_PROVIDER: str = "surepass"
     AADHAR_KYC_API_KEY: str = ""
     AADHAR_KYC_URL: str = ""
     AADHAR_KYC_ACCOUNT_ID: str = ""
