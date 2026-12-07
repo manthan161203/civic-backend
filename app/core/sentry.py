@@ -3,28 +3,32 @@
 Civic handles phone numbers, one-time codes, Aadhaar numbers and tokens, so Sentry is told where
 an error happened and nothing a user typed (the user's decision, 2026-12-07):
 
-- no local variables in stack frames (``include_local_variables=False``);
-- no request bodies, cookies, query strings or client addresses, and only a few plain headers;
+- no local variables in stack frames, no user identity, no cookies, request bodies, URL query
+  parameters, SQL parameters or AI prompts, and only a few plain headers (sentry-sdk 3's
+  ``data_collection``);
 - no URL query strings in breadcrumbs or spans, where an outgoing call could carry a number;
-- known secret and personal field names blanked anywhere else they appear (``EventScrubber``).
+- known secret and personal field names blanked anywhere else they appear (``scrub_event``).
 
-The logging integration turns ERROR records into events and keeps INFO records as breadcrumbs,
-which is safe because log lines never carry phone numbers, codes or tokens (CLAUDE.md, section 7).
+The logging integration turns ERROR records into events and keeps WARNING and above as
+breadcrumbs. INFO lines stay out of Sentry altogether, and log lines never carry phone numbers,
+codes or tokens (CLAUDE.md, section 7). Sentry's own log product is not used.
 
 An empty ``SENTRY_DSN`` turns the client off, so ``init_sentry`` is safe to call everywhere.
 """
 
 import logging
-from typing import Any, Optional, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import sentry_sdk
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
-from sentry_sdk.scrubber import DEFAULT_DENYLIST, DEFAULT_PII_DENYLIST, EventScrubber
 from sentry_sdk.types import Breadcrumb, BreadcrumbHint, Event, Hint
 
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from sentry_sdk._types import DataCollectionUserOptions
 
 # A tenth of requests and job cycles are traced, enough to see slow paths on the free plan.
 TRACES_SAMPLE_RATE = 0.1
@@ -53,8 +57,24 @@ PERSONAL_FIELD_NAMES = [
     "temp_password",
 ]
 
+# Blanked too, when a key contains one of these words.
+SECRET_KEY_PARTS = ("password", "token", "secret", "authorization", "cookie", "api_key")
+FILTERED = "[Filtered]"
+
 # The only request headers sent; the rest (cookies, authorization, forwarding addresses) stay.
 KEPT_REQUEST_HEADERS = frozenset({"user-agent", "content-type", "x-request-id"})
+
+# What sentry-sdk may collect on its own: nothing a user typed or that identifies them.
+DATA_COLLECTION: "DataCollectionUserOptions" = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {"request": {"mode": "allowlist", "terms": sorted(KEPT_REQUEST_HEADERS)}},
+    "http_bodies": [],
+    "url_query_params": {"mode": "off"},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "stack_frame_variables": False,
+}
 
 _URL_DATA_KEYS = ("url", "http.url")
 _QUERY_DATA_KEYS = ("http.query", "http.fragment")
@@ -96,6 +116,23 @@ def _strip_spans(payload: dict[str, Any]) -> None:
             span["description"] = _without_query(description)
 
 
+def _is_personal_key(key: Any) -> bool:
+    name = str(key).lower()
+    return name in PERSONAL_FIELD_NAMES or any(part in name for part in SECRET_KEY_PARTS)
+
+
+def _blank_personal_fields(value: Any) -> Any:
+    """The same structure with every personal or secret field's value replaced."""
+    if isinstance(value, dict):
+        return {
+            key: FILTERED if _is_personal_key(key) else _blank_personal_fields(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_blank_personal_fields(item) for item in value]
+    return value
+
+
 def scrub_breadcrumb(crumb: Breadcrumb, hint: BreadcrumbHint) -> Optional[Breadcrumb]:
     """Drop the query string from an HTTP breadcrumb before it is kept."""
     _strip_url_data(crumb.get("data"))
@@ -113,7 +150,18 @@ def scrub_event(event: Event, hint: Hint) -> Optional[Event]:
         for crumb in breadcrumbs.get("values") or []:
             _strip_url_data(crumb.get("data"))
     _strip_spans(payload)
+    for key in ("extra", "contexts", "tags"):
+        if key in payload:
+            payload[key] = _blank_personal_fields(payload[key])
     return event
+
+
+def scrub_span(span: Any, hint: Any) -> Any:
+    """Drop the query string from an HTTP span before it is sent (sentry-sdk 3 sends spans
+    on their own, so ``scrub_event`` no longer sees them)."""
+    if isinstance(span, dict):
+        _strip_spans({"spans": [span]})
+    return span
 
 
 def init_sentry(process_name: str) -> None:
@@ -123,21 +171,18 @@ def init_sentry(process_name: str) -> None:
         integrations=[
             FastApiIntegration(),
             SqlalchemyIntegration(),
-            LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
+            LoggingIntegration(
+                level=None, event_level=logging.ERROR, breadcrumb_level=logging.WARNING
+            ),
         ],
         traces_sample_rate=TRACES_SAMPLE_RATE,
         release=settings.APP_VERSION,
         environment=settings.ENVIRONMENT,
         attach_stacktrace=True,
-        send_default_pii=False,
-        include_local_variables=False,
         max_request_body_size="never",
-        event_scrubber=EventScrubber(
-            denylist=[*DEFAULT_DENYLIST, *PERSONAL_FIELD_NAMES],
-            pii_denylist=DEFAULT_PII_DENYLIST,
-        ),
+        data_collection=DATA_COLLECTION,
         before_send=scrub_event,
-        before_send_transaction=scrub_event,
+        before_send_span=scrub_span,
         before_breadcrumb=scrub_breadcrumb,
     )
     sentry_sdk.set_tag("process", process_name)
