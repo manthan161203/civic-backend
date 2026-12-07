@@ -96,7 +96,7 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   `app/core/idempotency.py`) → router.
 - **Auth:** HS256 JWT access + refresh (`app/core/security.py`). Sign-in flows live in
   `app/services/auth_service.py`, tokens in `app/services/token_service.py` (refresh tokens stored
-  hashed and rotated; `end_all_sessions` revokes them and bumps `tokens_valid_from`), the account
+  hashed and rotated, and a rotated one reused after 30 s ends every session; `end_all_sessions` revokes them and bumps `tokens_valid_from`), the account
   itself in `app/services/profile_service.py`. Access tokens carry a fractional `iat`, so a token
   issued right after a cutoff is newer than it. `get_current_user` in `app/core/deps.py` checks
   token type, active user and `tokens_valid_from`; `/api/v1` routes and the moved legacy adapters

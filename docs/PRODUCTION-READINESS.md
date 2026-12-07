@@ -426,7 +426,10 @@ setup; the AI features; then P5 and P6.
 
 - [x] Redis-backed rate limiting, with `FORWARDED_ALLOW_IPS` documented. Done in P4 ("Many
       concurrent users").
-- [ ] Refresh-token reuse detection, with a short grace for two refreshes at the same moment.
+- [x] Refresh-token reuse detection, with a short grace for two refreshes at the same moment:
+      `refresh_tokens.rotated_at` (migration `p4e5f6a7b8`); a rotated token presented again after
+      30 s (`REFRESH_REUSE_GRACE_SECONDS`) ends every session of its user; within the grace, or
+      after a sign-out, it is only refused.
 - [x] Replace `python-jose` and `passlib` with `pyjwt` and `argon2-cffi`: the stored Argon2id hashes
       still verify and are redone with argon2-cffi's parameters at the next password sign-in;
       tokens are unchanged; the two accepted audit findings (`ecdsa`, `python-jose`) are gone.
