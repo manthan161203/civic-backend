@@ -25,7 +25,7 @@ from app.core.exceptions import (
     TooManyRequestsError,
 )
 from app.core.logger import get_logger
-from app.core.security import hash_password, verify_password
+from app.core.security import hash_password, password_needs_rehash, verify_password
 from app.core.time import now_utc
 from app.models.user_model import User
 from app.repositories.user_repository import UserRepository
@@ -248,6 +248,9 @@ async def sign_in_with_password(
         logger.warning("Wrong password for user %s", user.id)
         raise AuthenticationError(INVALID_CREDENTIALS_MESSAGE)
     _ensure_can_sign_in(user)
+    if password_needs_rehash(user.password_hash):
+        # A hash passlib made with its own parameters: redone now, while the password is known.
+        user.password_hash = await hash_password_off_loop(password)
     return await _finish_sign_in(session, user, method="password")
 
 
