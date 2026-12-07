@@ -83,10 +83,16 @@ class GoogleLoginRequest(BaseModel):
     The backend verifies the token with Google and returns JWT tokens.
 
     Attributes:
-        id_token: Google ID token from the Google Sign-In SDK.
+        id_token:       Google ID token from the Google Sign-In SDK.
+        create_account: False for the admin console: an unknown Google account is refused
+                        instead of becoming a new citizen.
     """
 
     id_token: str = Field(..., description="Google ID token from client-side Google Sign-In SDK")
+    create_account: bool = Field(
+        True,
+        description="Create a citizen account when no account matches; false for the admin console",
+    )
 
 
 class SendOTPResponse(BaseModel):

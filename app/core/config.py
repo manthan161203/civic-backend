@@ -287,6 +287,9 @@ class Settings(BaseSettings):
 
     # ── Google OAuth ──────────────────────────────────────────────────────────
     GOOGLE_CLIENT_ID: str = ""
+    # The iOS app's client ID. Google's iOS SDK can put it, not the web client ID, in the
+    # token's audience, so it is accepted too. Optional.
+    GOOGLE_IOS_CLIENT_ID: str = ""
 
     # ── Aadhaar KYC provider ──────────────────────────────────────────────────
     AADHAR_KYC_API_KEY: str = ""

@@ -48,6 +48,13 @@ class User(Base):
     # Phone is nullable: Google/Aadhar users may not have a phone linked yet
     phone: Mapped[Optional[str]] = mapped_column(String, unique=True, nullable=True, index=True)
     email: Mapped[Optional[str]] = mapped_column(String, unique=True, nullable=True, index=True)
+    # When Civic confirmed this user controls ``email``: a sign-in or reset code sent only to
+    # that address, a Google account that vouches for it, or an admin's invitation. Cleared
+    # when the user changes the address themselves. Google sign-in links to an existing
+    # account by email only when this is set.
+    email_verified_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     name: Mapped[Optional[str]] = mapped_column(String, nullable=True)
 
     # Role hierarchy (ascending privilege):

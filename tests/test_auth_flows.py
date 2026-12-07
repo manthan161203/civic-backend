@@ -7,6 +7,7 @@ import pytest
 from app.constants.enums import UserRole
 from app.core.config import settings
 from app.core.security import hash_password
+from app.core.time import now_utc
 from app.repositories.user_repository import UserRepository
 from app.services import auth_service
 from tests.support.async_db import make_async_user
@@ -200,7 +201,9 @@ async def test_google_sign_in_does_not_link_an_unverified_email(
 
 
 async def test_google_sign_in_links_a_verified_email(async_client, async_session, monkeypatch):
-    owner = await make_async_user(async_session, email="owner@example.com")
+    owner = await make_async_user(
+        async_session, email="owner@example.com", email_verified_at=now_utc()
+    )
     monkeypatch.setattr(
         "app.integrations.google_auth.google_auth_client.verify_google_id_token",
         lambda id_token: {

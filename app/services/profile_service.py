@@ -77,6 +77,9 @@ async def update_profile(session: AsyncSession, user: User, request: UpdateProfi
     if "email" in changes:
         if await repository.is_email_taken(changes["email"], except_user_id=user.id):
             raise ConflictError("Email already in use by another account")
+        if changes["email"] != user.email:
+            # An address the user types is unproven until a code sent to it is used.
+            user.email_verified_at = None
         user.email = changes["email"]
         await flush_or_conflict(session, "Email already in use by another account")
     # The phone is only ever changed by proving the new number with a code

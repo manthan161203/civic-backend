@@ -211,13 +211,31 @@ async def sign_out(
     "/google",
     response_model=ApiResponse[TokenResponse],
     summary="Sign in with a Google ID token",
-    responses={401: {"description": "Google rejected the token"}, **DEACTIVATED, **TOO_SOON},
+    responses={
+        401: {
+            "description": (
+                "Google rejected the token, or create_account is false and no account uses it"
+            )
+        },
+        **DEACTIVATED,
+        409: {
+            "description": (
+                "An account has this email, but the address is unconfirmed or tied to "
+                "another Google account"
+            )
+        },
+        **TOO_SOON,
+    },
 )
 @limiter.limit("10/minute")
 async def sign_in_with_google(
     request: Request, body: GoogleLoginRequest, session: AsyncSession = Depends(get_async_session)
 ) -> ApiResponse[TokenResponse]:
-    return ApiResponse(data=await auth_service.sign_in_with_google(session, body.id_token))
+    return ApiResponse(
+        data=await auth_service.sign_in_with_google(
+            session, body.id_token, create_account=body.create_account
+        )
+    )
 
 
 @router.post(
