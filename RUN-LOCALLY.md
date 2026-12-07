@@ -140,7 +140,7 @@ any of them.
 |---|---|---|
 | `GEMINI_API_KEY` | Photo classification on report, after-photo resolution verification, voice-note transcription (`POST /api/v1/ai/transcriptions`), `POST /api/v1/chat` (and `/chat`), and the written summary on `/dashboard/ai-insights` | The photo fields stay null and issues still file and resolve normally. Transcription answers 503. `/api/v1/chat` answers 503 and the legacy `/chat` a fixed "unavailable" reply. Insights returns **all its numbers** and `narrative: null`, so a provider outage never blanks the dashboard |
 | `CLOUDINARY_*` (3 vars) | Cloud photo storage | Photos are stored on local disk under `UPLOADS_DIR`. Fine for local |
-| `SMTP_*` (4 vars) | Real worker-invitation emails | `EMAIL_BACKEND=console` prints the email to the logs, invite link included |
+| `EMAIL_BACKEND=smtp` + `SMTP_*` | Real worker-invitation emails (Gmail works: `smtp.gmail.com`, 587, an app password; see `.env.example`) | `EMAIL_BACKEND=console` logs the recipient only; the temporary password comes back in the admin API response |
 | `FIREBASE_CREDENTIALS_PATH` | Real push notifications | `PUSH_BACKEND=console` logs them. In-app notification rows are still created, so the bell badge works |
 | `GOOGLE_CLIENT_ID` | Google sign-in on mobile | Button is inert; OTP and password sign-in both work |
 | `AADHAR_KYC_*` | Real Aadhaar verification | `AADHAAR_BACKEND=console` accepts any well-formed number |
