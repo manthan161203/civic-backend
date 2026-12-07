@@ -111,33 +111,6 @@ class UpdateSubAdmin(BaseModel):
     district_id: Optional[UUID] = Field(None, description="New district UUID")
 
 
-class DashboardStats(BaseModel):
-    """Response model for ``GET /admin/dashboard``.
-
-    Live statistics for the admin dashboard overview.
-
-    Attributes:
-        total_open:            Number of issues with status ``"open"`` (unassigned).
-        total_in_progress:     Number of issues with status ``"assigned"`` or ``"in_progress"``.
-        total_resolved_today:  Number of issues resolved today.
-        total_issues:          Total number of issues in the system.
-        avg_resolution_hours:  Average time to resolve issues (in hours), null if no resolved issues.
-        total_workers_online:  Number of workers currently online and available.
-    """
-
-    total_open: int
-    total_in_progress: int
-    total_resolved_today: int
-    total_issues: int
-    avg_resolution_hours: Optional[float] = Field(
-        None, description="Average resolution time in hours"
-    )
-    total_workers_online: int
-
-
-# ── Geofence Schemas ──────────────────────────────────────────────────────────
-
-
 class CreateGeofenceRequest(BaseModel):
     """Request body for ``POST /admin/geofences``.
 

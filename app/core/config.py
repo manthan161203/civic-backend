@@ -248,6 +248,10 @@ class Settings(BaseSettings):
     # single reply can run up an unbounded bill.
     AI_REQUEST_TIMEOUT_SECONDS: float = 30.0
     AI_MAX_TOKENS: int = 1024
+    # Admin AI features, each switched off on its own. Without GEMINI_API_KEY both still
+    # answer, with their numbers and no written summary.
+    AI_WARD_DIGEST_ENABLED: bool = True  # a week in one ward, written up for its admins
+    AI_SLA_RISK_ENABLED: bool = True  # why the issues closest to their SLA deadline are at risk
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""
