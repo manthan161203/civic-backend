@@ -37,6 +37,9 @@ os.environ.setdefault("ENVIRONMENT", "development")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-not-for-production-use-0123456789abcdef")
 os.environ.setdefault("SMS_BACKEND", "console")
 os.environ.setdefault("EMAIL_BACKEND", "console")
+# Codes go by SMS in tests, whatever a developer's .env says: OTP_DELIVERY=email in .env made
+# every phone-code test take the email path and fail.
+os.environ.setdefault("OTP_DELIVERY", "sms")
 os.environ.setdefault("PUSH_BACKEND", "console")
 os.environ.setdefault("AADHAAR_BACKEND", "console")
 os.environ.setdefault("GOOGLE_AUTH_BACKEND", "console")
