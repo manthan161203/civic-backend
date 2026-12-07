@@ -442,7 +442,11 @@ setup; the AI features; then P5 and P6.
       SQL query; advisory lock on `/setup/admin`.
       The SOS part is done (bounding box in SQL, `refactor/geo-math`) and the indexes are done in P4
       ("Many concurrent users"); the setup lock is done in the public, setup and health PR.
-- [ ] Cookie-based tokens for the admin console (designed together with the frontend).
+- [x] Cookie-based tokens for the admin console (decided 2026-12-07: httpOnly cookies with a
+      double-submit CSRF token). A sign-in, refresh or sign-out with `X-Auth-Mode: cookie` puts
+      the tokens in `civic_access` and `civic_refresh` (httpOnly; the refresh cookie only on
+      `/api/v1/auth`) and blanks them in the body; every cookie-authenticated write echoes the
+      readable `civic_csrf` cookie in `X-CSRF-Token` or gets a 403. Mobile keeps bearer tokens.
 - [x] Signed URLs for `/uploads` (decided 2026-12-03): photo URLs in responses carry `expires` and
       `signature` (an HMAC under `SECRET_KEY`, valid to the end of the next day); `/uploads`
       answers 404 without a valid one; stored URLs and Cloudinary links are unchanged.

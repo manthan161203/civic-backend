@@ -121,6 +121,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | Setting | Notes |
 |---|---|
 | `SECRET_KEY` | Signs tokens; startup refuses a placeholder |
+| `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_COOKIE_DOMAIN` | Sign-in cookies for the admin console (`X-Auth-Mode: cookie`): Secure by default in production, `lax` by default; `none` needs Secure cookies. The console's origin must be in `CORS_ORIGINS` |
 | `ENVIRONMENT` | `development` or `production`. Production refuses unsafe settings at startup |
 | `SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND` | `console` locally, the real provider in production |
 | `STORAGE_BACKEND` | `local` (writes to `uploads/`, served at `/uploads` only on signed links valid to the end of the next day) or `cloudinary` |
