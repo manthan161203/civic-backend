@@ -145,6 +145,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #40 | `docs/roadmap-ticks` | Roadmap: finished items ticked; the remaining domains move before the AI features |
 | #39 | `feat/v1-disputes-surveys-custom-types` | Disputes, surveys and custom issue types on `/api/v1` with the first admin routes; fixes: disputes on unresolved issues and by the super admin, duplicate disputes, state-wide alerts, rejection without a resolution time, survey race 500 and citizen ids in admin stats, any admin approving types, a new custom label failing the report |
 | #38 | `feat/v1-issue-votes-bookmarks-flags` | Upvotes, bookmarks and flags on `/api/v1`; `user_bookmarked` on issues; fixes: bookmark race 500, repeated and misattributed flags, upvotes on deleted issues, escalation alerting only the state admin, comment notifications that never sent |
 | #37 | `feat/v1-issue-comments` | Issue comments on `/api/v1`; fixes: citizens could not read comments on issues they can see, internal notes counted for citizens, comments on deleted issues, scoped admins could not delete |
