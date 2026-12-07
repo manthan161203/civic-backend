@@ -314,11 +314,19 @@ setup; the AI features; then P5 and P6.
         after one try (B23); the "needs a worker" admin alert saves; migration `l0a1b2c3d4`
         indexes the inbox and `users.fcm_token`; legacy routes are adapters; notification,
         announcement and ward-subscription models renamed to `*_model.py` and typed
-- [ ] admin 1: dashboard, analytics, insights, issues; AI ward digest and an explained SLA-breach
-      risk list
+- [ ] admin 1, in two PRs:
+  - [x] issues on `/api/v1/admin/issues` and `/api/v1/admin/me/scope` (`admin_issue_service`,
+        `AdminIssueRepository`): one assignment rule for the assign and reassign routes (an unfinished live
+        issue in the area; an active, online, available worker in the area under the task limit
+        who has not turned it down); every action under the issue's row lock and only on live
+        issues in the area; unblock and block replies no longer 500 (missing templates); the bulk
+        unblock is one scoped statement and tells each worker; legacy routes are adapters
+  - [ ] dashboard, analytics, insights; AI ward digest and an explained SLA-breach risk list
 - [ ] admin 2: workers, citizens, sub-admins, overrides; worker-assignment suggestions ranked by
       distance, workload and scope (Gemini only explains the ranking); then delete the sync
-      `token_service.revoke_all_user_tokens`, which only the legacy admin routes use
+      `token_service.revoke_all_user_tokens`, which only the legacy admin routes use; decide
+      whether PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's rule (it
+      accepts an offline worker, a worker who turned the issue down, and a finished issue)
 - [ ] admin 3: messages, announcements, geofences, bulk notifications
 - [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS,
       heatmap; bulk assign and `auto-assign-open` inside the admin's scope; `create_squad` checks

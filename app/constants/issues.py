@@ -24,3 +24,9 @@ DAILY_REPORT_LOCK_NAMESPACE = 7302
 # Shown for an assigned worker who has no name on record. Never fall back to the phone number:
 # every citizen who can read the issue would see it.
 UNNAMED_WORKER_LABEL = "Assigned worker"
+
+# An AI photo classification below this confidence goes to the admins' review lists.
+AI_LOW_CONFIDENCE = 0.7
+
+# The resolution quality the AI check gives a fix that does not look done.
+AI_POOR_RESOLUTION_QUALITY = "poor"

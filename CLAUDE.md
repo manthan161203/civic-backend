@@ -159,7 +159,9 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   `app/utils/shift_schedule.py`, also used by routing), complaints about workers (`worker_complaint_service`), points and every leaderboard
   (`leaderboard_service` on `RewardRepository`; paying and taking back a resolution in `rewards_service`),
   the notification inbox (`notification_inbox_service`), ward subscriptions (`ward_subscription_service`),
-  what announcements a reader sees (`announcement_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  what announcements a reader sees (`announcement_service`), an admin's issue actions, with one rule
+  for the assign and reassign routes (`admin_issue_service.assign_worker`; PATCH `assigned_worker_id` still
+  checks only an active worker in scope, see the admin 2 roadmap item), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;

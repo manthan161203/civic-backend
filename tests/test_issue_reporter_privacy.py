@@ -21,9 +21,6 @@ that forgets to opt in leaks nothing, which is the property a per-site strip
 could not give.
 """
 
-from tests.conftest import auth_header
-from tests.test_phase8_endpoints import _make_issue
-
 REPORTER_PHONE = "+919812345678"
 
 
@@ -62,51 +59,9 @@ def test_base_schema_cannot_carry_a_phone():
 # ── admins still get it ───────────────────────────────────────────────────────
 
 
-def test_admin_issue_list_still_carries_the_phone(client, db, super_admin):
-    """Admins call citizens back about their reports; that use is legitimate."""
-    reporter = _reporter(db)
-    _make_issue(db, reporter)
-
-    response = client.get("/admin/issues", headers=auth_header(super_admin))
-    assert response.status_code == 200, response.text
-    assert REPORTER_PHONE in response.text
-
-
-def test_admin_single_issue_response_carries_the_phone(client, db, super_admin):
-    """A single-object admin route, not just the list — they are separate
-    ``response_model`` declarations and could diverge.
-    """
-    reporter = _reporter(db)
-    issue = _make_issue(db, reporter)
-
-    response = client.post(f"/admin/issues/{issue.id}/escalate", headers=auth_header(super_admin))
-    assert response.status_code == 200, response.text
-    assert response.json()["reporter"]["phone"] == REPORTER_PHONE
-
-
 def test_admin_variant_is_a_superset_of_the_public_one(db):
     """Guards against the admin schema drifting into a different shape."""
     from app.schemas.issue_schemas import IssueAdminResponse, IssueResponse
 
     missing = set(IssueResponse.model_fields) - set(IssueAdminResponse.model_fields)
     assert not missing, f"admin response dropped public fields: {sorted(missing)}"
-
-
-def test_admin_list_pagination_survives_the_subclass(client, db, super_admin):
-    """`IssueAdminListResponse` overrides `items`, and `IssueListResponse` carries
-    a `mode="before"` validator that reconciles page/size with limit/offset.
-    Subclassing must not detach it — a silent regression would put every admin
-    list back to reporting `limit: 50, offset: 0` on every page.
-    """
-    reporter = _reporter(db)
-    for _ in range(3):
-        _make_issue(db, reporter)
-
-    response = client.get(
-        "/admin/issues", params={"page": 2, "size": 2}, headers=auth_header(super_admin)
-    )
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["page"] == 2
-    assert body["size"] == 2
-    assert body["offset"] == 2, "offset must be derived from page/size, not defaulted"

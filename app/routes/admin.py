@@ -31,7 +31,7 @@ import anyio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_
+from sqlalchemy import func
 
 from app.core.time import now_utc
 from app.services.geofence_utils import (
@@ -43,8 +43,8 @@ from app.services.geofence_utils import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.constants.enums import ADMIN_ROLES
-from app.constants.issues import FINISHED_ISSUE_STATUSES, UNNAMED_WORKER_LABEL
+from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity
+from app.constants.issues import AI_LOW_CONFIDENCE, FINISHED_ISSUE_STATUSES, UNNAMED_WORKER_LABEL
 from app.core.database import get_async_session
 from app.core.deps import (
     apply_admin_scope,
@@ -55,7 +55,10 @@ from app.core.deps import (
 )
 from app.core.logger import get_logger
 from app.core.security import hash_password
-from app.services import insight_ai_service, leaderboard_service
+from app.services import admin_issue_service, insight_ai_service, leaderboard_service
+from app.repositories.admin_issue_repository import AdminIssueFilters
+from app.schemas.admin_issue_schemas import AdminScopeResponse, BlockResponseRequest
+from app.core.pagination import PageParams
 from app.services.email_service import send_worker_invitation
 from app.database import get_db
 from app.models.announcement_model import Announcement
@@ -170,8 +173,12 @@ def get_dashboard(
 # ── Issues ────────────────────────────────────────────────────────────────────
 
 
-@router.get("/issues", response_model=IssueAdminListResponse)
-def list_all_issues(
+@router.get(
+    "/issues",
+    response_model=IssueAdminListResponse,
+    summary="Legacy: use GET /api/v1/admin/issues",
+)
+async def list_all_issues(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
     status_filter: Optional[str] = Query(None, alias="status"),
@@ -191,650 +198,173 @@ def list_all_issues(
     search: Optional[str] = Query(
         None, max_length=200, description="Case-insensitive match on description, address, ward"
     ),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """List all issues in the admin's scope with optional filters (paginated).
-
-    ``ai_flag`` exists so the AI-insights screen can page its drill-down lists
-    server-side. It previously fetched up to 2,000 issues and filtered them in
-    the browser, which both truncated the result and made the counts a sample.
-
-    ``is_escalated`` / ``is_blocked`` are separate from ``status`` on purpose,
-    because that is how the data is actually shaped. ``Issue.status`` is a
-    Postgres enum of exactly five values and escalation and blocking are
-    boolean columns alongside it — an issue can be `in_progress` *and*
-    escalated. The console offered "escalated" as a status for a long time,
-    which produced a 500 rather than an empty list (see the guard below), and
-    left no way to list escalated issues at all.
-
-    **Roles**: any admin.
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueAdminListResponse:
+    """``status`` is the five-value enum; escalation and blocking are their own flags, so
+    "escalated" or "blocked" as a status is a 422 that names ``is_escalated``/``is_blocked``.
+    An unknown severity or priority reached the database enum and answered 500; it is a 422.
     """
-    # Validated before the try: the handler's `except Exception` turns anything
-    # raised inside into a 500, so a deliberate 422 raised in there would reach
-    # the client as "Failed to fetch issues".
-    #
-    # `status` needs this more than the others do. It is a native Postgres enum,
-    # so an unrecognised value is not an empty result — psycopg raises
-    # `invalid input value for enum issue_status`, which the except below turns
-    # into a 500. `escalated` and `blocked` are the two that were actually being
-    # sent, which is why they are named in the message.
     validate_issue_status_filter(status_filter)
-
     if ai_flag is not None and ai_flag not in ("low_confidence", "poor_resolution"):
-        # Not silently ignored — an unrecognised value returning the unfiltered
-        # list would show every issue under a "low confidence" tab.
+        # Not silently ignored: the unfiltered list would show under a "low confidence" tab.
         raise HTTPException(
-            status_code=422,
-            detail="ai_flag must be 'low_confidence' or 'poor_resolution'",
+            status_code=422, detail="ai_flag must be 'low_confidence' or 'poor_resolution'"
         )
-
-    try:
-        query = apply_admin_scope(db.query(Issue), current_user, Issue)
-        query = apply_not_deleted_filter(query)
-
-        if search and search.strip():
-            # The console's search box sent this all along; without the
-            # parameter FastAPI dropped it and the list never narrowed.
-            like = f"%{search.strip()}%"
-            query = query.filter(
-                or_(
-                    Issue.description.ilike(like), Issue.address.ilike(like), Issue.ward.ilike(like)
-                )
-            )
-        if status_filter:
-            query = query.filter(Issue.status == status_filter)
-        if issue_type:
-            query = query.filter(Issue.issue_type == issue_type)
-        if ward:
-            query = query.filter(Issue.ward == ward)
-        if severity:
-            query = query.filter(Issue.severity == severity)
-        if is_escalated is not None:
-            query = query.filter(Issue.is_escalated == is_escalated)
-        if is_blocked is not None:
-            query = query.filter(Issue.is_blocked == is_blocked)
-        if priority:
-            query = query.filter(Issue.priority == priority)
-        if department:
-            query = query.filter(Issue.department == department)
-        if ai_flag == "low_confidence":
-            query = query.filter(
-                Issue.ai_confidence.isnot(None), Issue.ai_confidence < AI_LOW_CONFIDENCE
-            )
-        elif ai_flag == "poor_resolution":
-            query = query.filter(Issue.ai_resolution_quality == "poor")
-
-        total = query.count()
-        items = (
-            query.order_by(Issue.created_at.desc(), Issue.id.desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
-    except Exception as e:
-        logger.error(f"Error listing issues: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch issues.")
-
-    return IssueAdminListResponse(
-        items=[IssueAdminResponse.model_validate(i) for i in items],
-        total=total,
-        page=page,
-        size=size,
+    if severity is not None and severity not in set(IssueSeverity):
+        raise ValidationError("severity", f"must be one of: {', '.join(IssueSeverity)}")
+    if priority is not None and priority not in set(IssuePriority):
+        raise ValidationError("priority", f"must be one of: {', '.join(IssuePriority)}")
+    issues = await admin_issue_service.list_issues(
+        session,
+        current_user,
+        AdminIssueFilters(
+            status=status_filter,
+            issue_type=issue_type,
+            ward=ward,
+            severity=severity,
+            priority=priority,
+            department=department,
+            is_escalated=is_escalated,
+            is_blocked=is_blocked,
+            ai_flag=ai_flag,
+            search=search,
+        ),
+        PageParams(page=page, size=size),
     )
+    return IssueAdminListResponse(items=issues.items, total=issues.total, page=page, size=size)
 
 
-@router.post("/issues/{issue_id}/reassign", response_model=IssueAdminResponse)
-def reassign_worker(
+@router.post(
+    "/issues/{issue_id}/reassign",
+    response_model=IssueAdminResponse,
+    summary="Legacy: use POST /api/v1/admin/issues/{issue_id}/assign",
+)
+async def reassign_worker(
     issue_id: uuid.UUID,
     body: AssignWorker,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Reassign an issue to a different worker.
-
-    Validates:
-    - Worker role must be 'worker'
-    - Worker must be active, online, and accepting tasks
-    - Worker must be in admin's jurisdiction
-    - Worker workload < 100 active tasks
-    - Worker must NOT be in the issue's rejected_by_ids list
-
-    **Roles**: any admin.
-    """
-    # STEP 1: Verify issue exists in admin's jurisdiction
-    issue = (
-        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
-    )
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-
-    # STEP 2: Fetch worker and verify ROLE
-    worker = db.query(User).filter(User.id == body.worker_id).first()
-    if not worker:
-        raise HTTPException(status_code=404, detail="Worker not found")
-    if worker.role != "worker":
-        raise HTTPException(status_code=400, detail="User is not a worker")
-
-    # STEP 3: Verify worker is ACTIVE
-    if not worker.is_active:
-        raise HTTPException(status_code=400, detail="Worker is inactive or suspended")
-
-    # STEP 4: Verify worker is ONLINE
-    if not worker.is_online:
-        raise HTTPException(status_code=400, detail="Worker is offline (not connected)")
-
-    # STEP 5: Verify worker is AVAILABLE (accepting new tasks)
-    if not worker.is_available:
-        raise HTTPException(status_code=400, detail="Worker is not accepting new assignments")
-
-    # STEP 6: Verify worker is in JURISDICTION (admin's scope)
-    # FIX: Properly validate scope filters - was using zip(scope, scope) which always evaluates to true
-    scope = user_scope_filter(current_user)
-    if scope:
-        # Create a test query with worker and scope filters to validate jurisdiction
-        test_query = db.query(User).filter(User.id == worker.id, *scope).first()
-        if not test_query:
-            raise HTTPException(
-                status_code=403, detail="Worker is not in your administrative jurisdiction"
-            )
-
-    # STEP 7: Check worker's WORKLOAD (active task count)
-    active_task_count = (
-        db.query(Issue)
-        .filter(
-            Issue.assigned_worker_id == worker.id, Issue.status.in_(["assigned", "in_progress"])
-        )
-        .count()
-    )
-    if active_task_count >= 100:
-        raise HTTPException(
-            status_code=400, detail=f"Worker has {active_task_count} active tasks (limit: 100)"
-        )
-
-    # STEP 8: Verify worker NOT in REJECTED_BY_IDS (didn't reject this issue)
-    rejected_list = issue.rejected_by_ids or []
-    if str(worker.id) in [str(rid) for rid in rejected_list]:
-        raise HTTPException(status_code=400, detail="This worker previously rejected this issue")
-
-    # STEP 9: Perform reassignment
-    try:
-        old_worker_id = issue.assigned_worker_id
-        issue.assigned_worker_id = worker.id
-        issue.status = "assigned"
-        db.commit()
-        db.refresh(issue)
-
-        # Notify new worker
-        from app.services.notification_service import notify_localized
-
-        notify_localized(
-            db=db,
-            user=worker,
-            key="assignment",
-            notification_type="assignment",
-            issue_id=str(issue.id),
-            issue_type=issue.issue_type,
-            ward=issue.ward or "your area",
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error reassigning issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to reassign issue.")
-
-    logger.info(
-        f"Admin {current_user.id} reassigned issue {issue_id} from {old_worker_id} to {worker.id}",
-        extra={
-            "old_worker_id": str(old_worker_id),
-            "new_worker_id": str(worker.id),
-            "active_tasks": active_task_count,
-        },
-    )
-    return IssueAdminResponse.model_validate(issue)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueAdminResponse:
+    return await admin_issue_service.assign_worker(session, current_user, issue_id, body.worker_id)
 
 
-@router.post("/issues/{issue_id}/unblock", response_model=IssueAdminResponse)
-def unblock_task(
+@router.post(
+    "/issues/{issue_id}/unblock",
+    response_model=IssueAdminResponse,
+    summary="Legacy: use POST /api/v1/admin/issues/{issue_id}/unblock",
+)
+async def unblock_task(
     issue_id: uuid.UUID,
     admin_notes: str = Query(
         ..., min_length=1, max_length=500, description="Why task is being unblocked"
     ),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Admin unblocks a task and clears the blocked flag.
-
-    Updates:
-    - is_blocked → false
-    - unblocked_at → now
-    - unblocked_by_id → current admin
-    - admin_unblock_note → provided reason
-    - block_resolved_by → 'unblock'
-
-    Notifies assigned worker that block is cleared.
-
-    **Roles**: any admin.
-    """
-    issue = (
-        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
-    )
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-
-    if not issue.is_blocked:
-        raise HTTPException(status_code=400, detail="Task is not blocked")
-
-    try:
-        issue.is_blocked = False
-        issue.unblocked_at = now_utc()
-        issue.unblocked_by_id = current_user.id
-        issue.admin_unblock_note = admin_notes
-        issue.block_resolved_by = "unblock"
-        db.commit()
-        db.refresh(issue)
-
-        # Notify assigned worker that block is cleared
-        if issue.assigned_worker:
-            from app.services.notification_service import notify_localized
-
-            notify_localized(
-                db=db,
-                user=issue.assigned_worker,
-                key="unblocked",
-                notification_type="status_update",
-                issue_id=str(issue.id),
-                issue_type=issue.issue_type,
-                admin_note=admin_notes[:100],  # Truncate for notification
-                ward=issue.ward or "your area",
-            )
-
-        logger.info(
-            f"Admin {current_user.id} unblocked issue {issue_id}. Reason: {admin_notes}",
-            extra={"issue_id": str(issue_id), "admin_id": str(current_user.id)},
-        )
-    except Exception as e:
-        logger.error(f"Error unblocking issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to unblock task")
-
-    return IssueAdminResponse.model_validate(issue)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueAdminResponse:
+    return await admin_issue_service.unblock_issue(session, current_user, issue_id, admin_notes)
 
 
-@router.get("/blocked-tasks", response_model=IssueAdminListResponse)
-def list_blocked_tasks(
+@router.get(
+    "/blocked-tasks",
+    response_model=IssueAdminListResponse,
+    summary="Legacy: use GET /api/v1/admin/issues/blocked",
+)
+async def list_blocked_tasks(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    sort: str = Query("blocked_duration", description="blocked_duration | blocked_at | status"),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """List all blocked tasks in admin's jurisdiction.
-
-    Filters: is_blocked=true
-    Sorting: by block duration (oldest first) or other fields
-
-    **Roles**: any admin.
-    """
-    from datetime import datetime, timezone
-
-    base_query = apply_admin_scope(db.query(Issue), current_user, Issue)
-    base_query = base_query.filter(Issue.is_blocked == True)
-
-    # Apply sorting
-    if sort == "blocked_at":
-        base_query = base_query.order_by(Issue.blocked_at.asc())  # oldest first
-    elif sort == "status":
-        base_query = base_query.order_by(Issue.status, Issue.blocked_at.asc())
-    else:  # blocked_duration (default)
-        base_query = base_query.order_by(Issue.blocked_at.asc())  # oldest = longest duration
-
-    total = base_query.count()
-    issues = base_query.limit(limit).offset(offset).all()
-
-    # Enrich with block duration
-    responses = []
-    for issue in issues:
-        resp = IssueAdminResponse.model_validate(issue)
-        if issue.blocked_at:
-            blocked_duration = (
-                datetime.now(timezone.utc) - issue.blocked_at
-            ).total_seconds() / 3600
-            resp.blocked_duration_hours = round(blocked_duration, 1)
-        responses.append(resp)
-
-    return IssueAdminListResponse(items=responses, total=total, limit=limit, offset=offset)
+    sort: str = Query("blocked_duration", description="Ignored: always blocked longest first"),
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueAdminListResponse:
+    issues, total = await admin_issue_service.list_blocked(
+        session, current_user, offset=offset, limit=limit
+    )
+    return IssueAdminListResponse(items=issues, total=total, limit=limit, offset=offset)
 
 
-@router.post("/issues/{issue_id}/respond-to-block", response_model=IssueAdminResponse)
-def respond_to_block(
+@router.post(
+    "/issues/{issue_id}/respond-to-block",
+    response_model=IssueAdminResponse,
+    summary="Legacy: use POST /api/v1/admin/issues/{issue_id}/block-responses",
+)
+async def respond_to_block(
     issue_id: uuid.UUID,
     message: str = Query(
         ..., min_length=1, max_length=500, description="Message to worker about block"
     ),
     resources_provided: str = Query("", description="Comma-separated list of resources provided"),
     can_proceed: bool = Query(False, description="Whether worker can now proceed"),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Admin responds to a blocked task without clearing the block.
-
-    Use this endpoint when:
-    - Acknowledging the block
-    - Informing worker of provided resources
-    - Providing partial resolution
-    - Asking for more information
-
-    Does NOT clear is_blocked flag. Worker can still call unblock if resolved.
-
-    **Roles**: any admin.
-    """
-    issue = (
-        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueAdminResponse:
+    return await admin_issue_service.respond_to_block(
+        session,
+        current_user,
+        issue_id,
+        BlockResponseRequest(
+            message=message,
+            resources_provided=resources_provided or None,
+            can_proceed=can_proceed,
+        ),
     )
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-
-    if not issue.is_blocked:
-        raise HTTPException(status_code=400, detail="Task is not blocked")
-
-    try:
-        # Create or append admin response in resolution_notes
-        response_text = f"\n[Admin Response from {current_user.name or current_user.id}]: {message}"
-        if resources_provided:
-            response_text += f"\nResources provided: {resources_provided}"
-        if can_proceed:
-            response_text += "\n✓ You can proceed with the task."
-
-        if issue.resolution_notes:
-            issue.resolution_notes = issue.resolution_notes + response_text
-        else:
-            issue.resolution_notes = response_text
-
-        db.commit()
-        db.refresh(issue)
-
-        # Notify assigned worker of response
-        if issue.assigned_worker:
-            from app.services.notification_service import notify_localized
-
-            notify_localized(
-                db=db,
-                user=issue.assigned_worker,
-                key="block_response",
-                notification_type="status_update",
-                issue_id=str(issue.id),
-                message=message[:150],
-                can_proceed=can_proceed,
-                ward=issue.ward or "your area",
-            )
-
-        logger.info(
-            f"Admin {current_user.id} responded to blocked issue {issue_id}. "
-            f"Can proceed: {can_proceed}",
-            extra={
-                "issue_id": str(issue_id),
-                "admin_id": str(current_user.id),
-                "can_proceed": can_proceed,
-            },
-        )
-    except Exception as e:
-        logger.error(f"Error responding to block on issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to respond to block")
-
-    return IssueAdminResponse.model_validate(issue)
 
 
-@router.post("/blocked-tasks/bulk-unblock", response_model=dict)
-def bulk_unblock_tasks(
-    issue_ids: list = Query(..., description="List of issue IDs to unblock"),
+@router.post(
+    "/blocked-tasks/bulk-unblock",
+    response_model=dict,
+    summary="Legacy: use POST /api/v1/admin/issues/bulk-unblock",
+)
+async def bulk_unblock_tasks(
+    issue_ids: list[str] = Query(..., description="List of issue IDs to unblock"),
     admin_notes: str = Query(
         ..., min_length=1, max_length=500, description="Reason for bulk unblock"
     ),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Bulk unblock multiple tasks at once.
-
-    Use for:
-    - Disaster scenarios (e.g., "equipment now available for all")
-    - Policy changes
-    - Bulk resource allocation
-
-    Validates each issue is:
-    - In admin's jurisdiction
-    - Currently blocked
-
-    Returns count of successfully unblocked tasks.
-
-    **Roles**: any admin.
-    """
-    if not issue_ids or len(issue_ids) == 0:
-        raise HTTPException(status_code=400, detail="At least one issue ID required")
-
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
     if len(issue_ids) > 500:
         raise HTTPException(status_code=400, detail="Maximum 500 issues per bulk operation")
-
-    unblocked_count = 0
-    errors = []
-
-    for issue_id_str in issue_ids:
+    valid_ids, errors = [], []
+    for raw_id in issue_ids:
         try:
-            issue_id = uuid.UUID(issue_id_str)
-            issue = (
-                apply_admin_scope(db.query(Issue), current_user, Issue)
-                .filter(Issue.id == issue_id)
-                .first()
-            )
-
-            if not issue:
-                errors.append(f"{issue_id_str}: not found or not in jurisdiction")
-                continue
-
-            if not issue.is_blocked:
-                errors.append(f"{issue_id_str}: not blocked")
-                continue
-
-            # Unblock the task
-            issue.is_blocked = False
-            issue.unblocked_at = now_utc()
-            issue.unblocked_by_id = current_user.id
-            issue.admin_unblock_note = admin_notes
-            issue.block_resolved_by = "bulk_unblock"
-            unblocked_count += 1
+            valid_ids.append(uuid.UUID(raw_id))
         except ValueError:
-            errors.append(f"{issue_id_str}: invalid UUID format")
-            continue
-        except Exception as e:
-            logger.error(f"Error unblocking {issue_id_str}: {e}")
-            errors.append(f"{issue_id_str}: error during unblock")
-            continue
-
-    # Batch commit
-    try:
-        db.commit()
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Bulk unblock commit failed: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to commit bulk unblock")
-
-    logger.info(
-        f"Admin {current_user.id} bulk unblocked {unblocked_count}/{len(issue_ids)} tasks. "
-        f"Reason: {admin_notes}",
-        extra={"admin_id": str(current_user.id), "count": unblocked_count, "total": len(issue_ids)},
-    )
-
+            errors.append(f"{raw_id}: invalid UUID format")
+    result = await admin_issue_service.unblock_many(session, current_user, valid_ids, admin_notes)
     return {
-        "unblocked_count": unblocked_count,
+        "unblocked_count": result.unblocked_count,
         "total_requested": len(issue_ids),
-        "errors": errors,
-        "message": f"Successfully unblocked {unblocked_count} task(s)",
+        "errors": errors + result.errors,
+        "message": f"Successfully unblocked {result.unblocked_count} task(s)",
     }
 
 
-@router.post("/issues/{issue_id}/assign", response_model=IssueAdminResponse)
-def assign_worker(
+@router.post(
+    "/issues/{issue_id}/assign",
+    response_model=IssueAdminResponse,
+    summary="Legacy: use POST /api/v1/admin/issues/{issue_id}/assign",
+)
+async def assign_worker(
     issue_id: uuid.UUID,
     body: AssignWorker,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Manually assign a worker to an issue.
-
-    Validates:
-    - Worker role must be 'worker'
-    - Worker must be active, online, and accepting tasks
-    - Worker must be in admin's jurisdiction
-    - Worker workload < 100 active tasks
-
-    **Roles**: any admin.
-    """
-    # STEP 1: Verify issue exists in admin's jurisdiction
-    issue = (
-        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
-    )
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found or not in your jurisdiction")
-
-    # STEP 2-6: Fetch worker with full validation including jurisdiction checks
-    # FIX HIGH PRIORITY BUG #1: Location hierarchy validation
-    # Ensure worker's location is within admin's scope
-    query = db.query(User).filter(User.id == body.worker_id, User.role == "worker")
-
-    # Verify worker is within admin's jurisdiction using location hierarchy
-    # Admin can only assign workers in their scope:
-    # - super-admin: any worker
-    # - district_admin: workers in their district
-    # - taluka_admin: workers in their taluka
-    # - ward_admin: workers in their ward
-    if current_user.role != "admin":  # super-admin can assign anyone
-        if current_user.ward_id:
-            # Ward admin can only assign workers in their ward
-            query = query.filter(User.ward_id == current_user.ward_id)
-        elif current_user.taluka_id:
-            # Taluka admin can only assign workers in their taluka's wards
-            from app.models.location_model import Ward as WardModel
-
-            taluka_wards = (
-                db.query(WardModel.id)
-                .filter(WardModel.taluka_id == current_user.taluka_id)
-                .subquery()
-            )
-            query = query.filter(User.ward_id.in_(taluka_wards))
-        elif current_user.district_id:
-            # District admin can only assign workers in their district's talukas/wards
-            from app.models.location_model import Taluka as TalukaModel, Ward as WardModel
-
-            district_talukas = (
-                db.query(TalukaModel.id)
-                .filter(TalukaModel.district_id == current_user.district_id)
-                .subquery()
-            )
-            taluka_wards = (
-                db.query(WardModel.id).filter(WardModel.taluka_id.in_(district_talukas)).subquery()
-            )
-            query = query.filter(User.ward_id.in_(taluka_wards))
-
-    # Apply jurisdiction scope filters (additional safety check)
-    scope_filters = user_scope_filter(current_user)
-    if scope_filters:
-        query = query.filter(*scope_filters)
-
-    worker = query.first()
-    if not worker:
-        from app.core.exceptions import AuthorizationError
-
-        raise AuthorizationError(
-            "assign",
-            "worker",
-            {
-                "reason": "Worker not found or outside your jurisdiction",
-                "worker_id": str(body.worker_id),
-            },
-        )
-
-    # Verify worker is ACTIVE
-    if not worker.is_active:
-        raise HTTPException(status_code=400, detail="Worker is inactive or suspended")
-
-    # Verify worker is ONLINE
-    if not worker.is_online:
-        raise HTTPException(status_code=400, detail="Worker is offline (not connected)")
-
-    # Verify worker is AVAILABLE (accepting new tasks)
-    if not worker.is_available:
-        raise HTTPException(status_code=400, detail="Worker is not accepting new assignments")
-
-    # STEP 7: Check worker's WORKLOAD (active task count)
-    active_task_count = (
-        db.query(Issue)
-        .filter(
-            Issue.assigned_worker_id == worker.id, Issue.status.in_(["assigned", "in_progress"])
-        )
-        .count()
-    )
-    if active_task_count >= 100:
-        raise HTTPException(
-            status_code=400, detail=f"Worker has {active_task_count} active tasks (limit: 100)"
-        )
-
-    # STEP 8: Perform assignment
-    try:
-        issue.assigned_worker_id = worker.id
-        issue.status = "assigned"
-        db.commit()
-        db.refresh(issue)
-
-        # Notify worker
-        from app.services.notification_service import notify_localized
-
-        notify_localized(
-            db=db,
-            user=worker,
-            key="assignment",
-            notification_type="assignment",
-            issue_id=str(issue.id),
-            issue_type=issue.issue_type,
-            ward=issue.ward or "your area",
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error assigning worker to issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to assign worker.")
-
-    logger.info(
-        f"Admin {current_user.id} assigned worker {worker.id} to issue {issue_id}",
-        extra={"worker_id": str(worker.id), "active_tasks": active_task_count},
-    )
-    return IssueAdminResponse.model_validate(issue)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueAdminResponse:
+    return await admin_issue_service.assign_worker(session, current_user, issue_id, body.worker_id)
 
 
-@router.post("/issues/{issue_id}/escalate", response_model=IssueAdminResponse)
-def escalate_issue(
+@router.post(
+    "/issues/{issue_id}/escalate",
+    response_model=IssueAdminResponse,
+    summary="Legacy: use POST /api/v1/admin/issues/{issue_id}/escalate",
+)
+async def escalate_issue(
     issue_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Manually escalate an issue. **Roles**: any admin."""
-    issue = (
-        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
-    )
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
-    if issue.is_escalated:
-        raise HTTPException(status_code=400, detail="Issue is already escalated")
-
-    try:
-        issue.is_escalated = True
-        issue.escalated_at = now_utc()
-        db.commit()
-        db.refresh(issue)
-    except Exception as e:
-        logger.error(f"Error escalating issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to escalate issue.")
-
-    logger.info(f"Issue {issue_id} escalated by admin {current_user.id}")
-    return IssueAdminResponse.model_validate(issue)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> IssueAdminResponse:
+    return await admin_issue_service.escalate_issue(session, current_user, issue_id)
 
 
 # ── Bulk operations ───────────────────────────────────────────────────────────
@@ -1166,34 +696,17 @@ def delete_user(
         raise ProcessingError("user_deletion", "Failed to delete user. Please try again.")
 
 
-@router.delete("/issues/{issue_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_issue(
+@router.delete(
+    "/issues/{issue_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Legacy: use DELETE /api/v1/admin/issues/{issue_id}",
+)
+async def delete_issue(
     issue_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Soft-delete an issue (hides it from all views but retains the record).
-
-    The citizen retains a record of their report; data is preserved for audit.
-    Only super-admin can permanently see/restore deleted issues.
-
-    **Roles**: any admin (scoped to their area).
-    """
-    issue = (
-        apply_admin_scope(db.query(Issue), current_user, Issue).filter(Issue.id == issue_id).first()
-    )
-    if not issue:
-        raise HTTPException(status_code=404, detail="Issue not found")
-    if issue.is_deleted:
-        raise HTTPException(status_code=400, detail="Issue is already deleted")
-    try:
-        issue.is_deleted = True
-        issue.deleted_at = now_utc()
-        db.commit()
-    except Exception as e:
-        logger.error(f"Error soft-deleting issue {issue_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to delete issue.")
-    logger.info(f"Admin {current_user.id} soft-deleted issue {issue_id}")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> None:
+    await admin_issue_service.delete_issue(session, current_user, issue_id)
 
 
 # ── CSV Export ────────────────────────────────────────────────────────────────
@@ -1288,89 +801,16 @@ def export_issues(
 # ── Admin scope context ───────────────────────────────────────────────────────
 
 
-@router.get("/me/scope")
-def get_my_scope(
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Return the current admin's geographic scope context.
-
-    Used by the frontend to display the admin's scope badge and to restrict
-    which location management actions are visible.
-
-    **Optimization**: Batch-load all location models instead of sequential queries.
-
-    Returns::
-
-        {
-            "role": "district_admin",
-            "district_id": "...", "district_name": "Rajkot",
-            "taluka_id": null, "taluka_name": null,
-            "ward_id": null, "ward_name": null,
-        }
-    """
-    from app.models.location_model import (
-        District as DistrictModel,
-        Taluka as TalukaModel,
-        Ward as WardModel,
-    )
-
-    district_id = district_name = taluka_id = taluka_name = ward_id = ward_name = None
-
-    # ── OPTIMIZATION: Batch-load all location IDs instead of sequential queries ──
-    location_ids = {
-        "district": current_user.district_id,
-        "taluka": current_user.taluka_id,
-        "ward": current_user.ward_id,
-    }
-
-    # Build a single batch query for all needed locations
-    needed_ids = [v for v in location_ids.values() if v]
-    if needed_ids:
-        # Fetch all districts, talukas, and wards in one batch
-        districts = {d.id: d for d in db.query(DistrictModel).all()}
-        talukas = {t.id: t for t in db.query(TalukaModel).all()}
-        wards = {w.id: w for w in db.query(WardModel).all()}
-    else:
-        districts = talukas = wards = {}
-
-    # Extract data from cached objects
-    if current_user.district_id:
-        d = districts.get(current_user.district_id)
-        district_id = str(current_user.district_id)
-        district_name = d.name if d else None
-
-    if current_user.taluka_id:
-        t = talukas.get(current_user.taluka_id)
-        taluka_id = str(current_user.taluka_id)
-        taluka_name = t.name if t else None
-        if not district_id and t:
-            d = districts.get(t.district_id)
-            district_id = str(t.district_id)
-            district_name = d.name if d else None
-
-    if current_user.ward_id:
-        w = wards.get(current_user.ward_id)
-        ward_id = str(current_user.ward_id)
-        ward_name = w.name if w else None
-        if not taluka_id and w:
-            t = talukas.get(w.taluka_id)
-            taluka_id = str(w.taluka_id)
-            taluka_name = t.name if t else None
-            if t and not district_id:
-                d = districts.get(t.district_id)
-                district_id = str(t.district_id)
-                district_name = d.name if d else None
-
-    return {
-        "role": current_user.role,
-        "district_id": district_id,
-        "district_name": district_name,
-        "taluka_id": taluka_id,
-        "taluka_name": taluka_name,
-        "ward_id": ward_id,
-        "ward_name": ward_name,
-    }
+@router.get(
+    "/me/scope",
+    response_model=AdminScopeResponse,
+    summary="Legacy: use GET /api/v1/admin/me/scope",
+)
+async def get_my_scope(
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> AdminScopeResponse:
+    return await admin_issue_service.get_scope(session, current_user)
 
 
 # ── Workers ───────────────────────────────────────────────────────────────────
@@ -4216,9 +3656,6 @@ def get_analytics(
         "top_wards": [{"ward": w, "count": c} for w, c in top_wards],
     }
 
-
-#: Below this, an AI classification is treated as needing a human look.
-AI_LOW_CONFIDENCE = 0.7
 
 #: A category must move by at least this fraction, off at least this many
 #: issues, before it is called out. Without both guards a category going from
