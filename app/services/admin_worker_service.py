@@ -353,9 +353,12 @@ async def reactivate_worker(
 
 
 async def suggest_workers(
-    session: AsyncSession, admin: User, issue_id: uuid.UUID
+    session: AsyncSession, admin: User, issue_id: uuid.UUID, *, explain: bool = False
 ) -> WorkerSuggestionsResponse:
     """Workers who could take the issue, best first, and why.
+
+    With ``explain`` (and ``AI_WORKER_SUGGESTION_EXPLANATION_ENABLED``) a model writes the
+    ranking up in a few sentences; it only explains, the order is decided here.
 
     Online and available workers come first, then those on shift, then by the same score
     auto-assignment uses: distance in km plus a penalty per open task. Workers outside the
@@ -420,4 +423,24 @@ async def suggest_workers(
             suggestion.score,
         )
     )
-    return WorkerSuggestionsResponse(issue_id=issue_id, suggestions=suggestions[:MAX_SUGGESTIONS])
+    ranked = suggestions[:MAX_SUGGESTIONS]
+    explanation = None
+    if explain and ranked and settings.AI_WORKER_SUGGESTION_EXPLANATION_ENABLED:
+        from app.services.insight_ai_service import explain_worker_suggestions
+
+        explanation = await explain_worker_suggestions(
+            {"type": issue.issue_type, "priority": issue.priority, "department": issue.department},
+            [
+                {
+                    "rank": f"#{position}",
+                    "distance_km": suggestion.distance_km,
+                    "open_tasks": suggestion.open_tasks,
+                    "is_online": suggestion.is_online,
+                    "is_available": suggestion.is_available,
+                    "is_on_shift": suggestion.is_on_shift,
+                }
+                for position, suggestion in enumerate(ranked, start=1)
+            ],
+            user_id=admin.id,
+        )
+    return WorkerSuggestionsResponse(issue_id=issue_id, suggestions=ranked, explanation=explanation)

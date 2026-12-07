@@ -117,3 +117,8 @@ class WorkerSuggestion(BaseModel):
 class WorkerSuggestionsResponse(BaseModel):
     issue_id: uuid.UUID
     suggestions: list[WorkerSuggestion] = Field(..., description="Best first")
+    explanation: Optional[str] = Field(
+        None,
+        description="With ?explain=true: the ranking in a few sentences, workers named #1, #2 by "
+        "their place in the list; None when not asked for or AI is unavailable",
+    )

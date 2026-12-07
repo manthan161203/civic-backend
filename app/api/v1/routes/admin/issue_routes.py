@@ -231,10 +231,14 @@ async def assign_worker(
 )
 async def suggest_workers(
     issue_id: uuid.UUID,
+    explain: bool = Query(False, description="Add a written explanation of the ranking"),
     admin: User = Depends(require_admin),
     session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[WorkerSuggestionsResponse]:
-    return ApiResponse(data=await admin_worker_service.suggest_workers(session, admin, issue_id))
+    suggestions = await admin_worker_service.suggest_workers(
+        session, admin, issue_id, explain=explain
+    )
+    return ApiResponse(data=suggestions)
 
 
 @router.post(
