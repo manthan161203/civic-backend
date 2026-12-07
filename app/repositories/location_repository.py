@@ -2,9 +2,9 @@
 
 import uuid
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, false, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.models.location_model import District, Taluka, Ward
@@ -98,21 +98,24 @@ class WardRepository(BaseRepository[Ward]):
 
     async def is_in_admin_scope(self, ward_id: uuid.UUID, admin: "User") -> bool:
         """Whether the ward lies inside the admin's district, taluka or ward."""
-        from app.core.deps import DENY_ALL, get_admin_scope_filter
+        from app.core.deps import DENY_ALL, get_admin_scope_filter, granted_ward_ids
 
         scope = get_admin_scope_filter(admin)
-        if scope.get(DENY_ALL):
-            return False
-        statement = (
-            select(Ward.id).join(Taluka, Taluka.id == Ward.taluka_id).where(Ward.id == ward_id)
-        )
+        if not scope:
+            return await self.session.get(Ward, ward_id) is not None
+        own_area: Any = false()
         if "ward_id" in scope:
-            statement = statement.where(Ward.id == scope["ward_id"])
+            own_area = Ward.id == scope["ward_id"]
         elif "taluka_id" in scope:
-            statement = statement.where(Ward.taluka_id == scope["taluka_id"])
-        elif "district_id" in scope:
-            statement = statement.where(Taluka.district_id == scope["district_id"])
-        return await self.session.scalar(statement) is not None
+            own_area = Ward.taluka_id == scope["taluka_id"]
+        elif "district_id" in scope and not scope.get(DENY_ALL):
+            own_area = Taluka.district_id == scope["district_id"]
+        found_id = await self.session.scalar(
+            select(Ward.id)
+            .join(Taluka, Taluka.id == Ward.taluka_id)
+            .where(Ward.id == ward_id, or_(own_area, Ward.id.in_(granted_ward_ids(admin.id))))
+        )
+        return found_id is not None
 
     async def list_in_taluka(self, taluka_id: uuid.UUID) -> Sequence[Ward]:
         rows = await self.session.scalars(
