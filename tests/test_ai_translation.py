@@ -6,6 +6,7 @@ import pytest
 
 from app.constants.enums import UserRole
 from app.core.config import settings
+from app.integrations.ai import gemini_client
 from app.models.issue_comment_model import IssueComment
 from app.models.issue_model import Issue
 from app.schemas.ai_schemas import TranslatedText, TranslationBatch
@@ -101,6 +102,7 @@ async def test_translation_says_unavailable_instead_of_failing(
         monkeypatch.setattr(settings, "AI_TRANSLATION_ENABLED", False)
     elif setup == "no key":
         monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+        monkeypatch.setattr(gemini_client, "get_client", lambda: None)
     else:
         fake_gemini.side_effect = RuntimeError("boom")
     admin = await make_async_user(async_session, UserRole.ADMIN)

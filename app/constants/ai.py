@@ -17,6 +17,7 @@ class AiFeature(StrEnum):
     COMPARE_RESOLUTION = "compare_resolution"
     MODERATE = "moderate"
     TRANSLATE = "translate"
+    EMBED_ISSUE = "embed_issue"
 
 
 # US dollars per million tokens (input, output including thinking), from the Gemini API
@@ -30,6 +31,11 @@ GEMINI_PRICES_PER_MILLION_TOKENS: dict[str, tuple[float, float]] = {
     "gemini-embedding-2": (0.20, 0.00),
 }
 MOST_EXPENSIVE_PRICE_PER_MILLION_TOKENS = (2.00, 7.50)
+# Embedding answers carry no token counts; the ledger estimates them from the text length.
+CHARACTERS_PER_TOKEN_ESTIMATE = 4
+# Two reports within 50 m and 48 h whose descriptions are at least this similar (cosine of
+# their gemini-embedding-2 embeddings) describe the same problem.
+SEMANTIC_DUPLICATE_SIMILARITY = 0.88
 
 # Retried on these statuses (rate limit, server errors), with exponential backoff.
 GEMINI_RETRY_STATUS_CODES = [429, 500, 503, 504]

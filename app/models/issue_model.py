@@ -32,7 +32,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSON, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSON, REAL, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.constants.issues import UNNAMED_WORKER_LABEL
@@ -170,6 +170,11 @@ class Issue(Base):
     ai_resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # When AI moderation read the description; NULL means not yet (moderation_job).
     moderated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The description's GEMINI_EMBEDDING_MODEL embedding, for duplicates by meaning; NULL when
+    # there was no description, the feature was off, or the model did not answer.
+    description_embedding: Mapped[Optional[list[float]]] = mapped_column(
+        ARRAY(REAL), nullable=True, deferred=True
+    )
 
     resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     citizen_rating: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

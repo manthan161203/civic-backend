@@ -133,6 +133,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `AI_RESOLUTION_CHECK_ENABLED` | Compare a resolution's after-photo with the before-photo on `GEMINI_SMART_MODEL` (default true); a mismatch goes to admin review; when false the after-photo is checked alone |
 | `AI_MODERATION_ENABLED` | The jobs process reads new comments and issue descriptions; abuse and spam become AI flags in the admins' moderation queue (default true; nothing is hidden) |
 | `AI_TRANSLATION_ENABLED` | Workers and admins can read an issue's description and comments translated (`/api/v1/ai/issues/{issue_id}/translation`; default true; originals unchanged) |
+| `AI_SEMANTIC_DUPLICATES_ENABLED` | A report meaning the same as one within 50 m and 48 h, of any type, is marked its duplicate (`GEMINI_EMBEDDING_MODEL`; default true) |
 | `AI_SLA_RISK_ENABLED` | The written explanation of the SLA-risk list (`/api/v1/admin/insights/sla-risks`; default true; the list stays when false) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |
@@ -152,6 +153,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #68 | `feat/v1-ai-semantic-duplicates` | Duplicates by meaning (`AI_SEMANTIC_DUPLICATES_ENABLED`, migration `o3d4e5f6a7`): a report embedded and compared with originals of any type within 50 m and 48 h; similar enough marks it a duplicate |
 | #67 | `feat/v1-ai-translation` | Translation for workers and admins (`/api/v1/ai/issues/{issue_id}/translation`, `AI_TRANSLATION_ENABLED`): the description and readable comments in en, hi or gu, cached by content; originals unchanged |
 | #66 | `feat/v1-ai-moderation` | AI moderation (`AI_MODERATION_ENABLED`, migration `n2c3d4e5f6`): the jobs process reads new comments and descriptions; abuse and spam become `source: "ai"` flags in the admins' queue; nothing is hidden |
 | #65 | `feat/v1-ai-resolution-check` | The resolution check compares the after-photo with the before-photo (`AI_RESOLUTION_CHECK_ENABLED`); another place or an unfixed problem goes to admin review and the resolution stands |

@@ -117,6 +117,31 @@ class IssueRepository(BaseRepository[Issue]):
                 return candidate
         return None
 
+    async def list_embedded_near(
+        self, latitude: float, longitude: float, since: datetime, *, excluding_id: uuid.UUID
+    ) -> list[tuple[uuid.UUID, list[float]]]:
+        """(id, description embedding) of the open, original, live issues of any type reported
+        within 50 m since ``since`` that have an embedding."""
+        box = bounding_box(latitude, longitude, DUPLICATE_RADIUS_METERS / 1000)
+        rows = await self.session.execute(
+            select(Issue.id, Issue.latitude, Issue.longitude, Issue.description_embedding).where(
+                Issue.id != excluding_id,
+                Issue.description_embedding.is_not(None),
+                Issue.status.in_(OPEN_ISSUE_STATUSES),
+                Issue.created_at >= since,
+                Issue.is_duplicate.is_(False),
+                Issue.is_deleted.is_(False),
+                Issue.latitude.between(box.min_latitude, box.max_latitude),
+                Issue.longitude.between(box.min_longitude, box.max_longitude),
+            )
+        )
+        return [
+            (issue_id, list(embedding))
+            for issue_id, issue_latitude, issue_longitude, embedding in rows.all()
+            if haversine_meters(latitude, longitude, issue_latitude, issue_longitude)
+            <= DUPLICATE_RADIUS_METERS
+        ]
+
     async def find_recent_in_same_ward(
         self,
         issue_type: str,

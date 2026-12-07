@@ -269,6 +269,9 @@ class Settings(BaseSettings):
     AI_MODERATION_ENABLED: bool = True
     # Translate an issue's description and comments for a worker or admin; the original stays.
     AI_TRANSLATION_ENABLED: bool = True
+    # A new report whose description means the same as one within 50 m and 48 h, of any type,
+    # is marked its duplicate (GEMINI_EMBEDDING_MODEL embeddings in issues.description_embedding).
+    AI_SEMANTIC_DUPLICATES_ENABLED: bool = True
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""

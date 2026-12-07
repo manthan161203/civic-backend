@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 
 from app.constants.enums import UserRole
 from app.core.config import settings
+from app.integrations.ai import gemini_client
 from app.models.issue_model import Issue
 from app.schemas.ai_schemas import ReportSuggestion
 from tests.conftest import auth_header
@@ -86,6 +87,7 @@ async def test_report_assist_says_unavailable_instead_of_failing(
     citizen = await make_async_user(async_session)
     if setup == "no key":
         monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+        monkeypatch.setattr(gemini_client, "get_client", lambda: None)
     elif setup == "switched off":
         monkeypatch.setattr(settings, "AI_REPORT_ASSIST_ENABLED", False)
     else:

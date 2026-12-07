@@ -22,6 +22,11 @@ def text_answer(text):
     )
 
 
+def embedding_answer(values):
+    """An embedding answer holding ``values``."""
+    return SimpleNamespace(embeddings=[SimpleNamespace(values=list(values))])
+
+
 def structured_answer(answer):
     """A model turn that answers with ``answer``, a Pydantic model, as structured output."""
     return SimpleNamespace(parsed=answer, text=answer.model_dump_json(), usage_metadata=None)
@@ -49,6 +54,9 @@ def fake_gemini(monkeypatch):
     monkeypatch.setattr(ai_usage_service, "is_monthly_budget_spent", AsyncMock(return_value=False))
     monkeypatch.setattr(ai_usage_service, "record_usage", AsyncMock())
     generate = AsyncMock()
-    client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate)))
+    # Embedding calls: set ``fake_gemini.embed_content.side_effect`` in the test.
+    generate.embed_content = AsyncMock()
+    models = SimpleNamespace(generate_content=generate, embed_content=generate.embed_content)
+    client = SimpleNamespace(aio=SimpleNamespace(models=models))
     monkeypatch.setattr(gemini_client, "get_client", lambda: client)
     return generate
