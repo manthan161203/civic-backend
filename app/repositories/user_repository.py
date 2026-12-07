@@ -4,7 +4,9 @@ import uuid
 from collections.abc import Sequence
 from typing import Optional
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
+
+from app.constants.auth import SETUP_LOCK_KEY, SETUP_LOCK_NAMESPACE
 
 from app.constants.enums import UserRole
 from app.core.deps import user_scope_filter
@@ -61,6 +63,21 @@ class UserRepository(BaseRepository[User]):
             )
         )
         return rows.all()
+
+    async def has_any_super_admin(self) -> bool:
+        """Whether a super admin exists, active or not: deactivating the only one must not
+        reopen first-run setup."""
+        found = await self.session.scalar(
+            select(User.id).where(User.role == UserRole.ADMIN).limit(1)
+        )
+        return found is not None
+
+    async def lock_first_admin_setup(self) -> None:
+        """Make a second setup request wait until this transaction ends, so two parallel
+        requests cannot both find no admin and both create one."""
+        await self.session.execute(
+            select(func.pg_advisory_xact_lock(SETUP_LOCK_NAMESPACE, SETUP_LOCK_KEY))
+        )
 
     async def list_active_super_admins(self) -> Sequence[User]:
         rows = await self.session.scalars(

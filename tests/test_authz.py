@@ -86,19 +86,7 @@ def _make_issue(db, reporter, **kwargs):
     return issue
 
 
-# ── 7.6 — /health/integrity ───────────────────────────────────────────────────
-
-
-def test_health_integrity_requires_admin(client, citizen):
-    """Was unauthenticated, rate-limit-exempt, and ran four full table scans."""
-    assert client.get("/health/integrity").status_code in (401, 403)
-    assert client.get("/health/integrity", headers=auth_header(citizen)).status_code == 403
-
-
-def test_health_integrity_works_for_admin(client, super_admin):
-    response = client.get("/health/integrity", headers=auth_header(super_admin))
-    assert response.status_code == 200
-    assert response.json()["status"] in ("healthy", "degraded", "unhealthy")
+# ── 7.6 — health probes (integrity access: test_public_setup_health.py) ──
 
 
 def test_liveness_and_readiness_stay_open(client):

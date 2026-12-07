@@ -87,29 +87,22 @@ def calculate_ward_health(stats: WardStats) -> WardHealth:
     )
 
 
-async def find_ward_stats(session: AsyncSession, ward_name: str, *, days: int) -> WardStats:
-    """Counts and averages for issues reported in ``ward_name`` over the last ``days``."""
+def _stats_columns() -> tuple:
     resolution_seconds = func.extract("epoch", Issue.resolved_at) - func.extract(
         "epoch", Issue.created_at
     )
-    row = (
-        await session.execute(
-            select(
-                func.count(Issue.id),
-                func.count(Issue.id).filter(Issue.status.in_(OPEN_ISSUE_STATUSES)),
-                func.count(Issue.id).filter(Issue.status.in_(FINISHED_ISSUE_STATUSES)),
-                func.avg(resolution_seconds).filter(
-                    Issue.status.in_(FINISHED_ISSUE_STATUSES), Issue.resolved_at.isnot(None)
-                ),
-                func.avg(Issue.citizen_rating),
-            ).where(
-                Issue.ward == ward_name,
-                Issue.is_deleted.is_(False),
-                Issue.created_at >= now_utc() - timedelta(days=days),
-            )
-        )
-    ).one()
-    total, open_count, resolved_count, average_seconds, average_rating = row
+    return (
+        func.count(Issue.id),
+        func.count(Issue.id).filter(Issue.status.in_(OPEN_ISSUE_STATUSES)),
+        func.count(Issue.id).filter(Issue.status.in_(FINISHED_ISSUE_STATUSES)),
+        func.avg(resolution_seconds).filter(
+            Issue.status.in_(FINISHED_ISSUE_STATUSES), Issue.resolved_at.isnot(None)
+        ),
+        func.avg(Issue.citizen_rating),
+    )
+
+
+def _to_stats(total, open_count, resolved_count, average_seconds, average_rating) -> WardStats:
     return WardStats(
         total_issues=int(total or 0),
         open_issues=int(open_count or 0),
@@ -119,3 +112,30 @@ async def find_ward_stats(session: AsyncSession, ward_name: str, *, days: int) -
         else None,
         average_rating=float(average_rating) if average_rating else None,
     )
+
+
+def _in_window(days: int) -> tuple:
+    return (Issue.is_deleted.is_(False), Issue.created_at >= now_utc() - timedelta(days=days))
+
+
+async def find_ward_stats(session: AsyncSession, ward_name: str, *, days: int) -> WardStats:
+    """Counts and averages for issues reported in ``ward_name`` over the last ``days``."""
+    row = (
+        await session.execute(
+            select(*_stats_columns()).where(Issue.ward == ward_name, *_in_window(days))
+        )
+    ).one()
+    return _to_stats(*row)
+
+
+async def list_ward_stats(
+    session: AsyncSession, *, days: int, min_issues: int
+) -> list[tuple[str, WardStats]]:
+    """Every named ward with at least ``min_issues`` issues reported over the last ``days``."""
+    rows = await session.execute(
+        select(Issue.ward, *_stats_columns())
+        .where(Issue.ward.is_not(None), Issue.ward != "", *_in_window(days))
+        .group_by(Issue.ward)
+        .having(func.count(Issue.id) >= min_issues)
+    )
+    return [(ward, _to_stats(*stats)) for ward, *stats in rows.all()]
