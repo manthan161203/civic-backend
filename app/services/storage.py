@@ -15,7 +15,9 @@ To switch backends, just change ``STORAGE_BACKEND`` in your ``.env`` file and
 restart the server.
 """
 
+import re
 import uuid
+from pathlib import PurePosixPath
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -32,6 +34,17 @@ logger = get_logger("storage")
 # Local uploads directory (used when STORAGE_BACKEND=local). Same path the
 # ``/uploads`` static mount serves from — see app/main.py.
 UPLOADS_DIR = settings.uploads_path
+
+# The stored file's extension follows its real type, so /uploads serves the right Content-Type.
+_EXTENSION_BY_MIME_TYPE = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+# Anything outside these is replaced in the part of a stored name that comes from the caller.
+_UNSAFE_FILE_NAME_CHARACTERS = re.compile(r"[^A-Za-z0-9_-]+")
+MAX_FILE_STEM_LENGTH = 40
 
 # Configure Cloudinary at module load (only used when STORAGE_BACKEND=cloudinary)
 cloudinary.config(
@@ -165,29 +178,48 @@ def delete_image(public_id: str) -> bool:
 # ── Local backend ─────────────────────────────────────────────────────────────
 
 
+def build_local_file_name(file_bytes: bytes, filename: str) -> str:
+    """The name a photo is stored under: a random prefix, the caller's name cut down to safe
+    characters, and the extension of what the bytes really are.
+
+    The profile photo routes pass the client's own filename here. It used to go into the path
+    unchanged, so a name with ``/`` in it failed the write, and the extension came from the
+    name too: a PNG named ``photo`` was stored and served as ``.jpg`` / ``image/jpeg``, and a
+    GIF as ``.gif.jpg``.
+    """
+    mime_type = detect_image_type(file_bytes)
+    extension = _EXTENSION_BY_MIME_TYPE.get(mime_type or "", ".jpg")
+    stem = PurePosixPath(filename.replace("\\", "/")).name.rsplit(".", 1)[0]
+    safe_stem = _UNSAFE_FILE_NAME_CHARACTERS.sub("_", stem).strip("._")[:MAX_FILE_STEM_LENGTH]
+    return f"{uuid.uuid4().hex[:8]}_{safe_stem or 'photo'}{extension}"
+
+
 def _save_locally(file_bytes: bytes, filename: str, user_id: str, issue_id: str) -> Optional[str]:
     try:
         folder = UPLOADS_DIR / user_id / issue_id
-        folder.mkdir(parents=True, exist_ok=True)
-        safe_name = f"{uuid.uuid4().hex[:8]}_{filename}"
-        if not any(safe_name.endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp")):
-            safe_name += ".jpg"
+        safe_name = build_local_file_name(file_bytes, filename)
         path = folder / safe_name
+        # The name is already reduced to safe characters; this is the guard that does not
+        # depend on that staying true.
+        if not path.resolve().is_relative_to(UPLOADS_DIR.resolve()):
+            logger.error("[local] Refused a photo path outside the uploads folder: %r", safe_name)
+            return None
+        folder.mkdir(parents=True, exist_ok=True)
         path.write_bytes(file_bytes)
         # Absolute URL. A root-relative path only resolves for clients served
         # from the same origin as the API, which is not true of the mobile app.
         base = settings.PUBLIC_BASE_URL.rstrip("/")
         url = f"{base}/uploads/{user_id}/{issue_id}/{safe_name}"
-        logger.info(f"[local] Image saved: {url}")
+        logger.info("[local] Image saved: %s", url)
         return url
-    except PermissionError as e:
-        logger.error(f"[local] Permission denied saving {filename}: {e}")
+    except PermissionError:
+        logger.error("[local] Permission denied saving a photo in %s", UPLOADS_DIR, exc_info=True)
         return None
-    except OSError as e:
-        logger.error(f"[local] OS error saving {filename}: {e}")
+    except OSError:
+        logger.error("[local] Could not save a photo in %s", UPLOADS_DIR, exc_info=True)
         return None
-    except Exception as e:
-        logger.error(f"[local] Unexpected error saving {filename}: {e}", exc_info=True)
+    except Exception:
+        logger.error("[local] Unexpected error saving a photo", exc_info=True)
         return None
 
 

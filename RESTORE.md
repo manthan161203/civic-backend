@@ -14,7 +14,9 @@ docker compose --profile backup run --rm backup
 ```
 
 Writes a compressed custom-format dump to the `backups` volume and **verifies it**
-with `pg_restore --list` before pruning anything older than
+with `pg_restore --list`, then archives the photos from the `uploads_data` volume beside
+it (`civic_uploads_<stamp>.tar.gz`, verified with `tar -t`; see [Photos](#photos)), before
+pruning anything older than
 `BACKUP_RETENTION_DAYS` (default 14). A dump that fails verification is deleted
 and the script exits non-zero, so a broken backup never silently replaces a good
 one.
@@ -25,7 +27,7 @@ Schedule it from the host crontab:
 30 2 * * * cd /path/to/civic-backend && docker compose --profile backup run --rm backup >> /var/log/civic-backup.log 2>&1
 ```
 
-Copy the dumps off this host. A backup on the same disk as the database is not a
+Copy the dumps and photo archives off this host. A backup on the same disk as the database is not a
 backup — it is a second copy of the same failure domain.
 
 ```bash
@@ -91,16 +93,23 @@ docker compose up -d api jobs
 docker compose logs -f api | head -30
 ```
 
-### What the dump does not include
+### Photos
 
-Uploaded photos live in the `uploads_data` volume, not in Postgres. When
-`STORAGE_BACKEND=local`, restoring the database without the uploads volume gives
-you issues whose `before_photos` URLs 404. Back both up together:
+With `STORAGE_BACKEND=local`, uploaded photos live in the `uploads_data` volume, not in
+Postgres. Every backup run archives them next to the dump, as
+`civic_uploads_<stamp>.tar.gz` in the `backups` volume (the backup container mounts the
+photos read-only, checks the archive with `tar -t`, and prunes on the same schedule as the
+dumps). Restore the photos from the same run as the database, or issues keep photo URLs that 404:
 
 ```bash
-docker run --rm -v civic_uploads_data:/uploads -v "$PWD/offsite":/out alpine \
-  tar czf /out/uploads_$(date -u +%Y%m%d).tar.gz -C /uploads .
+docker compose stop api jobs
+docker run --rm -v civic_uploads_data:/uploads -v civic_backups:/backups:ro alpine \
+  tar xzf /backups/civic_uploads_<stamp>.tar.gz -C /uploads
+docker compose start api jobs
 ```
+
+Photo URLs are stored with `PUBLIC_BASE_URL` in front of them, so restore into an
+environment with the same `PUBLIC_BASE_URL`, or the rows point at the old origin.
 
 ## Recovery objectives
 

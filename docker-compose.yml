@@ -335,6 +335,8 @@ services:
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
     volumes:
       - backups:/backups
+      # Photos live in this volume, not in Postgres (STORAGE_BACKEND=local); read-only here.
+      - uploads_data:/uploads:ro
       - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
     entrypoint: ["/bin/sh", "/usr/local/bin/backup.sh"]
     depends_on:
