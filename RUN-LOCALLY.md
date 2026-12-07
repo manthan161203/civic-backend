@@ -150,7 +150,7 @@ any of them.
 | `FIREBASE_CREDENTIALS_PATH` | Real push notifications | `PUSH_BACKEND=console` logs them. In-app notification rows are still created, so the bell badge works |
 | `GOOGLE_CLIENT_ID` (+ optional `GOOGLE_IOS_CLIENT_ID`) | Google sign-in in the app and the admin console | The button is hidden; OTP and password sign-in both work |
 | `AADHAR_KYC_*` | Real Aadhaar verification | `AADHAAR_BACKEND=console` accepts any well-formed number |
-| `SENTRY_DSN` | Error reporting | Errors go to the console. Both apps now have a structured logger with a one-line sink swap — see `src/lib/logger.js` |
+| `SENTRY_DSN` | Error reporting from the API and the jobs process | Errors stay in the logs. The apps have their own DSNs: `NEXT_PUBLIC_SENTRY_DSN` (admin console) and `EXPO_PUBLIC_SENTRY_DSN` (mobile) |
 | Google Maps JS key | Map panes in the admin console | Grey boxes |
 
 **Startup tells you.** `validate_settings` prints a warning line at boot naming

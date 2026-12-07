@@ -219,6 +219,10 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   (an email-only code was used, Google vouched for a new account, or an admin invited the
   worker). A user who types a new address on their profile clears it. Never link on an
   address the user only typed.
+- Sentry is started only by `init_sentry` (`app/core/sentry.py`), in the API and the jobs
+  process. It receives no local variables, request bodies, cookies, query strings or client
+  addresses, and personal field names are scrubbed. Never loosen those options, and never
+  attach a user, phone number, code or token to an event yourself.
 - One-time codes are issued and checked only through `app/services/otp_service.py`: stored as an
   HMAC, bound to a purpose, burned after `MAX_ATTEMPTS` wrong guesses, consumed atomically,
   and issued under a per-phone advisory lock so parallel sends give one code.

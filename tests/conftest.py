@@ -51,6 +51,10 @@ os.environ.setdefault("LOG_TO_FILE", "false")
 if os.environ.get("RUN_LIVE_AI_TESTS") != "1":
     os.environ["GEMINI_API_KEY"] = ""
 
+# A real SENTRY_DSN in a developer's .env turned every error a test provokes on purpose into a
+# Sentry event. Tests never report to Sentry.
+os.environ["SENTRY_DSN"] = ""
+
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
     os.environ.get("DATABASE_URL", "postgresql://civic:civic@db:5432/civic"),
