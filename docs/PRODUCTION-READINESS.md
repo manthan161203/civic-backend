@@ -295,8 +295,17 @@ setup; the AI features; then P5 and P6.
         the event loop and capped, the per-worker summary scoped, a decided complaint final;
         legacy routes are adapters; worker shift and complaint models renamed to `*_model.py`
         and typed with `Mapped`
-- [ ] notifications, announcements, rewards (one leaderboard implementation instead of three;
-      one meaning of points and completed tasks, B21; clear `fcm_token` on sign-out, B23)
+- [ ] notifications, announcements, rewards, in two PRs:
+  - [x] rewards and one leaderboard (`leaderboard_service`, `RewardRepository`) on
+        `/api/v1/rewards` and `/api/v1/admin/workers/leaderboard`: every board ranks by ledger
+        points, a completed task is a live resolved or closed issue, ranks count from the page
+        offset, levels are lifetime, an unnamed user is never shown by phone (B21); the worker
+        report counts closed issues; points are paid per resolution and taken back when a
+        reopen, an admin or an accepted dispute undoes it; the weekly streak needs finished
+        work; migration `k9f0a1b2c3` pays past PATCH resolutions; legacy boards are adapters;
+        reward models renamed to `reward_model.py` and typed
+  - [ ] notifications, ward subscriptions, citizen announcements; clear `fcm_token` on
+        sign-out and on a shared device (B23); the notifications index
 - [ ] admin 1: dashboard, analytics, insights, issues; AI ward digest and an explained SLA-breach
       risk list
 - [ ] admin 2: workers, citizens, sub-admins, overrides; worker-assignment suggestions ranked by

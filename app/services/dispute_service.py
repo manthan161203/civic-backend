@@ -39,6 +39,7 @@ from app.services.issue_command_service import (
     notify_about_issue,
     reassign_reopened_issue,
     set_issue_status,
+    take_back_resolution,
 )
 from app.services.issue_query_service import get_readable_issue
 from app.services.utils import validate_photo_file
@@ -171,10 +172,12 @@ async def review_dispute(
     issue_id = dispute.issue_id
     citizen_id = dispute.citizen_id
     is_accepted = request.status == DisputeStatus.ACCEPTED
+    resolving_worker_id = None
     if request.status in DECIDED_STATUSES:
         issue = await lock_live_issue(session, issue_id)
         if issue is not None and issue.status == IssueStatus.OPEN:
             if is_accepted:
+                resolving_worker_id = issue.assigned_worker_id
                 issue.assigned_worker_id = None
             else:
                 set_issue_status(issue, IssueStatus.RESOLVED)
@@ -201,5 +204,7 @@ async def review_dispute(
             outcome=request.status.value,
         )
     if is_accepted:
+        # The resolution was not real: what it paid the worker and the reporter goes back.
+        await take_back_resolution(session, issue_id, resolving_worker_id, citizen_id)
         await reassign_reopened_issue(session, issue_id)
     return response

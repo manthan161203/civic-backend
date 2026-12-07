@@ -25,7 +25,7 @@ from app.core.time import now_utc
 from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
 from app.models.issue_model import Issue
 from app.models.notification import Notification
-from app.models.reward import RewardTransaction, UserBadge
+from app.models.reward_model import RewardTransaction, UserBadge
 from app.models.user_model import User
 from app.repositories.issue_repository import IssueRepository
 from app.schemas.issue_schemas import IssueCreate, IssueUpdate

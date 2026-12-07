@@ -79,7 +79,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day, availability, location and shifts), `worker-complaints`, and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`, `admin/worker-complaints`). The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day, availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard, badges), and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`, `admin/worker-complaints`, `admin/workers/leaderboard`). The full list and order is in
 [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
@@ -146,6 +146,7 @@ it merges, newest first.
 | PR | Branch | What changed |
 |---|---|---|
 | — | `fix/smtp-email` | Worker invitation email sent properly over SMTP: STARTTLS once on 587, TLS on 465, a 20 s timeout, standard MIME with Date and Message-ID, escaped HTML, a named sender; redesigned in the Civic console look (logo mark, token colours, steps, deadline); phone numbers no longer logged; tested against Gmail |
+| #44 | `feat/v1-rewards-leaderboard` | One leaderboard on the reward ledger for every board, and rewards on `/api/v1/rewards`; points are taken back when a reopen or an accepted dispute undoes a resolution; migration `k9f0a1b2c3` pays past PATCH resolutions; fixes: three meanings of points and four of completed (B21), ranks restarting on page 2, a windowed level, the app's page size ignored, phone numbers shown for unnamed workers, a weekly streak for workers who did no work |
 | #43 | `feat/v1-worker-profile-complaints` | Worker availability, location and shifts on `/api/v1/workers/me`; complaints on `/api/v1/worker-complaints` and `/api/v1/admin/worker-complaints`; fixes: night shifts refused and never matched by routing, a day off counted as on shift, a double shift save answering 500, complaints against any worker with no issue, state-wide complaint alerts, unscoped complaint counts, photos uploaded on the event loop without a limit, decided complaints decided again |
 | #42 | `build/greenlet-on-apple-silicon` | `greenlet` is a direct dependency, so `/api/v1` and the async tests work on Apple Silicon; heavy `make` targets skip `ionice` where it does not exist |
 | #41 | `feat/v1-worker-tasks` | A worker's tasks on `/api/v1/workers/me` (list, history, stats, accept, reject, block, resolve); one resolution path for PATCH and the task route; fixes: deleted issues listed and changed as tasks, PATCH resolutions paid no points, escalation, blocked-task and poor-resolution alerts skipped the admins over the issue, parallel auto-assignments overfilling a worker |
