@@ -378,14 +378,20 @@ setup; the AI features; then P5 and P6.
         or a malformed date answered 500, and the heatmap and time machine had no limit; a
         snapshot shows the issues open at the end of its day; `app/routes/admin.py` now holds
         only adapters
-- [ ] sync, public, setup and health, in two PRs:
+- [x] sync, public, setup and health, in two PRs:
   - [x] public, setup and health (`public_service`, `setup_service`, `health_service`;
         `app/api/health_routes.py`): setup normalises the phone as sign-in does (a bare
         10-digit number could never sign in) and takes an advisory lock; the public leaderboard
         shares the ward health aggregation; the map refuses a non-positive radius; readiness
         pings on the async session (it ran a blocking query on the event loop); the integrity
         report's soft-delete check works (it failed every time); legacy routes are adapters
-  - [ ] sync (calls the same services as the online endpoints)
+  - [x] sync (`sync_service`, `/api/v1/sync`) calls the same services as the online
+        endpoints (`report_issue`, `accept_task`, `update_location`, `add_comment`), each action
+        claimed in `synced_actions` in the transaction that applies it; an action's time must
+        be within the last 7 days (any was accepted, so a report could be backdated years); only
+        workers sync task and location actions (anyone could set a location), a deleted task
+        cannot be accepted, an older location fix does not overwrite a newer one, and a
+        client_id over 128 characters is a 422. **P4 domain moves are complete.**
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
         severity and description; nothing is filed until the citizen confirms
