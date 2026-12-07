@@ -14,16 +14,18 @@ Usage in route functions:
     current_user: User = Depends(require_min_role("ward_admin")) # ward_admin or above
 """
 
+import hmac
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import ColumnElement, false as sql_false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from app.constants.auth import ACCESS_COOKIE, CSRF_COOKIE, CSRF_HEADER
 from app.constants.enums import UserRole
 from app.core.database import get_async_session
 from app.core.logger import get_logger
@@ -36,13 +38,37 @@ from app.services.utils import user_has_role
 
 logger = get_logger("deps")
 
-bearer_scheme = HTTPBearer()
+# auto_error off: a browser signed in with cookies sends no Authorization header.
+bearer_scheme = HTTPBearer(auto_error=False)
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Ordered from least to most privileged
 ROLE_HIERARCHY = ["citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin"]
 
 # All roles that have some admin authority
 ADMIN_ROLES = {"ward_admin", "taluka_admin", "district_admin", "admin"}
+
+
+def _access_token(request: Request, credentials: Optional[HTTPAuthorizationCredentials]) -> str:
+    """The bearer token, or else the access cookie of a console signed in with cookies.
+
+    A cookie is sent by the browser on its own, so a write authenticated by one must also
+    carry the CSRF cookie's value in ``X-CSRF-Token``, which another site cannot read.
+    """
+    if credentials is not None:
+        return credentials.credentials
+    token = request.cookies.get(ACCESS_COOKIE)
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    if request.method not in SAFE_METHODS:
+        sent = request.headers.get(CSRF_HEADER, "")
+        expected = request.cookies.get(CSRF_COOKIE, "")
+        if not sent or not expected or not hmac.compare_digest(sent, expected):
+            logger.warning(
+                "Cookie-authenticated %s refused: CSRF token missing or wrong", request.method
+            )
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="CSRF check failed")
+    return token
 
 
 def _read_token_claims(token: str) -> tuple[str, dict]:
@@ -95,21 +121,23 @@ def _ensure_token_is_current(user: Optional[User], user_id: str, payload: dict) 
 
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    """Validate the Bearer token and return the authenticated user."""
-    user_id, payload = _read_token_claims(credentials.credentials)
+    """Validate the bearer token (or the console's access cookie) and return the user."""
+    user_id, payload = _read_token_claims(_access_token(request, credentials))
     user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
     return _ensure_token_is_current(user, user_id, payload)
 
 
 async def get_current_user_async(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_async_session),
 ) -> User:
     """``get_current_user`` for ``/api/v1`` routes, which run on the async session."""
-    user_id, payload = _read_token_claims(credentials.credentials)
+    user_id, payload = _read_token_claims(_access_token(request, credentials))
     user = await session.scalar(select(User).where(User.id == user_id, User.is_active.is_(True)))
     return _ensure_token_is_current(user, user_id, payload)
 

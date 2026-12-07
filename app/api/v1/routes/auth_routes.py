@@ -6,9 +6,10 @@ rate-limited per client address, because each of these is a guessing target.
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Body, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth_cookies import clear_auth_cookies, deliver_tokens, refresh_token_from
 from app.core.config import settings
 from app.core.database import get_async_session
 from app.core.deps import get_current_user_async
@@ -24,7 +25,7 @@ from app.schemas.auth_schemas import (
     GoogleLoginRequest,
     PasswordLoginRequest,
     PhoneRegistrationResponse,
-    RefreshTokenRequest,
+    SessionTokenRequest,
     RegisterRequest,
     ResetPasswordRequest,
     SendOTPRequest,
@@ -78,9 +79,13 @@ async def send_sign_in_code(
 )
 @limiter.limit("10/minute")
 async def sign_in_with_code(
-    request: Request, body: VerifyOTPRequest, session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    response: Response,
+    body: VerifyOTPRequest,
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[TokenResponse]:
-    return ApiResponse(data=await auth_service.sign_in_with_code(session, body.phone, body.code))
+    tokens = await auth_service.sign_in_with_code(session, body.phone, body.code)
+    return ApiResponse(data=deliver_tokens(request, response, tokens))
 
 
 @router.get(
@@ -128,11 +133,13 @@ async def register_citizen(
 )
 @limiter.limit("10/minute")
 async def sign_in_with_password(
-    request: Request, body: PasswordLoginRequest, session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    response: Response,
+    body: PasswordLoginRequest,
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[TokenResponse]:
-    return ApiResponse(
-        data=await auth_service.sign_in_with_password(session, body.identifier, body.password)
-    )
+    tokens = await auth_service.sign_in_with_password(session, body.identifier, body.password)
+    return ApiResponse(data=deliver_tokens(request, response, tokens))
 
 
 @router.post(
@@ -159,10 +166,13 @@ async def request_password_reset(
 )
 @limiter.limit("10/minute")
 async def reset_password(
-    request: Request, body: ResetPasswordRequest, session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    response: Response,
+    body: ResetPasswordRequest,
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[TokenResponse]:
     tokens = await auth_service.reset_password(session, body.phone, body.code, body.new_password)
-    return ApiResponse(data=tokens)
+    return ApiResponse(data=deliver_tokens(request, response, tokens))
 
 
 @router.post(
@@ -189,9 +199,14 @@ async def change_password(
     responses={401: {"description": "The refresh token is invalid, expired or already used"}},
 )
 async def refresh_session(
-    body: RefreshTokenRequest, session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    response: Response,
+    body: SessionTokenRequest = Body(default_factory=SessionTokenRequest),
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[TokenResponse]:
-    return ApiResponse(data=await auth_service.refresh_session(session, body.refresh_token))
+    refresh_token = refresh_token_from(request, body.refresh_token)
+    tokens = await auth_service.refresh_session(session, refresh_token)
+    return ApiResponse(data=deliver_tokens(request, response, tokens))
 
 
 @router.post(
@@ -201,9 +216,13 @@ async def refresh_session(
     responses=INVALID,
 )
 async def sign_out(
-    body: RefreshTokenRequest, session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    response: Response,
+    body: SessionTokenRequest = Body(default_factory=SessionTokenRequest),
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[None]:
-    await auth_service.sign_out(session, body.refresh_token)
+    await auth_service.sign_out(session, refresh_token_from(request, body.refresh_token))
+    clear_auth_cookies(response)
     return ApiResponse(message="Logged out successfully")
 
 
@@ -229,13 +248,15 @@ async def sign_out(
 )
 @limiter.limit("10/minute")
 async def sign_in_with_google(
-    request: Request, body: GoogleLoginRequest, session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    response: Response,
+    body: GoogleLoginRequest,
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[TokenResponse]:
-    return ApiResponse(
-        data=await auth_service.sign_in_with_google(
-            session, body.id_token, create_account=body.create_account
-        )
+    tokens = await auth_service.sign_in_with_google(
+        session, body.id_token, create_account=body.create_account
     )
+    return ApiResponse(data=deliver_tokens(request, response, tokens))
 
 
 @router.post(
@@ -277,9 +298,12 @@ async def send_aadhaar_code(
 )
 @limiter.limit("10/minute")
 async def sign_in_with_aadhaar(
-    request: Request, body: AadharVerifyRequest, session: AsyncSession = Depends(get_async_session)
+    request: Request,
+    response: Response,
+    body: AadharVerifyRequest,
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[TokenResponse]:
     tokens = await auth_service.sign_in_with_aadhaar(
         session, body.aadhaar_number, body.otp, body.txn_id
     )
-    return ApiResponse(data=tokens)
+    return ApiResponse(data=deliver_tokens(request, response, tokens))

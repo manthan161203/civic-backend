@@ -122,6 +122,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | Setting | Notes |
 |---|---|
 | `SECRET_KEY` | Signs tokens; startup refuses a placeholder |
+| `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE`, `AUTH_COOKIE_DOMAIN` | Sign-in cookies for the admin console (`X-Auth-Mode: cookie`): Secure by default in production, `lax` by default; `none` needs Secure cookies. The console's origin must be in `CORS_ORIGINS` |
 | `ENVIRONMENT` | `development` or `production`. Production refuses unsafe settings at startup |
 | `SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND` | `console` locally, the real provider in production |
 | `STORAGE_BACKEND` | `local` (writes to `uploads/`, served at `/uploads` only on signed links valid to the end of the next day) or `cloudinary` |
@@ -156,6 +157,7 @@ it merges, newest first.
 | PR | Branch | What changed |
 |---|---|---|
 | #77 | `chore/k6-load-test` | k6 load test in `scripts/loadtest/` (one seeded citizen per virtual user, targets as thresholds); `make loadtest-smoke` runs 20 users against a throwaway API and database |
+| #76 | `feat/admin-cookie-auth` | The admin console can sign in with httpOnly cookies (`X-Auth-Mode: cookie`); cookie writes need `X-CSRF-Token`; mobile keeps bearer tokens; `AUTH_COOKIE_*` settings |
 | #75 | `feat/signed-upload-urls` | Local photos are served at `/uploads` only on signed links (HMAC, valid to the end of the next day); stored URLs and Cloudinary links unchanged |
 | #74 | `feat/refresh-token-reuse-detection` | A rotated refresh token reused after 30 s ends every session of its user (migration `p4e5f6a7b8`, `refresh_tokens.rotated_at`); within the grace or after sign-out it is only refused |
 | #73 | `chore/dependency-upgrades` | fastapi 0.165, SQLAlchemy 2.1, uvicorn 0.55, pydantic 2.14, pytest-cov 7, anyio 4.16; the sync engine and Alembic pin psycopg2 (`build_sync_database_url`) |

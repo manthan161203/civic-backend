@@ -95,7 +95,10 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   characters, + security headers) → CORS (so 413 and 429 carry its headers) → SlowAPI →
   request size limit → `IdempotencyMiddleware` (`Idempotency-Key` on `/api/v1` writes,
   `app/core/idempotency.py`) → router.
-- **Auth:** HS256 JWT access + refresh (`app/core/security.py`). Sign-in flows live in
+- **Auth:** HS256 JWT access + refresh (`app/core/security.py`), as bearer tokens, or for the
+  admin console (`X-Auth-Mode: cookie`) in httpOnly cookies set by `app/api/auth_cookies.py`;
+  a write authenticated by the cookie must echo the `civic_csrf` cookie in `X-CSRF-Token`
+  (checked in `app/core/deps.py`). Sign-in flows live in
   `app/services/auth_service.py`, tokens in `app/services/token_service.py` (refresh tokens stored
   hashed and rotated, and a rotated one reused after 30 s ends every session; `end_all_sessions` revokes them and bumps `tokens_valid_from`), the account
   itself in `app/services/profile_service.py`. Access tokens carry a fractional `iat`, so a token
