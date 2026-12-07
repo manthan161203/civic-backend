@@ -442,8 +442,9 @@ setup; the AI features; then P5 and P6.
       600 ms, report with photo p95 under 2 s, errors under 0.5%.
 - Realtime updates over SSE: not now (decided 2026-12-04); revisit if push plus refresh falls short.
 - [ ] Upgrade dependencies within the lock: fastapi, sqlalchemy 2.1, uvicorn, pydantic, pytest-cov.
-- [ ] Remove unused dependencies after checking imports (`tenacity`, ...). The LangChain family
-      and `orjson` went with the Gemini chat PR.
+- [x] Remove unused dependencies after checking imports: `requests`, and the dev tools
+      `factory-boy`, `faker` and `pytest-mock`, which nothing imported. `tenacity`, the LangChain
+      family and `orjson` had already gone with the Gemini chat PR.
 
 ## P6. Cutover and cleanup
 
