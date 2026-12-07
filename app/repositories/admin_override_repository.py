@@ -8,13 +8,13 @@ from sqlalchemy import Select, func, or_, select
 from app.models.admin_override_log_model import AdminOverrideLog
 from app.models.admin_override_model import AdminOverride
 from app.models.user_model import User
-from app.repositories.base_repository import BaseRepository
+from app.repositories.base_repository import AnySelect, BaseRepository
 
 
 class AdminOverrideRepository(BaseRepository[AdminOverride]):
     model = AdminOverride
 
-    def select_live(self, *, admin_id: Optional[uuid.UUID] = None) -> Select[Any]:
+    def select_live(self, *, admin_id: Optional[uuid.UUID] = None) -> AnySelect:
         """Grants not revoked and not expired, newest first, with the grantee's name."""
         statement = (
             select(AdminOverride, User.name)
@@ -31,7 +31,7 @@ class AdminOverrideRepository(BaseRepository[AdminOverride]):
             statement = statement.where(AdminOverride.granted_to_admin_id == admin_id)
         return statement.order_by(AdminOverride.created_at.desc(), AdminOverride.id)
 
-    async def list_rows(self, statement: Select[Any], *, offset: int, limit: int):
+    async def list_rows(self, statement: AnySelect, *, offset: int, limit: int):
         total = await self.session.scalar(
             select(func.count()).select_from(statement.order_by(None).subquery())
         )

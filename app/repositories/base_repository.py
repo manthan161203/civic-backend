@@ -6,12 +6,17 @@ service that calls them owns the transaction (CLAUDE.md, target architecture).
 
 import uuid
 from collections.abc import Sequence
-from typing import Any, Generic, Optional, TypeVar
+from typing import Any, Generic, Optional, TypeVar, Unpack
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Row, Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 ModelT = TypeVar("ModelT")
+
+# A statement or row of any number of columns. SQLAlchemy 2.1 types Select and Row per column,
+# and Select[Any] means exactly one.
+AnySelect = Select[Unpack[tuple[Any, ...]]]
+AnyRow = Row[Unpack[tuple[Any, ...]]]
 
 
 class BaseRepository(Generic[ModelT]):

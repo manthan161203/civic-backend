@@ -198,4 +198,5 @@ class RewardRepository(BaseRepository[RewardTransaction]):
         return {
             worker_id: WorkerWorkload(tasks_total=int(total), tasks_in_progress=int(in_progress))
             for worker_id, total, in_progress in rows.all()
+            if worker_id is not None
         }

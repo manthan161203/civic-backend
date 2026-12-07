@@ -27,6 +27,19 @@ def is_lock_timeout(error: Exception) -> bool:
     return getattr(getattr(error, "orig", None), "sqlstate", None) == LOCK_NOT_AVAILABLE_SQLSTATE
 
 
+def build_sync_database_url(database_url: str) -> str:
+    """The same database, addressed through psycopg2 for the legacy sync engine.
+
+    SQLAlchemy 2.1 made psycopg (version 3) the default driver for a bare ``postgresql://``
+    URL. The sync engine and Alembic run on psycopg2 until P6 removes them, so a URL that
+    names no driver is pointed at it here.
+    """
+    parts = urlsplit(database_url)
+    if parts.scheme in ("postgresql", "postgres"):
+        return urlunsplit(parts._replace(scheme="postgresql+psycopg2"))
+    return database_url
+
+
 def build_async_database_url(database_url: str) -> str:
     """The same database, addressed through the asyncpg driver.
 

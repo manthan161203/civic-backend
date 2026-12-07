@@ -51,14 +51,17 @@ async def test_upvote_counts_once_when_sent_twice(async_client, async_session, s
     reporter = await make_async_user(async_session)
     voter = await make_async_user(async_session)
     issue = await make_async_issue(async_session, reporter)
+    # Kept apart: SQLAlchemy 2.1 expires the issue in this session when the upvote
+    # counter is updated in SQL, and reading it again here would be a lazy load.
+    issue_id = issue.id
 
-    first = await async_client.put(f"/api/v1/issues/{issue.id}/upvote", headers=auth_header(voter))
-    second = await async_client.put(f"/api/v1/issues/{issue.id}/upvote", headers=auth_header(voter))
-    legacy = await async_client.post(f"/issues/{issue.id}/upvote", headers=auth_header(voter))
+    first = await async_client.put(f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter))
+    second = await async_client.put(f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter))
+    legacy = await async_client.post(f"/issues/{issue_id}/upvote", headers=auth_header(voter))
 
     assert first.status_code == 200, first.text
     assert second.json()["data"] == {
-        "issue_id": str(issue.id),
+        "issue_id": str(issue_id),
         "upvote_count": 1,
         "user_upvoted": True,
     }
@@ -85,20 +88,23 @@ async def test_removing_an_upvote_decrements_once(async_client, async_session, s
     reporter = await make_async_user(async_session)
     voter = await make_async_user(async_session)
     issue = await make_async_issue(async_session, reporter)
-    await async_client.put(f"/api/v1/issues/{issue.id}/upvote", headers=auth_header(voter))
+    # Kept apart: SQLAlchemy 2.1 expires the issue in this session when the upvote
+    # counter is updated in SQL, and reading it again here would be a lazy load.
+    issue_id = issue.id
+    await async_client.put(f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter))
 
     removed = await async_client.delete(
-        f"/api/v1/issues/{issue.id}/upvote", headers=auth_header(voter)
+        f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter)
     )
     again = await async_client.delete(
-        f"/api/v1/issues/{issue.id}/upvote", headers=auth_header(voter)
+        f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter)
     )
-    legacy = await async_client.delete(f"/issues/{issue.id}/upvote", headers=auth_header(voter))
+    legacy = await async_client.delete(f"/issues/{issue_id}/upvote", headers=auth_header(voter))
 
     assert removed.json()["data"]["upvote_count"] == 0
     assert again.status_code == 200
     assert again.json()["data"] == {
-        "issue_id": str(issue.id),
+        "issue_id": str(issue_id),
         "upvote_count": 0,
         "user_upvoted": False,
     }
@@ -123,11 +129,14 @@ async def test_upvote_escalation_alerts_the_admins_over_the_issues_ward_once(
     issue = await make_async_issue(
         async_session, reporter, ward_id=ward.id, upvote_count=UPVOTE_ESCALATION_THRESHOLD - 1
     )
+    # Kept apart: SQLAlchemy 2.1 expires the issue in this session when the upvote
+    # counter is updated in SQL, and reading it again here would be a lazy load.
+    issue_id = issue.id
 
     for _ in range(2):
         voter = await make_async_user(async_session)
         response = await async_client.put(
-            f"/api/v1/issues/{issue.id}/upvote", headers=auth_header(voter)
+            f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter)
         )
         assert response.status_code == 200, response.text
 
@@ -135,7 +144,7 @@ async def test_upvote_escalation_alerts_the_admins_over_the_issues_ward_once(
     alerted = {call.args[2] for call in notify.await_args_list}
     assert alerted == {ward_admin.id, taluka_admin.id, district_admin.id, super_admin.id}
     assert elsewhere.id not in alerted
-    escalated = await async_session.scalar(select(Issue.is_escalated).where(Issue.id == issue.id))
+    escalated = await async_session.scalar(select(Issue.is_escalated).where(Issue.id == issue_id))
     assert escalated is True
 
 

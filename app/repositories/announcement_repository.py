@@ -12,7 +12,7 @@ from app.core.deps import apply_admin_scope
 from app.models.announcement_model import Announcement
 from app.models.user_model import User
 from app.models.location_model import Ward
-from app.repositories.base_repository import BaseRepository
+from app.repositories.base_repository import AnySelect, BaseRepository
 
 
 class AnnouncementRepository(BaseRepository[Announcement]):
@@ -25,7 +25,7 @@ class AnnouncementRepository(BaseRepository[Announcement]):
         ward_ids: Collection[uuid.UUID],
         taluka_ids: Collection[uuid.UUID],
         district_ids: Collection[uuid.UUID],
-    ) -> Select[Any]:
+    ) -> AnySelect:
         """Unexpired announcements for the whole state or for any of the places, newest first,
         each with its ward's name."""
         audiences = [Announcement.scope == "state"]
@@ -46,7 +46,7 @@ class AnnouncementRepository(BaseRepository[Announcement]):
         )
 
     async def list_page_with_ward_names(
-        self, statement: Select[Any], *, offset: int, limit: int
+        self, statement: AnySelect, *, offset: int, limit: int
     ) -> tuple[Sequence[Any], int]:
         """One page of (announcement, ward name) rows and the total they would return."""
         total = await self.session.scalar(
