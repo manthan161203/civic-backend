@@ -9,7 +9,6 @@ FETCHING UTILITIES:
     get_issue_or_404: Retrieve issue by ID with error on not found
     get_user_or_404: Retrieve user by ID with error on not found
     get_active_user_or_404: Retrieve active user by ID with error
-    get_user_by_phone: Retrieve user by phone number (returns None if not found)
     get_issue_by_id_active: Retrieve active issue by ID (returns None if not found)
 
 USER/ROLE UTILITIES:
@@ -20,12 +19,10 @@ USER/ROLE UTILITIES:
 FILTERING UTILITIES:
     apply_search_filter: Add text search filter across multiple fields
     apply_pagination: Apply validated pagination (offset/limit)
-    apply_not_deleted_filter: Add is_deleted filter to Issue query
 
 COUNTING/CHECKING UTILITIES:
     count_issues_by_status: Count issues with specific status
     count_issues_by_priority: Count issues with specific priority
-    check_resource_exists: Generic check if resource exists
 
 CALCULATION UTILITIES:
     compute_issue_sla: Calculate SLA metrics (hours remaining, status)
@@ -543,31 +540,6 @@ def get_users_with_roles(roles: List[str], db: Session, active_only: bool = True
     return query.all()
 
 
-def get_user_by_phone(phone: str, db: Session) -> Optional[User]:
-    """Retrieve user by phone number.
-
-    Consolidates pattern: `db.query(User).filter(User.phone == phone).first()`
-    Used across: setup.py, create_admin.py.
-
-    Args:
-        phone (str): Phone number to search for
-        db (Session): Database session
-
-    Returns:
-        Optional[User]: User object if found, None otherwise
-
-    Example:
-        >>> user = get_user_by_phone("+91-9876543210", db)
-        >>> if user:
-        ...     print(f"User exists: {user.name}")
-    """
-    try:
-        return db.query(User).filter(User.phone == phone).first()
-    except Exception as e:
-        logger.error(f"Error querying user by phone: {str(e)}", exc_info=True)
-        raise DatabaseError("query", f"Failed to query user by phone: {str(e)}")
-
-
 def get_issue_by_id_active(issue_id: uuid.UUID, db: Session) -> Optional[Issue]:
     """Retrieve issue by ID (soft-delete aware) without raising exception.
 
@@ -610,28 +582,6 @@ def user_has_role(user: User, roles: List[str]) -> bool:
         ...     return admin_dashboard
     """
     return user.role in roles
-
-
-def apply_not_deleted_filter(query: Query, not_deleted: bool = True) -> Query:
-    """Apply is_deleted filter to Issue query.
-
-    Consolidates pattern: `.filter(Issue.is_deleted == False)`
-
-    Args:
-        query (Query): SQLAlchemy Issue query
-        not_deleted (bool): Whether to filter for non-deleted issues (default: True)
-
-    Returns:
-        Query: Filtered query
-
-    Example:
-        >>> query = db.query(Issue).filter(Issue.status == "open")
-        >>> query = apply_not_deleted_filter(query)
-        >>> issues = query.all()
-    """
-    if not_deleted:
-        query = query.filter(Issue.is_deleted == False)
-    return query
 
 
 def count_issues_by_status(status: str, db: Session, user: Optional[User] = None) -> int:
@@ -689,32 +639,6 @@ def count_issues_by_priority(priority: str, db: Session) -> int:
     except Exception as e:
         logger.error(f"Error counting issues with priority {priority}: {str(e)}", exc_info=True)
         raise DatabaseError("query", f"Failed to count issues: {str(e)}")
-
-
-def check_resource_exists(model, filter_condition, db: Session) -> bool:
-    """Generic check if a resource exists matching the filter condition.
-
-    Consolidates pattern: `.filter(...).first() is not None`
-    Used across: setup.py, features.py, citizen_features.py.
-
-    Args:
-        model: SQLAlchemy model class
-        filter_condition: SQLAlchemy filter expression
-        db (Session): Database session
-
-    Returns:
-        bool: True if resource exists, False otherwise
-
-    Example:
-        >>> exists = check_resource_exists(User, User.phone == phone, db)
-        >>> if not exists:
-        ...     create_user(phone)
-    """
-    try:
-        return db.query(model).filter(filter_condition).first() is not None
-    except Exception as e:
-        logger.error(f"Error checking resource existence: {str(e)}", exc_info=True)
-        raise DatabaseError("query", f"Failed to check resource: {str(e)}")
 
 
 # Derived from the schema enum, not retyped, so a status added to the model cannot

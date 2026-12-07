@@ -18,7 +18,6 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from sqlalchemy import text
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -100,7 +99,7 @@ from app.core.logger import get_logger
 from app.core.rate_limit import limiter
 from app.core.request_context import set_request_id
 from app.core.database import LOCK_NOT_AVAILABLE_SQLSTATE, async_engine
-from app.database import SessionLocal, check_db_connection, dispose_pool
+from app.database import check_db_connection, dispose_pool
 from app.routes import (
     admin,
     auth,
@@ -108,7 +107,6 @@ from app.routes import (
     citizen_features,
     complaints,
     features,
-    health,
     issues,
     locations,
     notifications,
@@ -119,6 +117,7 @@ from app.routes import (
     workers,
 )
 from app.services.pool_monitor import PoolHealthCheckThread
+from app.api import health_routes
 from app.api.v1.router import API_V1_PREFIX, api_v1_router
 from app.schemas.api_response_schemas import ErrorDetail, build_error
 
@@ -336,40 +335,6 @@ async def _shutdown() -> None:
     logger.info("Civic API shutdown complete")
 
 
-@limiter.exempt
-def health_check():
-    """Health check — pings the database to confirm connectivity."""
-
-    db = SessionLocal()
-    try:
-        db.execute(text("SELECT 1"))
-        return {"status": "ok", "message": "Civic API running", "database": "connected"}
-    except Exception:
-        return JSONResponse(
-            status_code=503, content={"status": "error", "database": "disconnected"}
-        )
-    finally:
-        db.close()
-
-
-def pool_health_check():
-    """Detailed connection pool health check — includes statistics and recommendations.
-
-    Returns detailed pool statistics and health assessment. Useful for:
-    - Monitoring connection pool usage
-    - Debugging connection issues
-    - Capacity planning
-
-    Gated on POOL_HEALTH_ENDPOINT_ENABLED, which defaults off in production.
-    """
-    if not settings.POOL_HEALTH_ENDPOINT_ENABLED:
-        return JSONResponse(status_code=404, content={"detail": "Not found"})
-
-    from app.services.pool_monitor import get_pool_health
-
-    return get_pool_health()
-
-
 def create_app() -> FastAPI:
     """Build the API: middleware, exception handlers, routes.
 
@@ -424,11 +389,8 @@ def create_app() -> FastAPI:
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)  # type: ignore[arg-type]
     app.add_exception_handler(RequestValidationError, validation_exception_handler)  # type: ignore[arg-type]
 
-    app.add_api_route("/", health_check, methods=["GET"])
-    app.add_api_route("/health/pool", pool_health_check, methods=["GET"])
-
     # Routers
-    app.include_router(health.router)  # Health check endpoints (should be first)
+    app.include_router(health_routes.router)  # Health probes (should be first)
     app.include_router(setup.router)
     app.include_router(auth.router)
     app.include_router(

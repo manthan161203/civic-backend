@@ -362,7 +362,7 @@ setup; the AI features; then P5 and P6.
         outbox (it committed per recipient), title and body are bounded; moving or resizing a
         zone runs the overlap check; a scoped admin with no area gets 403 (it created a
         state-level zone it could not see); legacy routes are adapters
-- [ ] admin 4, in two PRs:
+- [x] admin 4, in two PRs:
   - [x] bulk actions, the auto-assign sweep, CSV export and squads on `/api/v1/admin/issues`
         (`admin_issue_service.act_on_many` / `auto_assign_open`, `issue_export_service`,
         `admin_squad_service`): bulk assign checks the worker like the assign route and skips
@@ -372,9 +372,20 @@ setup; the AI features; then P5 and P6.
         could not place; exported cells that start like a formula get an apostrophe; a squad's
         lead and assistants must be active workers in the admin's area (assistants were never
         checked) and a finished issue gets no squad; legacy routes are adapters
-  - [ ] moderation (flags; disputes, complaints and custom types moved earlier), SOS, heatmap
-        and time machine
-- [ ] sync (calls the same services as the online endpoints), public, setup
+  - [x] flag moderation, the heatmap, the time machine and the SOS banner on `/api/v1/admin`
+        (`admin_flag_service`, `admin_map_service`; disputes, complaints and custom types moved
+        earlier): the SOS banner answered 500 whenever an SOS was active, an unknown flag status
+        or a malformed date answered 500, and the heatmap and time machine had no limit; a
+        snapshot shows the issues open at the end of its day; `app/routes/admin.py` now holds
+        only adapters
+- [ ] sync, public, setup and health, in two PRs:
+  - [x] public, setup and health (`public_service`, `setup_service`, `health_service`;
+        `app/api/health_routes.py`): setup normalises the phone as sign-in does (a bare
+        10-digit number could never sign in) and takes an advisory lock; the public leaderboard
+        shares the ward health aggregation; the map refuses a non-positive radius; readiness
+        pings on the async session (it ran a blocking query on the event loop); the integrity
+        report's soft-delete check works (it failed every time); legacy routes are adapters
+  - [ ] sync (calls the same services as the online endpoints)
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
         severity and description; nothing is filed until the citizen confirms
@@ -396,7 +407,7 @@ setup; the AI features; then P5 and P6.
 - [ ] Indexes on `issues(latitude, longitude)` and `parent_issue_id`; SOS broadcast as a bounded
       SQL query; advisory lock on `/setup/admin`.
       The SOS part is done (bounding box in SQL, `refactor/geo-math`) and the indexes are done in P4
-      ("Many concurrent users"); the setup lock goes with the sync, public, setup PR.
+      ("Many concurrent users"); the setup lock is done in the public, setup and health PR.
 - [ ] Cookie-based tokens for the admin console (designed together with the frontend).
 - [ ] Signed URLs for `/uploads` (decided 2026-12-03).
 - [ ] Load test with k6 (Docker image, scripts in `scripts/loadtest/`) against a branch build on

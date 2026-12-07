@@ -73,7 +73,7 @@ Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
 app/main.py          app, middleware, exception handlers, router registration
 app/jobs/            one module per job + job_runner.py (the hourly loop); python -m app.jobs
 app/constants/sla.py SLA_HOURS_BY_PRIORITY: the one SLA definition
-app/routes/          15 routers (~183 endpoints); admin.py alone is 4524 lines / 63 endpoints
+app/routes/          15 routers; admin.py holds only legacy adapters over the /api/v1/admin services
 app/services/        business logic mixed with integrations (sms, email, push, aadhaar, storage, AI)
 app/models/          24 SQLAlchemy models, all registered in app/models/__init__.py
 app/schemas/         6 modules; ~30 more Pydantic models are still defined inside route files
@@ -170,10 +170,13 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   citizens for admins (`admin_citizen_service`), admin accounts, role changes and user deletion (`admin_account_service`),
   override grants (`admin_override_service`; enforced in the scope helpers),
   admin messages (`admin_message_service`), announcements admins post (`admin_announcement_service`; the place an
-  admin targets is checked by `location_service.resolve_place_in_admin_scope`), squads (`admin_squad_service`), the
+  admin targets is checked by `location_service.resolve_place_in_admin_scope`), flag moderation (`admin_flag_service`), the admin map: heatmap, time machine and SOS banner
+  (`admin_map_service`), squads (`admin_squad_service`), the
   admin CSV export (`issue_export_service`; formula-looking cells are neutralised), the admin auto-assign sweep
   (`auto_assign_waiting_issue` in `issue_command_service`, also used after a reopen), geofences and geofence broadcasts
-  (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), first-run setup
+  (`setup_service`, under an advisory lock), the public leaderboard and map (`public_service`; the leaderboard
+  shares `ward_health_service.list_ward_stats`), health probes (`health_service`, `app/api/health_routes.py`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
