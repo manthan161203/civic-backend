@@ -123,7 +123,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `SECRET_KEY` | Signs tokens; startup refuses a placeholder |
 | `ENVIRONMENT` | `development` or `production`. Production refuses unsafe settings at startup |
 | `SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND` | `console` locally, the real provider in production |
-| `STORAGE_BACKEND` | `local` (writes to `uploads/`) or `cloudinary` |
+| `STORAGE_BACKEND` | `local` (writes to `uploads/`, served at `/uploads` only on signed links valid to the end of the next day) or `cloudinary` |
 | `GEMINI_API_KEY` | Only the AI features need it; without it they answer empty or "unavailable" |
 | `GEMINI_*_MODEL`, `AI_MONTHLY_BUDGET_USD` | Which Gemini model each task uses, and the monthly spending cap (calls stop when it is reached) |
 | `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day, shared by `/api/v1/chat` and `/chat` (default 30) |
