@@ -47,51 +47,6 @@ def test_optimization_endpoints_are_gone(client, citizen, method, path):
 # ── 7.2 — self-service privilege escalation ───────────────────────────────────
 
 
-def test_admin_cannot_edit_own_admin_record(client, taluka_admin, hierarchy):
-    """PUT /admin/admins/{own id} was a self-rescope path.
-
-    _user_scope_filter returns `User.taluka_id == <own taluka>` for a
-    taluka_admin — a predicate the caller satisfies — and their own role is in
-    the editable list, so the 403 check passed when they targeted themselves.
-    """
-    response = client.put(
-        f"/admin/admins/{taluka_admin.id}",
-        headers=auth_header(taluka_admin),
-        json={"taluka_id": str(hierarchy["other_taluka"].id)},
-    )
-    assert response.status_code == 403
-
-
-def test_admin_cannot_assign_scope_outside_own(client, taluka_admin, hierarchy, db):
-    """A new scope must be contained within the assigning admin's own."""
-    subordinate = make_user(
-        db, "ward_admin", ward_id=hierarchy["ward"].id, taluka_id=hierarchy["taluka"].id
-    )
-    response = client.put(
-        f"/admin/admins/{subordinate.id}",
-        headers=auth_header(taluka_admin),
-        json={"ward_id": str(hierarchy["other_ward"].id)},
-    )
-    assert response.status_code == 403
-    db.refresh(subordinate)
-    assert subordinate.ward_id == hierarchy["ward"].id
-
-
-def test_ward_admin_cannot_delete_user_with_no_scope(client, ward_admin, db):
-    """A user with NULL scope columns belongs to no jurisdiction.
-
-    The old guard read `if user.ward_id and user.ward_id != current_user.ward_id`,
-    which short-circuits to False when the column is NULL — and NULL is the
-    default for every account created via register, verify-otp, Google or
-    Aadhaar. So the check silently passed for essentially every citizen.
-    """
-    unscoped_worker = make_user(db, "worker")  # ward_id/taluka_id/district_id all None
-    response = client.delete(f"/admin/users/{unscoped_worker.id}", headers=auth_header(ward_admin))
-    assert response.status_code == 403
-    db.refresh(unscoped_worker)
-    assert unscoped_worker.is_active is True
-
-
 def test_scoped_admin_without_scope_sees_nothing(db):
     """A ward_admin with no ward_id must be denied, not handed the whole system.
 

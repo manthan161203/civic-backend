@@ -27,20 +27,6 @@ class AssignWorker(BaseModel):
     worker_id: UUID = Field(..., description="UUID of the worker to assign")
 
 
-class UpdateSubAdmin(BaseModel):
-    """Request body for ``PUT /admin/admins/{id}``.
-
-    All fields are optional — only provided fields are updated.
-    """
-
-    name: Optional[str] = Field(None, description="New display name")
-    phone: Optional[str] = Field(None, description="New phone number (must be unique if changed)")
-    role: Optional[str] = Field(None, description="ward_admin | taluka_admin | district_admin")
-    ward_id: Optional[UUID] = Field(None, description="New ward UUID")
-    taluka_id: Optional[UUID] = Field(None, description="New taluka UUID")
-    district_id: Optional[UUID] = Field(None, description="New district UUID")
-
-
 class CreateGeofenceRequest(BaseModel):
     """Request body for ``POST /admin/geofences``.
 

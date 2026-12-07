@@ -19,7 +19,6 @@ Frontend Integration Notes:
 - Heatmap data returns lat/lng/weight for map visualization libraries.
 """
 
-import re
 import uuid
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
@@ -39,7 +38,7 @@ from app.services.geofence_utils import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity
+from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity, UserRole
 from app.core.database import get_async_session
 from app.core.deps import (
     apply_admin_scope,
@@ -50,12 +49,19 @@ from app.core.deps import (
 )
 from app.core.logger import get_logger
 from app.services import (
+    admin_account_service,
+    admin_citizen_service,
     admin_insight_service,
     admin_issue_service,
     admin_worker_service,
     leaderboard_service,
 )
 from app.repositories.admin_worker_repository import WorkerFilters
+from app.schemas.admin_account_schemas import (
+    SubAdminCreateRequest,
+    SubAdminUpdateRequest,
+    UserRoleChangeRequest,
+)
 from app.schemas.admin_worker_schemas import (
     WorkerCreateRequest,
     WorkerInvitationResponse,
@@ -79,7 +85,6 @@ from app.schemas.admin import (
     CreateGeofenceRequest,
     GeofenceListResponse,
     GeofenceResponse,
-    UpdateSubAdmin,
     UpdateGeofenceRequest,
 )
 from app.schemas.auth_schemas import UserResponse
@@ -93,12 +98,11 @@ from app.services.utils import (
     apply_active_filter,
     validate_issue_status_filter,
 )
-from app.services.token_service import revoke_all_user_tokens
 from app.services.admin_override import (
     log_override_access,
 )
 from app.services.issue_access_service import get_readable_issue_or_404
-from app.core.exceptions import ResourceNotFoundError, ValidationError, ProcessingError
+from app.core.exceptions import ValidationError
 from app.utils.geo_math import bounding_box, haversine_km
 
 logger = get_logger("admin")
@@ -509,142 +513,17 @@ def auto_assign_open_issues(
     return {"assigned": assigned_count, "skipped": skipped_count, "total_open": total_open}
 
 
-@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(
+@router.delete(
+    "/users/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Legacy: use DELETE /api/v1/admin/users/{user_id}",
+)
+async def delete_user(
     user_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Delete a user account (soft-delete/deactivation).
-
-    FIX HIGH PRIORITY BUG #8: Admin can delete any user - Add role-based deletion checks
-
-    Authorization rules:
-    - super_admin: can delete any user
-    - district_admin: can delete users in their district (workers and ward_admins)
-    - taluka_admin: can delete users in their taluka (workers and ward_admins)
-    - ward_admin: can delete workers in their ward only
-    - Cannot delete other admins of equal or higher rank
-
-    **Roles**: any admin.
-    """
-    if str(user_id) == str(current_user.id):
-        raise ValidationError(
-            "user_id", "Cannot delete your own account. Contact support to deactivate your account."
-        )
-
-    # Fetch the user to delete
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise ResourceNotFoundError("User", user_id)
-
-    # Authorization checks based on admin role and user role
-    if current_user.role == "admin":  # super-admin
-        # Super-admin can delete anyone
-        pass
-    elif user.role == "admin":
-        # No regular admin can delete other admins
-        from app.core.exceptions import AuthorizationError
-
-        raise AuthorizationError("delete", "admin user")
-    elif current_user.role == "district_admin":
-        # District admin can only delete workers and ward_admins in their district
-        if user.role in ["admin", "district_admin", "taluka_admin"]:
-            from app.core.exceptions import AuthorizationError
-
-            raise AuthorizationError("delete", "higher-rank admin")
-
-        # Check user is in their district.
-        #
-        # The `user.district_id and ...` guard these three checks used to carry
-        # short-circuited to False whenever the column was NULL — and NULL is the
-        # default for every account created through register, verify-otp, Google
-        # or Aadhaar. So the jurisdiction check silently passed for essentially
-        # all citizens, letting a ward_admin in one village deactivate any
-        # citizen in the state. A user with no scope belongs to no jurisdiction,
-        # so no scoped admin owns them: only the super-admin may delete them.
-        if user.district_id != current_user.district_id:
-            from app.core.exceptions import AuthorizationError
-
-            raise AuthorizationError("delete", "user outside your jurisdiction")
-    elif current_user.role == "taluka_admin":
-        # Taluka admin can only delete workers and ward_admins in their taluka
-        if user.role in ["admin", "district_admin", "taluka_admin"]:
-            from app.core.exceptions import AuthorizationError
-
-            raise AuthorizationError("delete", "higher-rank admin")
-
-        # Check user is in their taluka (see the NULL-scope note above)
-        if user.taluka_id != current_user.taluka_id:
-            from app.core.exceptions import AuthorizationError
-
-            raise AuthorizationError("delete", "user outside your jurisdiction")
-    elif current_user.role == "ward_admin":
-        # Ward admin can only delete workers in their ward
-        if user.role != "worker":
-            from app.core.exceptions import AuthorizationError
-
-            raise AuthorizationError("delete", "non-worker user")
-
-        # (see the NULL-scope note above)
-        if user.ward_id != current_user.ward_id:
-            from app.core.exceptions import AuthorizationError
-
-            raise AuthorizationError("delete", "worker outside your ward")
-
-    # Perform soft delete (deactivation)
-    try:
-        # Log the deletion action for audit purposes
-        logger.warning(
-            "Admin deleted user account",
-            extra={
-                "deleting_admin_id": str(current_user.id),
-                "deleting_admin_role": current_user.role,
-                "deleted_user_id": str(user_id),
-                "deleted_user_role": user.role,
-                "timestamp": now_utc().isoformat(),
-            },
-        )
-
-        # Mark as inactive and revoke tokens
-        user.is_active = False
-        # Clear any outstanding invitation so the account cannot reactivate
-        # itself through the pending-worker branch in login/verify-otp, and
-        # retire stateless access tokens that revocation does not reach.
-        user.must_change_password = False
-        user.invitation_sent_at = None
-        user.tokens_valid_from = now_utc()
-        revoke_all_user_tokens(str(user_id), db)
-
-        # If worker, unassign pending tasks
-        if user.role == "worker":
-            pending = (
-                db.query(Issue)
-                .filter(
-                    Issue.assigned_worker_id == user_id,
-                    Issue.status.in_(["assigned", "in_progress"]),
-                )
-                .all()
-            )
-            for issue in pending:
-                issue.assigned_worker_id = None
-                issue.status = "open"
-
-        db.commit()
-
-        logger.info(
-            f"User {user_id} ({user.role}) deleted by admin {current_user.id}",
-            extra={
-                "admin_role": current_user.role,
-                "user_role": user.role,
-                "pending_tasks_reassigned": len(pending) if user.role == "worker" else 0,
-            },
-        )
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error deleting user {user_id}: {e}", exc_info=True)
-        # Raw DB exception text was being forwarded to the client here.
-        raise ProcessingError("user_deletion", "Failed to delete user. Please try again.")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> None:
+    await admin_account_service.delete_user(session, current_user, user_id)
 
 
 @router.delete(
@@ -980,422 +859,149 @@ async def get_worker_performance_report(
 # ── Citizens ──────────────────────────────────────────────────────────────────
 
 
-@router.get("/citizens", response_model=Dict)
-def list_citizens(
+@router.get("/citizens", response_model=Dict, summary="Legacy: use GET /api/v1/admin/citizens")
+async def list_citizens(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
     search: Optional[str] = Query(None),
     ward: Optional[str] = Query(None),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """List citizens in the admin's scope (paginated). **Roles**: any admin."""
-    try:
-        query = db.query(User).filter(User.role == "citizen")
-        scope = user_scope_filter(current_user)
-        if scope:
-            query = query.filter(*scope)
-        if ward:
-            query = query.filter(User.ward == ward)
-        if search:
-            like = f"%{search}%"
-            query = query.filter(
-                (User.name.ilike(like)) | (User.phone.ilike(like)) | (User.email.ilike(like))
-            )
-
-        total = query.count()
-        citizens = (
-            query.order_by(User.created_at.desc()).offset((page - 1) * size).limit(size).all()
-        )
-
-        # Batch fetch issue counts for all citizens on this page (avoid N+1)
-        citizen_ids = [c.id for c in citizens]
-        issue_count_rows = (
-            (
-                db.query(Issue.reporter_id, func.count(Issue.id))
-                .filter(Issue.reporter_id.in_(citizen_ids))
-                .group_by(Issue.reporter_id)
-                .all()
-            )
-            if citizen_ids
-            else []
-        )
-        issue_counts = {row[0]: row[1] for row in issue_count_rows}
-
-        items = []
-        for c in citizens:
-            items.append(
-                {
-                    "id": str(c.id),
-                    "name": c.name,
-                    "phone": c.phone,
-                    "email": c.email,
-                    "ward": c.ward,
-                    "language": c.language,
-                    "is_active": c.is_active,
-                    "google_linked": c.google_id is not None,
-                    "aadhar_verified": c.aadhar_verified,
-                    "total_issues_reported": issue_counts.get(c.id, 0),
-                    "created_at": c.created_at.isoformat() if c.created_at else None,
-                }
-            )
-    except Exception as e:
-        logger.error(f"Error listing citizens: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch citizens.")
-    return {"items": items, "total": total, "page": page, "size": size}
-
-
-@router.get("/citizens/{citizen_id}", response_model=Dict)
-def get_citizen(
-    citizen_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get citizen profile with issue statistics. **Roles**: any admin (scoped)."""
-    query = db.query(User).filter(User.id == citizen_id, User.role == "citizen")
-    scope = user_scope_filter(current_user)
-    if scope:
-        query = query.filter(*scope)
-    citizen = query.first()
-    if not citizen:
-        raise HTTPException(status_code=404, detail="Citizen not found")
-    try:
-        total_reported = (
-            db.query(func.count(Issue.id)).filter(Issue.reporter_id == citizen.id).scalar() or 0
-        )
-        total_resolved = (
-            db.query(func.count(Issue.id))
-            .filter(Issue.reporter_id == citizen.id, Issue.status == "resolved")
-            .scalar()
-            or 0
-        )
-        total_open = (
-            db.query(func.count(Issue.id))
-            .filter(
-                Issue.reporter_id == citizen.id,
-                Issue.status.in_(["open", "assigned", "in_progress"]),
-            )
-            .scalar()
-            or 0
-        )
-    except Exception as e:
-        logger.error(f"Error fetching citizen {citizen_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch citizen details.")
-    return {
-        "id": str(citizen.id),
-        "name": citizen.name,
-        "phone": citizen.phone,
-        "email": citizen.email,
-        "ward": citizen.ward,
-        "language": citizen.language,
-        "is_active": citizen.is_active,
-        "google_linked": citizen.google_id is not None,
-        "aadhar_verified": citizen.aadhar_verified,
-        "created_at": citizen.created_at.isoformat() if citizen.created_at else None,
-        "stats": {
-            "total_reported": total_reported,
-            "total_resolved": total_resolved,
-            "total_open": total_open,
-        },
-    }
-
-
-@router.post("/citizens/{citizen_id}/deactivate", response_model=Dict)
-def deactivate_citizen(
-    citizen_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Deactivate a citizen account. **Roles**: any admin."""
-    query = db.query(User).filter(User.id == citizen_id, User.role == "citizen")
-    scope = user_scope_filter(current_user)
-    if scope:
-        query = query.filter(*scope)
-    citizen = query.first()
-    if not citizen:
-        raise HTTPException(status_code=404, detail="Citizen not found")
-    try:
-        citizen.is_active = False
-        db.commit()
-    except Exception as e:
-        logger.error(f"Error deactivating citizen {citizen_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to deactivate citizen.")
-    logger.info(f"Admin {current_user.id} deactivated citizen {citizen_id}")
-    return {"id": str(citizen.id), "is_active": False}
-
-
-@router.post("/citizens/{citizen_id}/reactivate", response_model=Dict)
-def reactivate_citizen(
-    citizen_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Reactivate a citizen account. **Roles**: any admin."""
-    query = db.query(User).filter(User.id == citizen_id, User.role == "citizen")
-    scope = user_scope_filter(current_user)
-    if scope:
-        query = query.filter(*scope)
-    citizen = query.first()
-    if not citizen:
-        raise HTTPException(status_code=404, detail="Citizen not found")
-    try:
-        citizen.is_active = True
-        db.commit()
-    except Exception as e:
-        logger.error(f"Error reactivating citizen {citizen_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to reactivate citizen.")
-    logger.info(f"Admin {current_user.id} reactivated citizen {citizen_id}")
-    return {"id": str(citizen.id), "is_active": True}
-
-
-# ── Sub-admin management ──────────────────────────────────────────────────────
-
-
-class CreateSubAdminRequest(BaseModel):
-    """Request body for creating a sub-admin account."""
-
-    phone: str = Field(..., examples=["+919876543210"])
-    name: str = Field(..., min_length=2)
-    role: str = Field(..., description="ward_admin | taluka_admin | district_admin")
-    ward_id: Optional[uuid.UUID] = Field(None, description="Required for ward_admin")
-    taluka_id: Optional[uuid.UUID] = Field(None, description="Required for taluka_admin/ward_admin")
-    district_id: Optional[uuid.UUID] = Field(None, description="Required for district_admin+")
-    language: str = Field("en")
-
-
-@router.post("/admins", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def create_sub_admin(
-    body: CreateSubAdminRequest,
-    current_user: User = Depends(require_role("admin", "district_admin", "taluka_admin")),
-    db: Session = Depends(get_db),
-):
-    """Create a sub-admin (ward_admin / taluka_admin / district_admin).
-
-    Hierarchy rules:
-    - ``admin`` (super) can create any sub-admin role.
-    - ``district_admin`` can create ``taluka_admin`` and ``ward_admin`` in their district.
-    - ``taluka_admin`` can create ``ward_admin`` in their taluka.
-    - ``ward_admin`` cannot create any admins.
-
-    ADMIN ROLES AUDIT - GAP #2: Sub-Admin Creation Validation
-    Enforces strict role hierarchy to prevent privilege escalation.
-
-    **Roles**: admin, district_admin, taluka_admin.
-    """
-    # ADMIN AUDIT FIX: Explicit hierarchy validation - prevent lower-level admins from creating higher roles
-    allowed_role_creation = {
-        "admin": {"ward_admin", "taluka_admin", "district_admin"},  # super-admin can create all
-        "district_admin": {"taluka_admin", "ward_admin"},  # district can create taluka/ward
-        "taluka_admin": {"ward_admin"},  # taluka can only create ward
-        # ward_admin is intentionally excluded - cannot create admins
-    }
-
-    # Check if current user's role is allowed to create admins at all
-    if current_user.role not in allowed_role_creation:
-        raise HTTPException(
-            status_code=403, detail=f"Your role ({current_user.role}) cannot create admin accounts."
-        )
-
-    # Check if attempted role is in the allowed set for current user
-    if body.role not in allowed_role_creation.get(current_user.role, set()):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Your role ({current_user.role}) cannot create a {body.role}. "
-            f"Allowed roles: {', '.join(allowed_role_creation.get(current_user.role, set())) or 'none'}",
-        )
-
-    try:
-        existing = db.query(User).filter(User.phone == body.phone).first()
-        if existing:
-            raise HTTPException(status_code=409, detail="Phone number already registered")
-
-        sub_admin = User(
-            phone=body.phone,
-            name=body.name,
-            role=body.role,
-            language=body.language,
-            ward_id=body.ward_id,
-            taluka_id=body.taluka_id or current_user.taluka_id,
-            district_id=body.district_id or current_user.district_id,
-            is_active=True,
-        )
-        db.add(sub_admin)
-        db.commit()
-        db.refresh(sub_admin)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating sub-admin: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to create sub-admin account.")
-
-    logger.info(
-        f"Admin {current_user.id} ({current_user.role}) created {body.role}: {sub_admin.id}"
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    citizens = await admin_citizen_service.list_citizens(
+        session, current_user, PageParams(page=page, size=size), ward=ward, search=search
     )
-    return UserResponse.model_validate(sub_admin)
-
-
-@router.get("/admins", response_model=Dict)
-def list_sub_admins(
-    role: Optional[str] = Query(
-        None, description="Filter by role: ward_admin/taluka_admin/district_admin"
-    ),
-    page: int = Query(1, ge=1),
-    size: int = Query(20, ge=1, le=200),
-    current_user: User = Depends(require_role("admin", "district_admin", "taluka_admin")),
-    db: Session = Depends(get_db),
-):
-    """List sub-admins in the current admin's scope. **Roles**: admin, district_admin, taluka_admin."""
-    from app.core.deps import ADMIN_ROLES
-
-    query = db.query(User).filter(User.role.in_(list(ADMIN_ROLES - {"admin"})))
-    scope = user_scope_filter(current_user)
-    if scope:
-        query = query.filter(*scope)
-    if role:
-        query = query.filter(User.role == role)
-    total = query.count()
-    admins = query.order_by(User.created_at.desc()).offset((page - 1) * size).limit(size).all()
     return {
-        "items": [UserResponse.model_validate(a).model_dump() for a in admins],
-        "total": total,
+        "items": [citizen.model_dump(mode="json") for citizen in citizens.items],
+        "total": citizens.total,
         "page": page,
         "size": size,
     }
 
 
-@router.put("/admins/{admin_id}", response_model=UserResponse)
-def update_admin(
-    admin_id: uuid.UUID,
-    body: UpdateSubAdmin,
-    current_user: User = Depends(require_role("admin", "district_admin", "taluka_admin")),
-    db: Session = Depends(get_db),
-):
-    """Update an admin's profile (name, phone, role, scope). **Roles**: admin and above."""
-    admin = (
-        db.query(User)
-        .filter(
-            User.id == admin_id, User.role.in_(["district_admin", "taluka_admin", "ward_admin"])
-        )
-        .first()
+@router.get(
+    "/citizens/{citizen_id}",
+    response_model=Dict,
+    summary="Legacy: use GET /api/v1/admin/citizens/{citizen_id}",
+)
+async def get_citizen(
+    citizen_id: uuid.UUID,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    citizen = await admin_citizen_service.get_citizen(session, current_user, citizen_id)
+    return citizen.model_dump(mode="json")
+
+
+@router.post(
+    "/citizens/{citizen_id}/deactivate",
+    response_model=Dict,
+    summary="Legacy: use POST /api/v1/admin/citizens/{citizen_id}/deactivate",
+)
+async def deactivate_citizen(
+    citizen_id: uuid.UUID,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    result = await admin_citizen_service.deactivate_citizen(session, current_user, citizen_id)
+    return result.model_dump(mode="json")
+
+
+@router.post(
+    "/citizens/{citizen_id}/reactivate",
+    response_model=Dict,
+    summary="Legacy: use POST /api/v1/admin/citizens/{citizen_id}/reactivate",
+)
+async def reactivate_citizen(
+    citizen_id: uuid.UUID,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    result = await admin_citizen_service.reactivate_citizen(session, current_user, citizen_id)
+    return result.model_dump(mode="json")
+
+
+# ── Sub-admin management ──────────────────────────────────────────────────────
+
+
+@router.post(
+    "/admins",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use POST /api/v1/admin/admins",
+)
+async def create_sub_admin(
+    body: SubAdminCreateRequest,
+    current_user: User = Depends(
+        require_role_async(UserRole.ADMIN, UserRole.DISTRICT_ADMIN, UserRole.TALUKA_ADMIN)
+    ),
+    session: AsyncSession = Depends(get_async_session),
+) -> UserResponse:
+    return await admin_account_service.create_sub_admin(session, current_user, body)
+
+
+@router.get("/admins", response_model=Dict, summary="Legacy: use GET /api/v1/admin/admins")
+async def list_sub_admins(
+    role: Optional[str] = Query(
+        None, description="Filter by role: ward_admin/taluka_admin/district_admin"
+    ),
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=200),
+    current_user: User = Depends(
+        require_role_async(UserRole.ADMIN, UserRole.DISTRICT_ADMIN, UserRole.TALUKA_ADMIN)
+    ),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    admins = await admin_account_service.list_sub_admins(
+        session, current_user, PageParams(page=page, size=size), role=role
     )
-    if not admin:
-        raise HTTPException(status_code=404, detail="Admin not found")
+    return {
+        "items": [admin.model_dump() for admin in admins.items],
+        "total": admins.total,
+        "page": page,
+        "size": size,
+    }
 
-    # No self-editing. A sub-admin satisfies their own scope filter and holds a
-    # role in the allowed list, so without this a taluka_admin could target their
-    # own id and rewrite their jurisdiction — the scope check below would pass,
-    # because it is checking them against themselves.
-    if admin.id == current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="You cannot edit your own admin record. Ask a higher-level admin.",
-        )
 
-    # Check if current user has permission to edit this admin
-    scope = user_scope_filter(current_user)
-    if scope:
-        # Apply scope filter to check permission
-        user_query = db.query(User).filter(User.id == admin_id)
-        user_query = user_query.filter(*scope)
-        if not user_query.first():
-            raise HTTPException(
-                status_code=403, detail="You don't have permission to edit this admin"
-            )
-
-    # Hierarchy validation for role change
-    if body.role and body.role != admin.role:
-        allowed_role_creation = {
-            "admin": {"ward_admin", "taluka_admin", "district_admin"},
-            "district_admin": {"taluka_admin", "ward_admin"},
-            "taluka_admin": {"ward_admin"},
-        }
-        if body.role not in allowed_role_creation.get(current_user.role, set()):
-            raise HTTPException(
-                status_code=403,
-                detail=f"Your role ({current_user.role}) cannot set an admin to {body.role}.",
-            )
-
-    try:
-        if body.name is not None:
-            admin.name = body.name
-        if body.phone is not None:
-            # Validate phone format
-            if not re.match(r"^\+91\d{10}$", body.phone):
-                raise HTTPException(status_code=400, detail="Phone must be in format +91XXXXXXXXXX")
-            # Check for uniqueness if changed
-            if body.phone != admin.phone:
-                existing = db.query(User).filter(User.phone == body.phone).first()
-                if existing:
-                    raise HTTPException(status_code=409, detail="Phone number already in use")
-                admin.phone = body.phone
-        if body.role is not None:
-            admin.role = body.role
-
-        # The new scope must sit inside the caller's own. Checked before any of
-        # the three columns is written, so a request naming a valid ward and an
-        # out-of-jurisdiction district cannot land half-applied.
-        _assert_scope_within_caller(
-            current_user,
-            ward_id=body.ward_id,
-            taluka_id=body.taluka_id,
-            district_id=body.district_id,
-            db=db,
-        )
-        if body.ward_id is not None:
-            admin.ward_id = body.ward_id
-        if body.taluka_id is not None:
-            admin.taluka_id = body.taluka_id
-        if body.district_id is not None:
-            admin.district_id = body.district_id
-
-        db.commit()
-        db.refresh(admin)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error updating admin {admin_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to update admin.")
-
-    logger.info(f"Admin {current_user.id} updated admin {admin_id}")
-    return UserResponse.model_validate(admin)
+@router.put(
+    "/admins/{admin_id}",
+    response_model=UserResponse,
+    summary="Legacy: use PATCH /api/v1/admin/admins/{admin_id}",
+)
+async def update_admin(
+    admin_id: uuid.UUID,
+    body: SubAdminUpdateRequest,
+    current_user: User = Depends(
+        require_role_async(UserRole.ADMIN, UserRole.DISTRICT_ADMIN, UserRole.TALUKA_ADMIN)
+    ),
+    session: AsyncSession = Depends(get_async_session),
+) -> UserResponse:
+    return await admin_account_service.update_sub_admin(session, current_user, admin_id, body)
 
 
 # ── Role management ───────────────────────────────────────────────────────────
 
 
-@router.patch("/users/{user_id}/role", response_model=UserResponse)
-def change_user_role(
+@router.patch(
+    "/users/{user_id}/role",
+    response_model=UserResponse,
+    summary="Legacy: use PATCH /api/v1/admin/users/{user_id}/role",
+)
+async def change_user_role(
     user_id: uuid.UUID,
     role: str = Query(
         ..., description="New role: citizen/worker/ward_admin/taluka_admin/district_admin/admin"
     ),
-    current_user: User = Depends(require_role("admin")),
-    db: Session = Depends(get_db),
-):
-    """Change a user's role. **Roles**: super-admin only."""
-    user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found or inactive")
-    if str(user.id) == str(current_user.id):
-        raise HTTPException(status_code=400, detail="Cannot change your own role")
-
-    valid_roles = {"citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin"}
-    if role not in valid_roles:
+    current_user: User = Depends(require_role_async(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> UserResponse:
+    if role not in set(UserRole):
         raise HTTPException(
-            status_code=400, detail=f"Invalid role. Must be one of: {', '.join(valid_roles)}"
+            status_code=400, detail=f"Invalid role. Must be one of: {', '.join(UserRole)}"
         )
-
-    try:
-        old_role = user.role
-        user.role = role
-        db.commit()
-        db.refresh(user)
-    except Exception as e:
-        logger.error(f"Error changing role for user {user_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to change user role.")
-
-    logger.info(f"Admin {current_user.id} changed user {user_id} role: {old_role} → {role}")
-    return UserResponse.model_validate(user)
+    return await admin_account_service.change_role(
+        session, current_user, user_id, UserRoleChangeRequest(role=UserRole(role))
+    )
 
 
 # ── Admin Override Access ──────────────────────────────────────────────────────
@@ -3336,69 +2942,6 @@ def scoped_issue_ids(current_user: User, db: Session):
     if current_user.role == "admin":
         return None
     return apply_admin_scope(db.query(Issue.id), current_user, Issue).scalar_subquery()
-
-
-def _assert_scope_within_caller(
-    caller: User,
-    *,
-    ward_id: uuid.UUID | None,
-    taluka_id: uuid.UUID | None,
-    district_id: uuid.UUID | None,
-    db: Session,
-) -> None:
-    """Reject a scope assignment that reaches outside the caller's own jurisdiction.
-
-    The super-admin may assign anything. Everyone else may only assign a scope
-    contained within their own, verified by walking Ward → Taluka → District
-    rather than trusting the three FK columns to be mutually consistent.
-
-    Without this, ``_user_scope_filter`` was the only gate on ``PUT
-    /admin/admins/{id}`` — and for a taluka_admin it returns ``User.taluka_id ==
-    <own taluka>``, a predicate the caller themselves satisfies. So a
-    taluka_admin could target their *own* id and move themselves into a
-    different taluka, which the filter then happily accepted on the next request.
-    """
-    if caller.role == "admin":
-        return
-
-    if district_id is not None:
-        if caller.role != "district_admin" or district_id != caller.district_id:
-            raise HTTPException(
-                status_code=403,
-                detail="You cannot assign a district outside your own jurisdiction",
-            )
-
-    if taluka_id is not None:
-        taluka = db.query(Taluka).filter(Taluka.id == taluka_id).first()
-        if not taluka:
-            raise HTTPException(status_code=404, detail="Taluka not found")
-        if caller.role == "district_admin":
-            if taluka.district_id != caller.district_id:
-                raise HTTPException(status_code=403, detail="That taluka is outside your district")
-        elif caller.role == "taluka_admin":
-            if taluka_id != caller.taluka_id:
-                raise HTTPException(
-                    status_code=403, detail="That taluka is outside your jurisdiction"
-                )
-        else:
-            raise HTTPException(status_code=403, detail="You cannot assign a taluka")
-
-    if ward_id is not None:
-        ward = db.query(Ward).filter(Ward.id == ward_id).first()
-        if not ward:
-            raise HTTPException(status_code=404, detail="Ward not found")
-        taluka = db.query(Taluka).filter(Taluka.id == ward.taluka_id).first()
-        if caller.role == "ward_admin":
-            if ward_id != caller.ward_id:
-                raise HTTPException(
-                    status_code=403, detail="That ward is outside your jurisdiction"
-                )
-        elif caller.role == "taluka_admin":
-            if not taluka or taluka.id != caller.taluka_id:
-                raise HTTPException(status_code=403, detail="That ward is outside your taluka")
-        elif caller.role == "district_admin":
-            if not taluka or taluka.district_id != caller.district_id:
-                raise HTTPException(status_code=403, detail="That ward is outside your district")
 
 
 def _announcement_out(ann: Announcement) -> dict:
