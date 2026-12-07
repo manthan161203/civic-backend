@@ -103,7 +103,7 @@ Each fix ships with a test that fails before it and passes after it.
 - [x] An invalid status filter returns 500 at `issues.py:907`, `features.py:292`, `admin.py:1095` and
       the unauthenticated `public.py:172`. Reuse the validation at `admin.py:197`.
 - [x] Default `RUN_BACKGROUND_JOBS` to `False` (`app/core/config.py:244`).
-- [ ] Found in the browser check on 2026-12-03:
+- [x] Found in the browser check on 2026-12-03:
   - [x] `GET /announcements` and `GET /issues/search` always return 500: `features.py:326` and
     `:729` call `.all()` on `apply_pagination(...)`, which returns a tuple `(query, page, size)`.
     Fixing it exposed a scope hole: search did not scope admins. Both fixed together.
@@ -190,6 +190,11 @@ Each PR contains:
 - the workstream E audit of that domain (scope, races, constraints, bounds, blocking calls)
 - deprecated code in the touched files fixed
 
+Order decided 2026-12-07: the remaining domains move first and the AI features follow, because the
+resolution check needs the one worker resolution path and moderation needs the admin moderation
+queue. Waves: workers and notifications/rewards; admin 1-2; admin 3-4 with sync, public and
+setup; the AI features; then P5 and P6.
+
 - [x] locations (geocoding moves to `app/integrations/geocoding`)
 - [x] auth and `/me` (`auth_service`, `token_service`, `profile_service`; `/api/v1/auth`, `/api/v1/me`)
 - [x] issues core, in two PRs:
@@ -199,9 +204,9 @@ Each PR contains:
   - [x] writes: create, patch, photos, reopen (`issue_command_service`). Fixed on the way: PATCH
         never set `resolved_at`, an admin could assign any user as the worker, any admin could
         reopen any issue, and deleted issues counted as duplicates
-- [ ] CI on Node 24, doc renames, this roadmap (`chore/node24-ci-roadmap`)
-- [ ] File renames for the domains that already moved (`refactor/file-names-moved-domains`)
-- [ ] Fixes in the moved domains:
+- [x] CI on Node 24, doc renames, this roadmap (`chore/node24-ci-roadmap`)
+- [x] File renames for the domains that already moved (`refactor/file-names-moved-domains`)
+- [x] Fixes in the moved domains:
   - [x] OTP attempt race and parallel sends (B1, B2)
   - [x] privacy and conflicts: worker phone (B3), rating an open issue (B6), 409 on duplicates
         (B7), dispose the async engine
@@ -214,7 +219,7 @@ Each PR contains:
   - [x] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G). Two
         third-party warnings remain: anyio's pytest plugin (fixed upstream, goes with the
         dependency upgrades) and passlib's argon2 handler (goes with pyjwt + argon2-cffi in P5)
-- [ ] Many concurrent users:
+- [x] Many concurrent users:
   - [x] outbox table drained by the jobs process for push and status SMS (B8). Worker-invitation
         email is already async (aiosmtplib) and stays inline; post-upload AI classification moves
         with the Gemini client (B13's open transaction was closed in the issue write races PR)
@@ -249,7 +254,7 @@ Each PR contains:
       query, one Nominatim call a second across every worker (a Redis slot, or a per-process
       lock without Redis; 503 after 5 s), failures never cached; the centroid lookup uses the
       same path (B27, backend half)
-- [ ] issue comments and feedback, in three PRs:
+- [x] issue comments and feedback, in three PRs:
   - [x] comments on `/api/v1/issues/{id}/comments` (`comment_service`, `CommentRepository`): any
         citizen who can read an issue reads and posts public comments; internal notes are staff
         only and the count matches what the reader sees; deleted issues are 404; the author or an
@@ -272,13 +277,6 @@ Each PR contains:
         list without the citizen's id; only the state admin approves a custom type, and a new
         label is counted with one upsert; legacy routes are adapters; the comment, vote, bookmark,
         flag, dispute, survey and custom-type models renamed to `*_model.py` (B18, B19, B20)
-- [ ] AI features, one PR each, each behind its own setting:
-  - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
-        severity and description; nothing is filed until the citizen confirms
-  - [ ] resolution check comparing the before and after photos; a mismatch goes to admin review
-  - [ ] moderation of comments and descriptions into the moderation queue, never a silent drop
-  - [ ] translation of issue text and comments for workers and admins, keeping the original
-  - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule
 - [ ] workers and worker tasks: status and availability merged, shifts, location, complaints; one
       resolution path that always awards points; auto-assign locks worker rows
 - [ ] notifications, announcements, rewards (one leaderboard implementation instead of three;
@@ -293,6 +291,13 @@ Each PR contains:
       heatmap; bulk assign and `auto-assign-open` inside the admin's scope; `create_squad` checks
       its assistants
 - [ ] sync (calls the same services as the online endpoints), public, setup
+- [ ] AI features, one PR each, each behind its own setting:
+  - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
+        severity and description; nothing is filed until the citizen confirms
+  - [ ] resolution check comparing the before and after photos; a mismatch goes to admin review
+  - [ ] moderation of comments and descriptions into the moderation queue, never a silent drop
+  - [ ] translation of issue text and comments for workers and admins, keeping the original
+  - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule
 
 ## P5. Hardening
 
