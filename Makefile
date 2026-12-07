@@ -7,7 +7,8 @@ SHELL := /bin/bash
 
 APP := app.main:app
 IMAGE := civic-backend:local
-LOW_PRIORITY := nice -n 19 ionice -c3
+# ionice is Linux only; on macOS the heavy targets run under nice alone.
+LOW_PRIORITY := nice -n 19 $(shell command -v ionice >/dev/null 2>&1 && echo ionice -c3)
 RUN := uv run --frozen
 # Accepted pip-audit findings. Each needs a reason in docs/PRODUCTION-READINESS.md
 # ("Accepted dependency findings") and leaves this list as soon as a fix can be installed.

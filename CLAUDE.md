@@ -58,7 +58,8 @@ Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
    which keys to drop from `.env`), tests and doc references. Then grep for the removed names.
 7. After changes run lint and the affected tests, and report the results honestly, failures included.
 8. **The user's PC must never hang.** Run heavy commands (installs, builds, test suites, Docker
-   builds) one at a time under `nice -n 19 ionice -c3`. Never run several in parallel.
+   builds) one at a time under `nice -n 19` (plus `ionice -c3` on Linux; macOS has no
+   ionice). Never run several in parallel.
 9. Work only the user can do (cloud consoles, keys, accounts) goes into a numbered task file in
    `~/civic-tasks-for-me/`. Never read secrets from email or type them into web forms.
 10. **Every branch updates `README.md`** so a reader can understand the repo as it is after the
