@@ -128,6 +128,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day, shared by `/api/v1/chat` and `/chat` (default 30) |
 | `AI_TRANSCRIPTIONS_PER_USER_PER_DAY` | Voice notes per signed-in user per day, shared by `/api/v1/ai/transcriptions` and `/issues/transcribe` (default 10) |
 | `AI_WARD_DIGEST_ENABLED` | The written weekly ward digest for admins (`/api/v1/admin/insights/ward-digest`; default true; its numbers stay when false) |
+| `AI_REPORT_ASSIST_ENABLED`, `AI_REPORT_ASSISTS_PER_USER_PER_DAY` | Draft reports from a photo, voice note or text (`/api/v1/ai/report-assist`; default true, 20 per user per day; "unavailable" when false or without a key) |
 | `AI_SLA_RISK_ENABLED` | The written explanation of the SLA-risk list (`/api/v1/admin/insights/sla-risks`; default true; the list stays when false) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |
