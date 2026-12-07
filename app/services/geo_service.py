@@ -326,7 +326,7 @@ def _choose_and_lock_worker(
     return first_overloaded
 
 
-def _composite_score(distance_km: float, active_tasks: int) -> float:
+def composite_score(distance_km: float, active_tasks: int) -> float:
     """Lower score = better candidate."""
     return distance_km + (active_tasks * WORKLOAD_PENALTY_KM)
 
@@ -357,14 +357,14 @@ def _select_best(
     if with_gps:
         best = min(
             with_gps,
-            key=lambda w: _composite_score(
+            key=lambda w: composite_score(
                 haversine_km(lat, lng, w.latitude, w.longitude),
                 task_counts.get(str(w.id), 0),
             ),
         )
         dist = round(haversine_km(lat, lng, best.latitude, best.longitude), 2)
         tasks = task_counts.get(str(best.id), 0)
-        score = round(_composite_score(dist, tasks), 2)
+        score = round(composite_score(dist, tasks), 2)
         logger.info(
             f"Selected worker {best.id} (dist={dist}km, active_tasks={tasks}, "
             f"score={score}, ward={best.ward}, dept={best.department})"

@@ -33,6 +33,7 @@ from app.models.issue_model import Issue
 from app.models.location_model import Ward
 from app.models.user_model import User
 from app.repositories.admin_insight_repository import AdminInsightRepository
+from app.repositories.location_repository import WardRepository
 from app.schemas.admin_insight_schemas import (
     AdminAnalyticsResponse,
     AdminDashboardResponse,
@@ -256,7 +257,7 @@ async def get_ward_digest(
     """One ward's last week against the week before, written up for its admins."""
     ward = await session.get(Ward, ward_id)
     repository = AdminInsightRepository(session)
-    if ward is None or not await repository.is_ward_in_scope(admin, ward_id):
+    if ward is None or not await WardRepository(session).is_in_admin_scope(ward_id, admin):
         raise ResourceNotFoundError("Ward", ward_id)
     now = now_utc()
     start = now - timedelta(days=WARD_DIGEST_DAYS)

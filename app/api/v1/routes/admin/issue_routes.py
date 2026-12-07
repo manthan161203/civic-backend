@@ -22,7 +22,8 @@ from app.schemas.admin_issue_schemas import (
 )
 from app.schemas.api_response_schemas import ApiResponse, PageResponse
 from app.schemas.issue_schemas import IssueAdminResponse
-from app.services import admin_issue_service
+from app.schemas.admin_worker_schemas import WorkerSuggestionsResponse
+from app.services import admin_issue_service, admin_worker_service
 
 router = APIRouter(prefix="/admin/issues", tags=["Admin: issues"])
 
@@ -133,6 +134,24 @@ async def assign_worker(
 ) -> ApiResponse[IssueAdminResponse]:
     issue = await admin_issue_service.assign_worker(session, admin, issue_id, body.worker_id)
     return ApiResponse(data=issue)
+
+
+@router.get(
+    "/{issue_id}/worker-suggestions",
+    response_model=ApiResponse[WorkerSuggestionsResponse],
+    summary="Workers who could take the issue, best first, each with the reasons",
+    responses={
+        **ADMIN_ONLY,
+        400: {"description": "The issue is resolved or closed"},
+        404: {"description": "No live issue with this id in your area"},
+    },
+)
+async def suggest_workers(
+    issue_id: uuid.UUID,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[WorkerSuggestionsResponse]:
+    return ApiResponse(data=await admin_worker_service.suggest_workers(session, admin, issue_id))
 
 
 @router.post(

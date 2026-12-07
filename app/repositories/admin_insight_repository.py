@@ -19,9 +19,8 @@ from app.constants.issues import (
     FINISHED_ISSUE_STATUSES,
     OPEN_ISSUE_STATUSES,
 )
-from app.core.deps import DENY_ALL, get_admin_scope_filter, user_scope_filter
+from app.core.deps import user_scope_filter
 from app.models.issue_model import Issue
-from app.models.location_model import Taluka, Ward
 from app.models.user_model import User
 from app.repositories.base_repository import BaseRepository
 from app.repositories.worker_task_repository import ACTIVE_TASK_STATUSES
@@ -197,19 +196,3 @@ class AdminInsightRepository(BaseRepository[Issue]):
             .group_by(Issue.assigned_worker_id)
         )
         return {worker_id: int(count) for worker_id, count in rows.all()}
-
-    async def is_ward_in_scope(self, admin: User, ward_id: uuid.UUID) -> bool:
-        """Whether the ward lies inside the admin's district, taluka or ward."""
-        scope = get_admin_scope_filter(admin)
-        if scope.get(DENY_ALL):
-            return False
-        statement = (
-            select(Ward.id).join(Taluka, Taluka.id == Ward.taluka_id).where(Ward.id == ward_id)
-        )
-        if "ward_id" in scope:
-            statement = statement.where(Ward.id == scope["ward_id"])
-        elif "taluka_id" in scope:
-            statement = statement.where(Ward.taluka_id == scope["taluka_id"])
-        elif "district_id" in scope:
-            statement = statement.where(Taluka.district_id == scope["district_id"])
-        return await self.session.scalar(statement) is not None

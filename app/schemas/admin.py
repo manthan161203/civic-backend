@@ -16,8 +16,6 @@ from datetime import datetime
 from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas.auth_schemas import UserResponse
-
 
 class AssignWorker(BaseModel):
     """Request body for ``POST /admin/issues/{id}/assign`` and ``POST /admin/issues/{id}/reassign``.
@@ -27,74 +25,6 @@ class AssignWorker(BaseModel):
     """
 
     worker_id: UUID = Field(..., description="UUID of the worker to assign")
-
-
-class CreateWorker(BaseModel):
-    """Request body for ``POST /admin/workers``.
-
-    On creation:
-    - A temporary password is auto-generated and sent via email
-    - The worker account starts as inactive (is_active=False)
-    - The worker must change their password within 7 days
-    """
-
-    phone: str = Field(..., description="Worker's phone number (must be unique)")
-    email: str = Field(
-        ..., description="Worker's email address (must be unique, used for invitation)"
-    )
-    name: Optional[str] = Field(None, description="Worker's display name")
-    ward: Optional[str] = Field(None, description="Ward name string (legacy, for display)")
-    ward_id: Optional[UUID] = Field(None, description="Structured ward UUID (from /locations)")
-    taluka_id: Optional[UUID] = Field(None, description="Taluka UUID (auto-set for ward_admin)")
-    district_id: Optional[UUID] = Field(None, description="District UUID")
-    department: Optional[str] = Field(
-        None, description="water | roads | electricity | sanitation | parks | other"
-    )
-
-
-class WorkerInvitationResult(BaseModel):
-    """Response for ``POST /admin/workers`` and the resend endpoint.
-
-    Carries the worker profile plus the delivery outcome of the invitation.
-
-    The generated password is the only credential the worker has, and it is not
-    recoverable from the database (only its hash is stored). If the email did
-    not reach them, the calling admin is the last place it exists — so it is
-    returned here, to the authenticated admin who just created the account, over
-    the same TLS connection. It was previously written to the application log
-    instead, where it outlived the email by 30 days of log retention and was
-    shipped to Sentry as a breadcrumb.
-    """
-
-    user: UserResponse
-    invitation_email_sent: bool = Field(
-        ..., description="True if the invitation email was accepted by the SMTP server"
-    )
-    temp_password: Optional[str] = Field(
-        None,
-        description=(
-            "The worker's temporary password. Present only when the email was "
-            "not delivered (or EMAIL_BACKEND=console), in which case you must "
-            "relay it to the worker yourself. Null when the email was sent."
-        ),
-    )
-    message: str = Field(..., description="Human-readable delivery outcome")
-
-
-class UpdateWorker(BaseModel):
-    """Request body for ``PUT /admin/workers/{id}``.
-
-    All fields are optional — only provided fields are updated.
-    """
-
-    name: Optional[str] = Field(None, description="New display name")
-    phone: Optional[str] = Field(None, description="New phone number (must be unique if changed)")
-    ward: Optional[str] = Field(None, description="New ward assignment (legacy)")
-    ward_id: Optional[UUID] = Field(None, description="New ward UUID")
-    department: Optional[str] = Field(
-        None, description="water | roads | electricity | sanitation | parks | other"
-    )
-    is_active: Optional[bool] = Field(None, description="true = active, false = deactivated")
 
 
 class UpdateSubAdmin(BaseModel):
