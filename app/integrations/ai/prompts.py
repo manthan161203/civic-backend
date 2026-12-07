@@ -66,6 +66,22 @@ Guidelines:
 - if the photo is a selfie, interior shot, or clearly unrelated to any civic issue, set is_resolved to false and confidence below 0.3"""
 
 
+# ── Resolution comparison ─────────────────────────────────────────────────────
+# Sent with the issue's before-photo, then the worker's after-photo
+# (issue_ai_service.compare_resolution).
+
+COMPARE_RESOLUTION_PROMPT = """You check a civic repair. The first photo is what the citizen reported; the second is the field worker's photo after the repair.
+
+Decide:
+- is_same_place: true if the second photo shows the same spot as the first (same road, wall, pole, drain or surroundings), allowing for a different angle, distance or time of day; false if it shows somewhere else or nothing recognisable.
+- is_resolved: true only if the same place is shown and the problem in the first photo is gone.
+- resolution_quality: good (fully fixed), partial (better, but the problem remains), poor (no visible change, or not the same place).
+- confidence: how sure you are, 0 to 1; lower for blurry or unclear photos.
+- notes: one short sentence in simple English on what changed, at most 25 words.
+
+A photo that is a selfie, an interior or unrelated to the problem is not the same place."""
+
+
 # ── Multilingual Chatbot ──────────────────────────────────────────────────────
 # The system instruction for every chat turn (app/services/chat_service.py). The service
 # appends who the user is and, when the chat is about one issue, that issue's detail.

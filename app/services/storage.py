@@ -17,12 +17,13 @@ restart the server.
 
 import re
 import uuid
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Optional
 from urllib.parse import urlparse
 
 import cloudinary
 import cloudinary.uploader
+import httpx
 
 from app.core.config import settings
 from app.core.constants import MAX_PHOTO_SIZE_BYTES
@@ -45,6 +46,8 @@ _EXTENSION_BY_MIME_TYPE = {
 # Anything outside these is replaced in the part of a stored name that comes from the caller.
 _UNSAFE_FILE_NAME_CHARACTERS = re.compile(r"[^A-Za-z0-9_-]+")
 MAX_FILE_STEM_LENGTH = 40
+STORED_IMAGE_TIMEOUT_SECONDS = 10.0
+CLOUDINARY_HOST = "res.cloudinary.com"
 
 # Configure Cloudinary at module load (only used when STORAGE_BACKEND=cloudinary)
 cloudinary.config(
@@ -223,6 +226,53 @@ def _save_locally(file_bytes: bytes, filename: str, user_id: str, issue_id: str)
         return None
 
 
+def _local_path(url: str) -> Optional[Path]:
+    """The file under the uploads folder a local photo URL names, or None outside it.
+
+    The URL is read back out of the database, so anything able to write a photo URL could
+    otherwise walk out of the uploads directory.
+    """
+    path_part = urlparse(url).path.lstrip("/")
+    if path_part.startswith("uploads/"):
+        path_part = path_part[len("uploads/") :]
+    if not path_part:
+        return None
+    root = UPLOADS_DIR.resolve()
+    path = (root / path_part).resolve()
+    return path if path.is_relative_to(root) else None
+
+
+def read_stored_image(url: str) -> Optional[bytes]:
+    """The bytes of a photo this app stored, or None when it cannot be read.
+
+    Blocking (disk or network): call it through ``asyncio.to_thread``. Only our own uploads
+    folder and our own Cloudinary account are read, so a stored URL cannot make the server
+    fetch anything else; and nothing larger than a photo may be is read.
+    """
+    parsed = urlparse(url)
+    try:
+        if parsed.hostname == CLOUDINARY_HOST:
+            cloud_name = settings.CLOUDINARY_CLOUD_NAME
+            if not cloud_name or not parsed.path.startswith(f"/{cloud_name}/"):
+                return None
+            response = httpx.get(url, timeout=STORED_IMAGE_TIMEOUT_SECONDS)
+            response.raise_for_status()
+            content = response.content
+        else:
+            path = _local_path(url)
+            if path is None or not path.is_file():
+                return None
+            if path.stat().st_size > MAX_PHOTO_SIZE_BYTES:
+                return None
+            content = path.read_bytes()
+    except (httpx.HTTPError, OSError) as error:
+        logger.warning("Could not read a stored photo: %s", type(error).__name__)
+        return None
+    if len(content) > MAX_PHOTO_SIZE_BYTES or detect_image_type(content) is None:
+        return None
+    return content
+
+
 def _delete_locally(url: str) -> bool:
     """Delete a locally stored image given its URL.
 
@@ -234,21 +284,9 @@ def _delete_locally(url: str) -> bool:
     deletion silently no-opped and the files leaked.
     """
     try:
-        path_part = urlparse(url).path.lstrip("/")
-        if path_part.startswith("uploads/"):
-            path_part = path_part[len("uploads/") :]
-        if not path_part:
-            logger.warning(f"[local] Refusing to delete, no file path in URL: {url}")
-            return False
-
-        root = UPLOADS_DIR.resolve()
-        path = (root / path_part).resolve()
-
-        # The URL is read back out of the database, so anything able to write a
-        # photo URL could otherwise walk out of the uploads directory and delete
-        # arbitrary files as the container user.
-        if not path.is_relative_to(root):
-            logger.error(f"[local] Refusing to delete outside uploads dir: {url}")
+        path = _local_path(url)
+        if path is None:
+            logger.error(f"[local] Refusing to delete, no file under the uploads dir: {url}")
             return False
 
         if path.exists():

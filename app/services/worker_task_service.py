@@ -185,6 +185,23 @@ async def block_task(
     return await respond_with_issue(session, issue_id, worker)
 
 
+async def _check_resolution(
+    before_photo_urls: list[str], after_bytes: bytes, after_mime_type: str, worker_id: uuid.UUID
+) -> dict:
+    from app.services.issue_ai_service import compare_resolution, verify_resolution
+    from app.services.storage import read_stored_image
+
+    if settings.AI_RESOLUTION_CHECK_ENABLED and before_photo_urls:
+        before_bytes = await asyncio.to_thread(read_stored_image, before_photo_urls[0])
+        if before_bytes is not None:
+            comparison = await compare_resolution(
+                before_bytes, after_bytes, after_mime_type, user_id=worker_id
+            )
+            if comparison is not None:
+                return comparison
+    return await verify_resolution(after_bytes, after_mime_type, user_id=worker_id)
+
+
 async def resolve_task(
     session: AsyncSession,
     worker: User,
@@ -194,10 +211,12 @@ async def resolve_task(
 ) -> IssueResponse:
     """Resolve an in-progress task with an after-photo, which AI checks.
 
-    The upload and the AI check run with no transaction open; the issue is then locked
-    and checked again, because a reassignment may have happened meanwhile.
+    With ``AI_RESOLUTION_CHECK_ENABLED`` the after-photo is compared with the first
+    before-photo; otherwise, or when that cannot be done, the after-photo is checked alone.
+    A poor result goes to admin review and never undoes the resolution. The upload and the
+    AI check run with no transaction open; the issue is then locked and checked again,
+    because a reassignment may have happened meanwhile.
     """
-    from app.services.issue_ai_service import verify_resolution
     from app.services.storage import upload_image_or_raise
 
     issue = await IssueRepository(session).find_live(issue_id)
@@ -222,10 +241,11 @@ async def resolve_task(
         user_id=str(worker.id),
         issue_id=str(issue_id),
     )
-    verification = await verify_resolution(
+    verification = await _check_resolution(
+        issue.before_photos or [],
         after_photo.content,
         after_photo.content_type.split(";")[0].strip() or "image/jpeg",
-        user_id=worker.id,
+        worker.id,
     )
 
     locked = await lock_live_issue(session, issue_id)
