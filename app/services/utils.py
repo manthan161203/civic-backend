@@ -19,7 +19,6 @@ USER/ROLE UTILITIES:
 FILTERING UTILITIES:
     apply_search_filter: Add text search filter across multiple fields
     apply_pagination: Apply validated pagination (offset/limit)
-    apply_not_deleted_filter: Add is_deleted filter to Issue query
 
 COUNTING/CHECKING UTILITIES:
     count_issues_by_status: Count issues with specific status
@@ -583,28 +582,6 @@ def user_has_role(user: User, roles: List[str]) -> bool:
         ...     return admin_dashboard
     """
     return user.role in roles
-
-
-def apply_not_deleted_filter(query: Query, not_deleted: bool = True) -> Query:
-    """Apply is_deleted filter to Issue query.
-
-    Consolidates pattern: `.filter(Issue.is_deleted == False)`
-
-    Args:
-        query (Query): SQLAlchemy Issue query
-        not_deleted (bool): Whether to filter for non-deleted issues (default: True)
-
-    Returns:
-        Query: Filtered query
-
-    Example:
-        >>> query = db.query(Issue).filter(Issue.status == "open")
-        >>> query = apply_not_deleted_filter(query)
-        >>> issues = query.all()
-    """
-    if not_deleted:
-        query = query.filter(Issue.is_deleted == False)
-    return query
 
 
 def count_issues_by_status(status: str, db: Session, user: Optional[User] = None) -> int:

@@ -14,7 +14,9 @@ from app.api.v1.routes.admin import custom_issue_type_routes as admin_custom_iss
 from app.api.v1.routes.admin import dispute_routes as admin_dispute_routes
 from app.api.v1.routes.admin import insight_routes as admin_insight_routes
 from app.api.v1.routes.admin import issue_routes as admin_issue_routes
+from app.api.v1.routes.admin import flag_routes as admin_flag_routes
 from app.api.v1.routes.admin import geofence_routes as admin_geofence_routes
+from app.api.v1.routes.admin import map_routes as admin_map_routes
 from app.api.v1.routes.admin import message_routes as admin_message_routes
 from app.api.v1.routes.admin import override_routes as admin_override_routes
 from app.api.v1.routes.admin import reward_routes as admin_reward_routes
@@ -100,3 +102,5 @@ api_v1_router.include_router(admin_override_routes.router)
 api_v1_router.include_router(admin_message_routes.router)
 api_v1_router.include_router(admin_announcement_routes.router)
 api_v1_router.include_router(admin_geofence_routes.router)
+api_v1_router.include_router(admin_flag_routes.router)
+api_v1_router.include_router(admin_map_routes.router)
