@@ -24,8 +24,8 @@ from app.models.satisfaction_survey_model import SatisfactionSurvey
 from app.models.sync_action import SyncedAction
 from app.models.user_model import User
 from app.models.ward_subscription import WardSubscription
-from app.models.worker_complaint import WorkerComplaint
-from app.models.worker_shift import WorkerShift
+from app.models.worker_complaint_model import WorkerComplaint
+from app.models.worker_shift_model import WorkerShift
 
 __all__ = [
     "User",

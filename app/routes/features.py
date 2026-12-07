@@ -25,16 +25,21 @@ Public:
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
-from app.constants.enums import FlagReason, IssuePriority, IssueStatus
+from app.constants.enums import FlagReason, IssuePriority, IssueStatus, UserRole
 from app.core.database import get_async_session
-from app.core.deps import get_current_user, get_current_user_async, require_role
+from app.core.deps import (
+    get_current_user,
+    get_current_user_async,
+    require_role,
+    require_role_async,
+)
 from app.core.pagination import PageParams
 from app.core.logger import get_logger
 from app.database import get_db
@@ -46,10 +51,14 @@ from app.services.utils import (
 from app.models.location_model import Ward
 from app.models.user_model import User
 from app.models.ward_subscription import WardSubscription
-from app.models.worker_shift import WorkerShift
 from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.schemas.issue_feedback_schemas import FlagCreateRequest
-from app.services import flag_service, issue_query_service, vote_service
+from app.schemas.worker_schemas import (
+    WorkerAvailabilityRequest,
+    WorkerShiftRequest,
+    WorkerShiftResponse,
+)
+from app.services import flag_service, issue_query_service, vote_service, worker_service
 from app.services.issue_query_service import IssueFilters
 
 logger = get_logger("features")
@@ -187,7 +196,7 @@ async def search_issues(
     }
 
 
-# ── Worker availability toggle ────────────────────────────────────────────────
+# ── Worker availability and shifts (adapters over worker_service) ────────────
 
 
 class AvailabilityUpdate(BaseModel):
@@ -196,186 +205,75 @@ class AvailabilityUpdate(BaseModel):
     )
 
 
-@router.put("/workers/availability")
-def update_availability(
-    body: AvailabilityUpdate,
-    current_user: User = Depends(require_role("worker")),
-    db: Session = Depends(get_db),
-):
-    """Toggle worker availability for new task assignments.
-
-    This is separate from ``is_online`` (app open/connected).
-    ``is_available=false`` means the worker will be skipped during geo-routing
-    even if they are online (e.g. on a break, at lunch).
-
-    **Roles**: worker only.
-    """
-    try:
-        current_user.is_available = body.is_available
-        db.commit()
-    except Exception as e:
-        logger.error(
-            f"Error updating availability for worker {current_user.id}: {e}", exc_info=True
-        )
-        raise HTTPException(status_code=500, detail="Failed to update availability.")
-
-    logger.info(f"Worker {current_user.id} availability → {body.is_available}")
-    return {
-        "worker_id": str(current_user.id),
-        "is_available": current_user.is_available,
-        "is_online": current_user.is_online,
-    }
+class AvailabilityResponse(BaseModel):
+    worker_id: str
+    is_available: bool
+    is_online: bool
 
 
-# ── Worker shifts ─────────────────────────────────────────────────────────────
-
-
-class ShiftUpsert(BaseModel):
-    """Create or update a shift for a specific day."""
+class ShiftUpsert(WorkerShiftRequest):
+    """The legacy body names the day; ``PUT /api/v1/workers/me/shifts/{day}`` puts it in the path."""
 
     day_of_week: int = Field(..., ge=0, le=6, description="0=Monday … 6=Sunday")
-    start_time: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="HH:MM in 24h format")
-    end_time: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="HH:MM in 24h format")
 
 
-@router.get("/workers/shifts")
-def list_shifts(
-    current_user: User = Depends(require_role("worker")),
-    db: Session = Depends(get_db),
-):
-    """List my weekly shift schedule.
-
-    **Roles**: worker only.
-    """
-    shifts = (
-        db.query(WorkerShift)
-        .filter(WorkerShift.worker_id == current_user.id, WorkerShift.is_active == True)
-        .order_by(WorkerShift.day_of_week)
-        .all()
+@router.put(
+    "/workers/availability",
+    response_model=AvailabilityResponse,
+    summary="Legacy: use PUT /api/v1/workers/me/availability",
+)
+async def update_availability(
+    body: AvailabilityUpdate,
+    current_user: User = Depends(require_role_async(UserRole.WORKER)),
+    session: AsyncSession = Depends(get_async_session),
+) -> AvailabilityResponse:
+    availability = await worker_service.update_availability(
+        session, current_user, WorkerAvailabilityRequest(is_available=body.is_available)
     )
-    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    return [
-        {
-            "id": str(s.id),
-            "day_of_week": s.day_of_week,
-            "day_name": days[s.day_of_week],
-            "start_time": s.start_time,
-            "end_time": s.end_time,
-        }
-        for s in shifts
-    ]
+    return AvailabilityResponse(
+        worker_id=str(availability.worker_id),
+        is_available=availability.is_available,
+        is_online=availability.is_online,
+    )
 
 
-@router.post("/workers/shifts", status_code=status.HTTP_201_CREATED)
-def upsert_shift(
+@router.get(
+    "/workers/shifts",
+    response_model=list[WorkerShiftResponse],
+    summary="Legacy: use GET /api/v1/workers/me/shifts",
+)
+async def list_shifts(
+    current_user: User = Depends(require_role_async(UserRole.WORKER)),
+    session: AsyncSession = Depends(get_async_session),
+) -> list[WorkerShiftResponse]:
+    return await worker_service.list_shifts(session, current_user)
+
+
+@router.post(
+    "/workers/shifts",
+    response_model=WorkerShiftResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use PUT /api/v1/workers/me/shifts/{day_of_week}",
+)
+async def upsert_shift(
     body: ShiftUpsert,
-    current_user: User = Depends(require_role("worker")),
-    db: Session = Depends(get_db),
-):
-    """Create or update the shift for a given day.
-
-    If a shift already exists for that day, it is updated (upsert).
-
-    Validates:
-    - start_time < end_time
-    - shift duration ≤ 12 hours (maximum)
-
-    **Roles**: worker only.
-    """
-    # STEP 1: Validate start_time < end_time
-    if body.start_time >= body.end_time:
-        raise HTTPException(status_code=400, detail="start_time must be before end_time")
-
-    # STEP 2: Validate maximum 12-hour shift duration
-    try:
-        start_h, start_m = map(int, body.start_time.split(":"))
-        end_h, end_m = map(int, body.end_time.split(":"))
-
-        start_minutes = start_h * 60 + start_m
-        end_minutes = end_h * 60 + end_m
-
-        # Handle shift that crosses midnight (e.g., 22:00 to 06:00 next day)
-        if end_minutes <= start_minutes:
-            end_minutes += 24 * 60  # Add 24 hours
-
-        duration_hours = (end_minutes - start_minutes) / 60
-
-        if duration_hours > 12:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Shift duration ({duration_hours:.1f} hours) exceeds maximum of 12 hours",
-            )
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid time format (expected HH:MM)")
-
-    try:
-        existing = (
-            db.query(WorkerShift)
-            .filter(
-                WorkerShift.worker_id == current_user.id,
-                WorkerShift.day_of_week == body.day_of_week,
-            )
-            .first()
-        )
-
-        if existing:
-            existing.start_time = body.start_time
-            existing.end_time = body.end_time
-            existing.is_active = True
-            shift = existing
-        else:
-            shift = WorkerShift(
-                id=uuid.uuid4(),
-                worker_id=current_user.id,
-                day_of_week=body.day_of_week,
-                start_time=body.start_time,
-                end_time=body.end_time,
-            )
-            db.add(shift)
-
-        db.commit()
-        db.refresh(shift)
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error upserting shift: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to save shift.")
-
-    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    return {
-        "id": str(shift.id),
-        "day_of_week": shift.day_of_week,
-        "day_name": days[shift.day_of_week],
-        "start_time": shift.start_time,
-        "end_time": shift.end_time,
-    }
+    current_user: User = Depends(require_role_async(UserRole.WORKER)),
+    session: AsyncSession = Depends(get_async_session),
+) -> WorkerShiftResponse:
+    return await worker_service.set_shift(session, current_user, body.day_of_week, body)
 
 
-@router.delete("/workers/shifts/{day_of_week}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_shift(
-    day_of_week: int,
-    current_user: User = Depends(require_role("worker")),
-    db: Session = Depends(get_db),
-):
-    """Remove shift for a specific day (0=Monday … 6=Sunday).
-
-    **Roles**: worker only.
-    """
-    if day_of_week < 0 or day_of_week > 6:
-        raise HTTPException(status_code=400, detail="day_of_week must be 0-6")
-    shift = (
-        db.query(WorkerShift)
-        .filter(
-            WorkerShift.worker_id == current_user.id,
-            WorkerShift.day_of_week == day_of_week,
-        )
-        .first()
-    )
-    if not shift:
-        raise HTTPException(status_code=404, detail="Shift not found for that day")
-    db.delete(shift)
-    db.commit()
+@router.delete(
+    "/workers/shifts/{day_of_week}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Legacy: use DELETE /api/v1/workers/me/shifts/{day_of_week}",
+)
+async def delete_shift(
+    day_of_week: int = Path(..., ge=0, le=6),
+    current_user: User = Depends(require_role_async(UserRole.WORKER)),
+    session: AsyncSession = Depends(get_async_session),
+) -> None:
+    await worker_service.delete_shift(session, current_user, day_of_week)
 
 
 # ── Ward subscriptions ────────────────────────────────────────────────────────

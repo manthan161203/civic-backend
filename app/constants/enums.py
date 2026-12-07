@@ -97,3 +97,25 @@ class LocationLevel(StrEnum):
     DISTRICT = "district"
     TALUKA = "taluka"
     WARD = "ward"
+
+
+class ComplaintReason(StrEnum):
+    """Postgres ``complaint_reason``: why a citizen complains about a worker."""
+
+    RUDE_BEHAVIOR = "rude_behavior"
+    POOR_WORK = "poor_work"
+    DELAYED = "delayed"
+    NO_SHOW = "no_show"
+    OTHER = "other"
+
+
+class ComplaintStatus(StrEnum):
+    """Postgres ``complaint_status``: pending → investigating → resolved or dismissed."""
+
+    PENDING = "pending"
+    INVESTIGATING = "investigating"
+    RESOLVED = "resolved"
+    DISMISSED = "dismissed"
+
+
+ACTIVE_COMPLAINT_STATUSES = (ComplaintStatus.PENDING, ComplaintStatus.INVESTIGATING)

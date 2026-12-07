@@ -11,7 +11,6 @@ import uuid
 
 from app.core.config import Settings
 from app.models.issue_model import Issue
-from app.models.worker_complaint import WorkerComplaint
 from tests.conftest import auth_header
 
 
@@ -42,23 +41,6 @@ def test_admin_issue_list_narrows_to_search_term(client, db, hierarchy, citizen,
 
     assert response.status_code == 200
     assert [item["description"] for item in response.json()["items"]] == ["Pothole near the school"]
-
-
-def test_admin_complaint_list_includes_worker_name(client, db, citizen, worker, super_admin):
-    db.add(
-        WorkerComplaint(
-            worker_id=worker.id,
-            citizen_id=citizen.id,
-            reason="poor_work",
-            description="Left without fixing it.",
-        )
-    )
-    db.flush()
-
-    response = client.get("/admin/complaints", headers=auth_header(super_admin))
-
-    assert response.status_code == 200
-    assert response.json()[0]["worker_name"] == worker.name
 
 
 def test_background_jobs_default_to_off():

@@ -32,7 +32,7 @@ from app.models.announcement import Announcement
 from app.models.issue_model import Issue
 from app.models.reward import RewardTransaction, UserBadge
 from app.models.user_model import User
-from app.models.worker_shift import WorkerShift
+from app.models.worker_shift_model import WorkerShift
 from app.services.issue_access_service import scoped_issue_query
 from app.utils.pii_redaction import redact_personal_numbers
 
