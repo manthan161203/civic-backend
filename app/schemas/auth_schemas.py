@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, field_validator
 # hardcoded `min_length=8` and no schema had an upper bound at all, so a
 # multi-megabyte password string reached argon2.
 from app.core.constants import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
+from app.utils.signed_uploads import OptionalSignedUploadUrl
 
 
 # ── OTP / Phone auth ──────────────────────────────────────────────────────────
@@ -233,7 +234,7 @@ class UserResponse(BaseModel):
     is_available: bool = True
     google_id: Optional[str] = None
     aadhar_verified: bool = False
-    profile_photo_url: Optional[str] = None
+    profile_photo_url: OptionalSignedUploadUrl = None
     must_change_password: bool = False
     latitude: Optional[float] = None
     longitude: Optional[float] = None

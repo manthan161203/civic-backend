@@ -23,6 +23,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import PlainTextResponse, Response
+from starlette.types import Scope
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from slowapi.errors import RateLimitExceeded
@@ -99,6 +101,7 @@ from app.core.idempotency import IdempotencyMiddleware
 from app.core.logger import get_logger
 from app.core.rate_limit import limiter
 from app.core.request_context import set_request_id
+from app.utils.signed_uploads import is_valid_upload_link
 from app.core.database import LOCK_NOT_AVAILABLE_SQLSTATE, async_engine
 from app.database import check_db_connection, dispose_pool
 from app.routes import (
@@ -185,6 +188,25 @@ async def log_requests(request: Request, call_next):
         response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
 
     return response
+
+
+class SignedStaticFiles(StaticFiles):
+    """Local photos, served only on a link that is signed and not expired (signed_uploads).
+
+    Anything else is a 404, the same as a missing file, so paths cannot be probed.
+    """
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        # Starlette keeps the full path in "path" under a mount; older versions held only the
+        # part below "root_path".
+        root_path, path_in_scope = scope.get("root_path", ""), scope.get("path", "")
+        request_path = (
+            path_in_scope if path_in_scope.startswith(root_path) else root_path + path_in_scope
+        )
+        query_string = scope.get("query_string", b"").decode("latin-1")
+        if not is_valid_upload_link(request_path, query_string):
+            return PlainTextResponse("Not Found", status_code=404)
+        return await super().get_response(path, scope)
 
 
 async def civic_exception_handler(request: Request, exc: CivicException):
@@ -302,7 +324,7 @@ async def _startup(app: FastAPI) -> None:
     if settings.STORAGE_BACKEND == "local":
         uploads_dir = settings.uploads_path
         uploads_dir.mkdir(parents=True, exist_ok=True)
-        app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
+        app.mount("/uploads", SignedStaticFiles(directory=str(uploads_dir)), name="uploads")
         logger.info("Serving local uploads from %s", uploads_dir)
 
     if settings.RUN_BACKGROUND_JOBS:

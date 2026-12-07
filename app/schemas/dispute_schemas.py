@@ -7,6 +7,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 from app.constants.enums import DisputeStatus
+from app.utils.signed_uploads import SignedUploadUrls
 
 
 class DisputeCreateRequest(BaseModel):
@@ -23,7 +24,7 @@ class DisputeResponse(BaseModel):
     issue_id: uuid.UUID
     citizen_id: uuid.UUID
     reason: str
-    photos: list[str]
+    photos: SignedUploadUrls
     status: DisputeStatus
     admin_notes: Optional[str] = None
     created_at: datetime

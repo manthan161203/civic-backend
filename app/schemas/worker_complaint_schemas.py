@@ -7,6 +7,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 from app.constants.enums import ComplaintReason, ComplaintStatus
+from app.utils.signed_uploads import SignedUploadUrls
 
 COMPLAINT_TEXT_MAX_LENGTH = 2000
 
@@ -28,7 +29,7 @@ class WorkerComplaintResponse(BaseModel):
     issue_id: Optional[uuid.UUID] = None
     reason: ComplaintReason
     description: str
-    photos: list[str]
+    photos: SignedUploadUrls
     status: ComplaintStatus
     admin_notes: Optional[str] = None
     created_at: datetime
