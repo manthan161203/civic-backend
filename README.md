@@ -44,6 +44,7 @@ make run-jobs                # background jobs, in a second terminal
 | `make migration m="add issue index"` | Generate a migration from model changes |
 | `make check` | Everything CI runs: lint, types, tests, migrations, audit, lock check |
 | `make add pkg=<name>` | Add a dependency (never `pip install`) |
+| `make loadtest-smoke` | A 20-user k6 run against a throwaway API and database ([scripts/loadtest/README.md](scripts/loadtest/README.md)) |
 
 ## How the code is organised
 

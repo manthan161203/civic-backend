@@ -36,6 +36,7 @@ make test-fast         # stop at the first failure, no coverage
 make lint / format / typecheck
 make migration m="add issue index"   # autogenerate a migration (ask before any schema change)
 make check             # everything CI runs: lint, types, tests, migrations, audit, lock check
+make loadtest-smoke    # k6 (Docker), 20 users against a throwaway API on 8100 and DB on 5435
 make add pkg=<name> [group=dev]      # add a dependency by name (ask first)
 ```
 
