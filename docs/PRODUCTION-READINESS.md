@@ -479,10 +479,13 @@ setup; the AI features; then P5 and P6.
         `app/services/utils.py` (sync helpers), `app/schemas/admin.py` and `worker.py` (only the
         legacy routes use them), `app/core/constants.py` (into `app/constants/<topic>.py`), and
         `app/services/storage.py` (into `app/integrations/storage/`).
-- [ ] Rewrite the stale docs:
+- [x] Rewrite the stale docs:
   - ~~README: endpoint counts and the `DEV_MODE` section~~ done early (`docs/readme`); every
     branch now keeps the README current (CLAUDE.md rule 10)
-  - `docs/OVERVIEW.md` and `docs/QUICK-REFERENCE.md`
-  - `docs/POSTMAN-SETUP.md`, which points at a collection that does not exist
-  - `docs/SECURITY.md`, which describes the frontends
+  - `docs/OVERVIEW.md`: what the system is, the two processes, the API by domain, the layers and
+    an issue's life
+  - `docs/QUICK-REFERENCE.md`: commands, where new code goes, the helpers to reuse, ports
+  - `docs/POSTMAN-SETUP.md`: import the live `/openapi.json` instead of a collection that did not
+    exist; sign in, the envelope, idempotency keys
+  - `docs/SECURITY.md`: the backend's security model (it described the frontends' env files)
 - [ ] Replace the "current architecture" section of `CLAUDE.md` with the target architecture.
