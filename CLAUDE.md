@@ -114,7 +114,8 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
 - **Login paths:** phone OTP, password, Google, Aadhaar, worker invitation.
 - **Integrations** have a real backend and a `console` backend that logs instead of sending
   (`SMS_BACKEND`, `EMAIL_BACKEND`, `PUSH_BACKEND`, `AADHAAR_BACKEND`, `GOOGLE_AUTH_BACKEND`).
-- **Storage:** `STORAGE_BACKEND=local` writes to `uploads/` and serves it at `/uploads`;
+- **Storage:** `STORAGE_BACKEND=local` writes to `uploads/` and serves it at `/uploads` only on
+  signed links (`app/utils/signed_uploads.py`; photo fields in responses use `SignedUploadUrls`);
   `cloudinary` is the alternative.
 - **AI:** Gemini is the only provider. Every call goes through `app/integrations/ai/gemini_client.py`
   (`generate_structured` and `generate`: async, timeout, retries on 429/5xx, monthly budget, token

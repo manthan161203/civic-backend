@@ -19,6 +19,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from app.core.sanitize import sanitize_comment, sanitize_description
+from app.utils.signed_uploads import SignedUploadUrls
 
 
 # MEDIUM PRIORITY BUG FIX #1: Explicit Enum Validation
@@ -348,8 +349,8 @@ class IssueResponse(BaseModel):
     address: Optional[str] = None
     ward: Optional[str] = None
     ward_id: Optional[UUID] = None
-    before_photos: List[str]
-    after_photos: List[str]
+    before_photos: SignedUploadUrls
+    after_photos: SignedUploadUrls
     upvote_count: int = 0
     user_upvoted: bool = False
     user_bookmarked: bool = False

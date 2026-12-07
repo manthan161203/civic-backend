@@ -443,7 +443,9 @@ setup; the AI features; then P5 and P6.
       The SOS part is done (bounding box in SQL, `refactor/geo-math`) and the indexes are done in P4
       ("Many concurrent users"); the setup lock is done in the public, setup and health PR.
 - [ ] Cookie-based tokens for the admin console (designed together with the frontend).
-- [ ] Signed URLs for `/uploads` (decided 2026-12-03).
+- [x] Signed URLs for `/uploads` (decided 2026-12-03): photo URLs in responses carry `expires` and
+      `signature` (an HMAC under `SECRET_KEY`, valid to the end of the next day); `/uploads`
+      answers 404 without a valid one; stored URLs and Cloudinary links are unchanged.
 - [ ] Load test with k6 (Docker image, scripts in `scripts/loadtest/`) against a branch build on
       the sizing reference above: 500 concurrent users, read p95 under 300 ms, write p95 under
       600 ms, report with photo p95 under 2 s, errors under 0.5%.
