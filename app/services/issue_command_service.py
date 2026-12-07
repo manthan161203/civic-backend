@@ -399,6 +399,48 @@ async def award_reward(
     )
 
 
+async def _award_resolution_reward(
+    session: AsyncSession,
+    description: str,
+    user_id: uuid.UUID,
+    event: str,
+    issue_id: uuid.UUID,
+    note: Optional[str] = None,
+) -> None:
+    """Points for the issue's current resolution, paid at most once per resolution."""
+    from app.services.rewards_service import award_resolution
+
+    await _run_side_effect(
+        session,
+        f"{description} reward",
+        lambda sync_session: award_resolution(sync_session, user_id, event, issue_id, note=note),
+    )
+
+
+async def take_back_resolution(
+    session: AsyncSession,
+    issue_id: uuid.UUID,
+    worker_id: Optional[uuid.UUID],
+    reporter_id: Optional[uuid.UUID],
+) -> None:
+    """Take back what the undone resolution paid the worker and the reporter; best effort.
+
+    Called when a resolved or closed issue goes back to open: a reopen, an admin
+    moving it back, or an accepted dispute (roadmap decision of 2026-12-04). Points
+    used to stay paid however often the work was undone.
+    """
+    from app.services.rewards_service import reverse_resolution
+
+    for user_id in {worker_id, reporter_id} - {None}:
+        await _run_side_effect(
+            session,
+            "resolution take-back",
+            lambda sync_session, paid_user_id=user_id: reverse_resolution(
+                sync_session, paid_user_id, issue_id
+            ),
+        )
+
+
 async def notify_about_issue(
     session: AsyncSession,
     description: str,
@@ -525,7 +567,8 @@ async def announce_resolution(session: AsyncSession, issue_id: uuid.UUID) -> Non
 
     The worker task route paid the worker and the reporter and told the reporter by push,
     SMS and bookmark alerts; resolving through PATCH paid nobody and sent only the push
-    (B21). Each award is keyed on the issue, so a second call pays nothing twice.
+    (B21). Each award is keyed on the issue's current resolution, so a second call pays
+    nothing twice, and a resolution after a take-back is paid again.
     """
     issue = await IssueRepository(session).find_live(issue_id)
     if issue is None:
@@ -536,14 +579,14 @@ async def announce_resolution(session: AsyncSession, issue_id: uuid.UUID) -> Non
     resolved_at = issue.resolved_at
 
     if worker_id is not None:
-        await award_reward(session, "resolution", worker_id, "resolve_issue", issue_id)
+        await _award_resolution_reward(session, "resolution", worker_id, "resolve_issue", issue_id)
         # Measured from the assignment, not from updated_at, which the resolving
         # commit itself moves to the same instant as resolved_at.
         if assigned_at is not None and resolved_at is not None:
             time_taken = resolved_at - assigned_at
             if time_taken <= FAST_RESOLUTION_WINDOW:
                 hours_taken = time_taken.total_seconds() / 3600
-                await award_reward(
+                await _award_resolution_reward(
                     session,
                     "fast resolution",
                     worker_id,
@@ -552,7 +595,9 @@ async def announce_resolution(session: AsyncSession, issue_id: uuid.UUID) -> Non
                     note=f"Resolved in {hours_taken:.1f}h (< 24h)",
                 )
     if reporter_id is not None:
-        await award_reward(session, "issue resolved", reporter_id, "issue_resolved", issue_id)
+        await _award_resolution_reward(
+            session, "issue resolved", reporter_id, "issue_resolved", issue_id
+        )
     await _tell_reporter_and_followers(
         session,
         issue_id,
@@ -717,6 +762,8 @@ async def update_issue(
     if user.role == UserRole.WORKER and issue.assigned_worker_id != user.id:
         raise AuthorizationError("change", "an issue that is not assigned to you")
 
+    was_finished = issue.status in FINISHED_ISSUE_STATUSES
+    resolving_worker_id = issue.assigned_worker_id
     is_first_rating = False
     if user.role == UserRole.CITIZEN:
         if request.citizen_rating is not None:
@@ -765,9 +812,13 @@ async def update_issue(
         issue.assigned_worker_id = request.assigned_worker_id
         set_issue_status(issue, IssueStatus.ASSIGNED)
 
+    is_undoing_resolution = was_finished and issue.status == IssueStatus.OPEN
     await session.commit()
     worker_id = issue.assigned_worker_id
     logger.info("Issue %s updated by user %s", issue_id, user.id)
+
+    if is_undoing_resolution:
+        await take_back_resolution(session, issue_id, resolving_worker_id, issue.reporter_id)
 
     if is_first_rating:
         await award_reward(session, "rating", user.id, "rate_issue", issue_id)
@@ -836,6 +887,8 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     if issue.status != IssueStatus.RESOLVED:
         raise InvalidRequestError("Only resolved issues can be reopened")
 
+    resolving_worker_id = issue.assigned_worker_id
+    reporter_id = issue.reporter_id
     set_issue_status(issue, IssueStatus.OPEN)
     issue.assigned_worker_id = None
     if issue.resolution_notes:
@@ -845,6 +898,7 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     issue.ai_resolution_notes = None
     await session.commit()
     logger.info("Issue %s reopened by user %s", issue_id, user.id)
+    await take_back_resolution(session, issue_id, resolving_worker_id, reporter_id)
 
     for admin in await UserRepository(session).list_active_super_admins():
         await notify_about_issue(

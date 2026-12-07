@@ -9,7 +9,7 @@ idempotency key at all.
 
 import uuid
 
-from app.models.reward import RewardTransaction, UserBadge
+from app.models.reward_model import RewardTransaction, UserBadge
 from app.services.rewards_service import (
     POINT_VALUES,
     award_event,
@@ -177,3 +177,49 @@ def test_vote_received_accumulates_per_vote(db, citizen):
         b.badge_key for b in db.query(UserBadge).filter(UserBadge.user_id == citizen.id).all()
     }
     assert "community_voice" in earned, "50 upvotes should unlock community_voice"
+
+
+# ── Weekly streak ─────────────────────────────────────────────────────────────
+
+
+def _finished_issue(db, worker, **fields):
+    from app.core.time import now_utc
+    from tests.test_phase8_endpoints import _make_issue
+
+    reporter = make_user(db, "citizen")
+    return _make_issue(
+        db,
+        reporter,
+        assigned_worker_id=worker.id,
+        status="resolved",
+        resolved_at=now_utc(),
+        **fields,
+    )
+
+
+def test_weekly_streak_skips_a_worker_who_did_no_work(db):
+    """Every active worker without a rejection was paid, a worker with no work at all included."""
+    from app.services.rewards_service import check_weekly_streaks
+
+    idle = make_user(db, "worker")
+    busy = make_user(db, "worker")
+    _finished_issue(db, busy)
+
+    check_weekly_streaks(db)
+
+    assert _count(db, idle, "weekly_streak") == 0
+    assert _count(db, busy, "weekly_streak") == 1
+
+
+def test_weekly_streak_skips_a_worker_who_rejected_a_task(db):
+    from app.services.rewards_service import check_weekly_streaks
+
+    worker = make_user(db, "worker")
+    _finished_issue(db, worker)
+    _finished_issue(
+        db, make_user(db, "worker"), reassignment_count=1, rejected_by_ids=[str(worker.id)]
+    )
+
+    check_weekly_streaks(db)
+
+    assert _count(db, worker, "weekly_streak") == 0

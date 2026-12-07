@@ -14,8 +14,9 @@ Usage:
 
 Public API:
     award_event(db, user_id, event, reference_id=None) -> None
-    get_user_summary(db, user_id) -> dict
-    get_leaderboard(db, role, limit) -> list[dict]
+    award_resolution / reverse_resolution: a resolution's points, paid and taken back
+    check_weekly_streaks(db) -> int
+Summaries and leaderboards are read in ``app/services/leaderboard_service.py``.
 """
 
 import uuid
@@ -181,7 +182,7 @@ def award_event(
         reference_id: Optional related object UUID (issue, vote, etc.).
         note:         Optional human-readable note stored in the ledger.
     """
-    from app.models.reward import RewardTransaction
+    from app.models.reward_model import RewardTransaction
 
     points = POINT_VALUES.get(event)
     if points is None:
@@ -261,208 +262,104 @@ def award_event(
         logger.error(f"Badge check raised for user {user_id} event {event}: {e}", exc_info=True)
 
 
-def get_user_summary(db: Session, user_id: uuid.UUID) -> dict:
-    """Return a user's total points, rank, recent transactions, and badges.
+# ── Resolutions: paid once each, taken back when undone ──────────────────────
+#
+# An issue can be resolved, reopened (or disputed and the dispute accepted), and
+# resolved again. Each resolution is one "generation" of the issue: generation 0
+# uses the issue id as its reference, as every resolution always did, so rows
+# already in the ledger keep counting; generation n > 0 uses a derived id. Undoing
+# a resolution writes one negative ``resolution_reversed`` row for what that
+# generation paid, which moves the user to the next generation. The unique
+# (user, event, reference) index makes both the payment and the take-back happen
+# at most once, even when two requests race.
 
-    Args:
-        db:      SQLAlchemy session.
-        user_id: UUID of the target user.
+RESOLUTION_EVENTS = ("resolve_issue", "fast_resolve", "issue_resolved")
+RESOLUTION_REVERSED_EVENT = "resolution_reversed"
+_RESOLUTION_NAMESPACE = uuid.UUID("0c7d3f62-5a1e-4b9f-9d2a-7e4c1b8f6a30")
 
-    Returns:
-        Dict with keys: total_points, rank, level, level_name,
-        recent_transactions (last 10), badges.
+
+def _resolution_reference(issue_id: uuid.UUID, generation: int) -> uuid.UUID:
+    if generation == 0:
+        return issue_id
+    return uuid.uuid5(_RESOLUTION_NAMESPACE, f"resolution:{issue_id}:{generation}")
+
+
+def _reversal_reference(issue_id: uuid.UUID, generation: int) -> uuid.UUID:
+    return uuid.uuid5(_RESOLUTION_NAMESPACE, f"reversal:{issue_id}:{generation}")
+
+
+def _resolution_generation(db: Session, user_id: uuid.UUID, issue_id: uuid.UUID) -> int:
+    """How many of the user's resolutions of this issue were already taken back."""
+    from app.models.reward_model import RewardTransaction
+
+    generation = 0
+    while (
+        db.query(RewardTransaction.id)
+        .filter(
+            RewardTransaction.user_id == user_id,
+            RewardTransaction.event_type == RESOLUTION_REVERSED_EVENT,
+            RewardTransaction.reference_id == _reversal_reference(issue_id, generation),
+        )
+        .first()
+        is not None
+    ):
+        generation += 1
+    return generation
+
+
+def award_resolution(
+    db: Session,
+    user_id: uuid.UUID,
+    event: str,
+    issue_id: uuid.UUID,
+    note: Optional[str] = None,
+) -> None:
+    """Pay ``event`` for the issue's current resolution; at most once per resolution."""
+    reference_id = _resolution_reference(issue_id, _resolution_generation(db, user_id, issue_id))
+    award_event(db, user_id, event, reference_id=reference_id, note=note)
+
+
+def reverse_resolution(db: Session, user_id: uuid.UUID, issue_id: uuid.UUID) -> int:
+    """Take back what the issue's current resolution paid the user. Commits.
+
+    Returns the points taken back; 0 when that resolution paid nothing or was
+    already taken back.
     """
-    from app.models.reward import RewardTransaction, UserBadge
+    from app.models.reward_model import RewardTransaction
 
-    total_points = (
+    generation = _resolution_generation(db, user_id, issue_id)
+    paid = (
         db.query(func.sum(RewardTransaction.points))
-        .filter(RewardTransaction.user_id == user_id)
+        .filter(
+            RewardTransaction.user_id == user_id,
+            RewardTransaction.event_type.in_(RESOLUTION_EVENTS),
+            RewardTransaction.reference_id == _resolution_reference(issue_id, generation),
+        )
         .scalar()
         or 0
     )
-
-    recent = (
-        db.query(RewardTransaction)
-        .filter(RewardTransaction.user_id == user_id)
-        .order_by(RewardTransaction.created_at.desc())
-        .limit(10)
-        .all()
-    )
-
-    badges = (
-        db.query(UserBadge)
-        .filter(UserBadge.user_id == user_id)
-        .order_by(UserBadge.earned_at.desc())
-        .all()
-    )
-
-    from app.models.user_model import User as _User
-
-    user_obj = db.query(_User).filter(_User.id == user_id).first()
-    user_role = user_obj.role if user_obj else "citizen"
-    rank = _get_rank(db, user_id, total_points, role=user_role)
-    level, level_name = _points_to_level(total_points)
-
-    return {
-        "total_points": total_points,
-        "rank": rank,
-        "level": level,
-        "level_name": level_name,
-        "next_level_points": _next_level_threshold(level),
-        "recent_transactions": [
-            {
-                "id": str(t.id),
-                "points": t.points,
-                "event_type": t.event_type,
-                "note": t.note,
-                "earned_at": t.created_at.isoformat(),
-            }
-            for t in recent
-        ],
-        "badges": [
-            {
-                "key": b.badge_key,
-                "name": BADGE_DEFINITIONS.get(b.badge_key, {}).get("name", b.badge_key),
-                "description": BADGE_DEFINITIONS.get(b.badge_key, {}).get("description", ""),
-                "icon": BADGE_DEFINITIONS.get(b.badge_key, {}).get("icon", "badge"),
-                "earned_at": b.earned_at.isoformat(),
-            }
-            for b in badges
-        ],
-    }
-
-
-def get_leaderboard(
-    db: Session,
-    role: str = "citizen",
-    limit: int = 10,
-    offset: int = 0,
-    days: Optional[int] = None,
-) -> list:
-    """Return top users ranked by total points for a given role.
-
-    Args:
-        db:     SQLAlchemy session.
-        role:   ``"citizen"`` or ``"worker"``.
-        limit:  Number of top entries to return.
-        offset: Number of entries to skip.
-        days:   Restrict to points earned in the last N days. ``None`` means
-                all-time, which is the historical behaviour and stays the
-                default. Follows the naming already used by
-                ``GET /public/leaderboard``.
-
-    Returns:
-        List of dicts with rank, user_id, name, total_points, level, badges.
-
-    Note:
-        ``level`` and ``badges`` remain **lifetime** figures even when ``days``
-        is set — a badge earned last year is not un-earned by asking for this
-        week's ranking. Only ``total_points``, and for workers ``tasks_completed``
-        and ``avg_rating``, respect the window. Mixing the two would produce a
-        row claiming Level 4 with 30 points.
-    """
-    from app.models.reward import RewardTransaction, UserBadge
-    from app.models.user_model import User
-
-    cutoff = now_utc() - timedelta(days=days) if days else None
-
-    points_q = (
-        db.query(
-            RewardTransaction.user_id,
-            func.sum(RewardTransaction.points).label("total_points"),
+    if paid <= 0:
+        return 0
+    inserted = db.execute(
+        pg_insert(RewardTransaction.__table__)
+        .values(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            points=-paid,
+            event_type=RESOLUTION_REVERSED_EVENT,
+            reference_id=_reversal_reference(issue_id, generation),
+            note=f"-{paid}: the resolution was undone",
         )
-        .join(User, User.id == RewardTransaction.user_id)
-        .filter(User.role == role, User.is_active == True)
-    )
-    if cutoff is not None:
-        # RewardTransaction.created_at is timezone-aware and indexed, so this
-        # narrows on the index rather than scanning.
-        points_q = points_q.filter(RewardTransaction.created_at >= cutoff)
-
-    rows = (
-        points_q.group_by(RewardTransaction.user_id)
-        .order_by(func.sum(RewardTransaction.points).desc())
-        .offset(offset)
-        .limit(limit)
-        .all()
-    )
-
-    result = []
-    user_ids = [row.user_id for row in rows]
-
-    # Batch fetch users
-    users_list = db.query(User).filter(User.id.in_(user_ids)).all() if user_ids else []
-    users_map = {u.id: u for u in users_list}
-
-    # Batch fetch badge counts
-    badge_rows = (
-        (
-            db.query(UserBadge.user_id, func.count(UserBadge.id))
-            .filter(UserBadge.user_id.in_(user_ids))
-            .group_by(UserBadge.user_id)
-            .all()
+        .on_conflict_do_nothing(
+            index_elements=["user_id", "event_type", "reference_id"],
+            index_where=sa_text("reference_id IS NOT NULL"),
         )
-        if user_ids
-        else []
-    )
-    badge_map = {r[0]: r[1] for r in badge_rows}
-
-    # Batch fetch tasks completed + avg rating (workers only)
-    tasks_map = {}
-    rating_map = {}
-    if role == "worker" and user_ids:
-        from app.models.issue_model import Issue
-
-        task_q = db.query(
-            Issue.assigned_worker_id,
-            func.count(Issue.id),
-            func.avg(Issue.citizen_rating),
-        ).filter(
-            Issue.assigned_worker_id.in_(user_ids),
-            Issue.status.in_(["resolved", "closed"]),
-        )
-        if cutoff is not None:
-            # Status carries no date, so the window keys on when the work was
-            # actually finished. Without this the two halves of a row disagree:
-            # points for the last 7 days beside a lifetime task count.
-            task_q = task_q.filter(Issue.resolved_at >= cutoff)
-        task_rows = task_q.group_by(Issue.assigned_worker_id).all()
-        tasks_map = {r[0]: r[1] for r in task_rows}
-        rating_map = {r[0]: round(float(r[2]), 1) if r[2] else None for r in task_rows}
-
-    # Batch resolve ward names for users whose ward string is null but have ward_id
-    ward_id_users = [u for u in users_list if not u.ward and u.ward_id]
-    ward_name_map = {}
-    if ward_id_users:
-        from app.models.location_model import Ward
-
-        ward_ids = [u.ward_id for u in ward_id_users]
-        ward_objs = db.query(Ward).filter(Ward.id.in_(ward_ids)).all()
-        ward_name_map = {w.id: w.name for w in ward_objs}
-
-    for rank_idx, row in enumerate(rows, start=1):
-        user = users_map.get(row.user_id)
-        level, level_name = _points_to_level(row.total_points)
-        ward_name = (
-            (user.ward if user else None) or ward_name_map.get(user.ward_id) if user else None
-        )
-
-        result.append(
-            {
-                "rank": rank_idx,
-                "user_id": str(row.user_id),
-                "name": (user.name if user else None) or "Unknown",
-                "ward": ward_name,
-                "total_points": row.total_points,
-                "level": level,
-                "level_name": level_name,
-                "badge_count": badge_map.get(row.user_id, 0),
-                "tasks_completed": tasks_map.get(row.user_id, 0),
-                "avg_rating": rating_map.get(row.user_id),
-            }
-        )
-
-    return result
+    ).rowcount
+    db.commit()
+    if not inserted:
+        return 0
+    logger.info("Reward: user %s -%s pts (resolution of %s undone)", user_id, paid, issue_id)
+    return int(paid)
 
 
 # ── Badge unlock checks ───────────────────────────────────────────────────────
@@ -473,7 +370,7 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
 
     **Optimization**: Single grouped query instead of N queries per badge check.
     """
-    from app.models.reward import RewardTransaction, UserBadge
+    from app.models.reward_model import RewardTransaction, UserBadge
     from app.models.user_model import User
 
     user = db.query(User).filter(User.id == user_id).first()
@@ -559,7 +456,8 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
 
         # ── Worker badge checks ───────────────────────────────────────────────
         elif user.role == "worker":
-            resolve_count = _get_count("resolve_issue")
+            # A resolution that was taken back does not count toward a badge.
+            resolve_count = _get_count("resolve_issue") - _get_count(RESOLUTION_REVERSED_EVENT)
 
             if resolve_count >= 1:
                 _grant("first_resolution")
@@ -601,55 +499,54 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
 
 
 def check_weekly_streaks(db: Session) -> int:
-    """Award weekly_streak bonuses to workers who had zero rejections this week.
+    """Award weekly_streak to workers who finished work this week and rejected nothing.
 
     Should be called once per week (e.g. Sunday midnight) from a background task.
+    Every active worker without a rejection used to be paid, a worker who did no
+    work at all included.
 
     Returns:
         Number of workers awarded the streak bonus.
     """
+    from app.constants.issues import FINISHED_ISSUE_STATUSES
     from app.models.issue_model import Issue
 
     one_week_ago = now_utc() - timedelta(days=7)
     count = 0
 
     try:
-        # Query all recent issues ONCE (optimization: avoid N+1 query pattern)
-        recent_active_issues = (
-            db.query(Issue)
+        worked_ids = {
+            worker_id
+            for (worker_id,) in db.query(Issue.assigned_worker_id)
             .filter(
-                Issue.updated_at >= one_week_ago,
-                Issue.reassignment_count > 0,
+                Issue.status.in_(FINISHED_ISSUE_STATUSES),
+                Issue.is_deleted.is_(False),
+                Issue.resolved_at >= one_week_ago,
+                Issue.assigned_worker_id.is_not(None),
             )
-            .all()
-        )
+            .distinct()
+        }
+        rejected_ids: set[str] = set()
+        for (rejected_by_ids,) in db.query(Issue.rejected_by_ids).filter(
+            Issue.updated_at >= one_week_ago, Issue.reassignment_count > 0
+        ):
+            rejected_ids.update(rejected_by_ids or [])
 
-        workers = get_users_by_role("worker", db)
-        for worker in workers:
-            # A rejection means the worker's ID appears in an issue's rejected_by_ids
-            # updated within the past 7 days.
-            rejected_this_week = any(
-                str(worker.id) in (issue.rejected_by_ids or []) for issue in recent_active_issues
+        iso = now_utc().isocalendar()
+        for worker in get_users_by_role("worker", db):
+            if worker.id not in worked_ids or str(worker.id) in rejected_ids:
+                continue
+            # Keyed to the ISO week so re-running the job cannot pay twice.
+            award_event(
+                db,
+                worker.id,
+                "weekly_streak",
+                reference_id=reference_for_period(
+                    "weekly_streak", worker.id, f"{iso.year}-W{iso.week:02d}"
+                ),
+                note="Work finished and zero rejections this week: streak bonus",
             )
-            if not rejected_this_week:
-                # Keyed to the ISO week so re-running the job cannot pay twice.
-                #
-                # This had no reference_id at all, which skips the idempotency
-                # check entirely (`if reference_id:`). The only thing preventing
-                # a second payout was `last_streak_date`, a variable held in the
-                # jobs process's memory — so every restart or redeploy on a
-                # Sunday re-awarded every eligible worker.
-                iso = now_utc().isocalendar()
-                award_event(
-                    db,
-                    worker.id,
-                    "weekly_streak",
-                    reference_id=reference_for_period(
-                        "weekly_streak", worker.id, f"{iso.year}-W{iso.week:02d}"
-                    ),
-                    note="Zero rejections this week — streak bonus!",
-                )
-                count += 1
+            count += 1
     except Exception as e:
         logger.error(f"Weekly streak check error: {e}", exc_info=True)
 
@@ -668,7 +565,7 @@ _LEVELS = [
 ]
 
 
-def _points_to_level(points: int) -> tuple[int, str]:
+def points_to_level(points: int) -> tuple[int, str]:
     level, name = 1, "Newcomer"
     for threshold, lvl, lvl_name in _LEVELS:
         if points >= threshold:
@@ -676,33 +573,11 @@ def _points_to_level(points: int) -> tuple[int, str]:
     return level, name
 
 
-def _next_level_threshold(current_level: int) -> Optional[int]:
+def next_level_threshold(current_level: int) -> Optional[int]:
     for threshold, lvl, _ in _LEVELS:
         if lvl == current_level + 1:
             return threshold
     return None  # already at max level
-
-
-def _get_rank(db: Session, user_id: uuid.UUID, total_points: int, role: str = "citizen") -> int:
-    """Count how many same-role users have more points than this user (1-indexed rank)."""
-    from app.models.reward import RewardTransaction
-    from app.models.user_model import User
-
-    try:
-        subq = (
-            db.query(
-                RewardTransaction.user_id,
-                func.sum(RewardTransaction.points).label("pts"),
-            )
-            .join(User, User.id == RewardTransaction.user_id)
-            .filter(User.is_active == True, User.role == role)
-            .group_by(RewardTransaction.user_id)
-            .subquery()
-        )
-        higher = db.query(func.count()).filter(subq.c.pts > total_points).scalar() or 0
-        return higher + 1
-    except Exception:
-        return 0
 
 
 def _notify_badge(db: Session, user, badge_key: str) -> None:

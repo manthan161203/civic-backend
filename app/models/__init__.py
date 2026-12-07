@@ -19,7 +19,7 @@ from app.models.notification import Notification
 from app.models.otp_model import OTP
 from app.models.outbox_message_model import OutboxMessage
 from app.models.refresh_token_model import RefreshToken
-from app.models.reward import RewardTransaction, UserBadge
+from app.models.reward_model import RewardTransaction, UserBadge
 from app.models.satisfaction_survey_model import SatisfactionSurvey
 from app.models.sync_action import SyncedAction
 from app.models.user_model import User

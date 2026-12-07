@@ -16,7 +16,7 @@ from app.models.issue_comment_model import IssueComment
 from app.models.issue_flag_model import IssueFlag
 from app.models.issue_vote_model import IssueVote
 from app.models.notification import Notification
-from app.models.reward import RewardTransaction, UserBadge
+from app.models.reward_model import RewardTransaction, UserBadge
 from app.models.ward_subscription import WardSubscription
 from app.models.worker_complaint_model import WorkerComplaint
 from app.models.worker_shift_model import WorkerShift
