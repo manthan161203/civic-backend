@@ -132,6 +132,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `AI_REPORT_ASSIST_ENABLED`, `AI_REPORT_ASSISTS_PER_USER_PER_DAY` | Draft reports from a photo, voice note or text (`/api/v1/ai/report-assist`; default true, 20 per user per day; "unavailable" when false or without a key) |
 | `AI_RESOLUTION_CHECK_ENABLED` | Compare a resolution's after-photo with the before-photo on `GEMINI_SMART_MODEL` (default true); a mismatch goes to admin review; when false the after-photo is checked alone |
 | `AI_MODERATION_ENABLED` | The jobs process reads new comments and issue descriptions; abuse and spam become AI flags in the admins' moderation queue (default true; nothing is hidden) |
+| `AI_TRANSLATION_ENABLED` | Workers and admins can read an issue's description and comments translated (`/api/v1/ai/issues/{issue_id}/translation`; default true; originals unchanged) |
 | `AI_SLA_RISK_ENABLED` | The written explanation of the SLA-risk list (`/api/v1/admin/insights/sla-risks`; default true; the list stays when false) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |
