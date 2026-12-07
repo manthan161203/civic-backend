@@ -299,8 +299,15 @@ async def refresh_session(session: AsyncSession, refresh_token: str) -> TokenRes
 
 
 async def sign_out(session: AsyncSession, refresh_token: str) -> None:
-    """Revoke one refresh token. The access token runs out on its own."""
-    await revoke_refresh_token(session, refresh_token)
+    """Revoke one refresh token and stop pushes to the device. The access token runs out
+    on its own.
+
+    The device token stayed on the account, so after a sign-out the phone kept getting
+    the account's pushes, and on a shared phone the next person read them (B23).
+    """
+    user_id = await revoke_refresh_token(session, refresh_token)
+    if user_id is not None:
+        await UserRepository(session).clear_push_token(user_id)
     await session.commit()
 
 

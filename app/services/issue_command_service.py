@@ -52,6 +52,7 @@ SOS_RADIUS_KM = 0.5
 NEARBY_DUPLICATE_WINDOW = timedelta(hours=48)
 SAME_WARD_DUPLICATE_WINDOW = timedelta(hours=24)
 FAST_RESOLUTION_WINDOW = timedelta(hours=24)
+SUBSCRIBER_PUSH_BODY_LENGTH = 120
 SHORT_ID_LENGTH = 8
 REOPENED_NOTE_PREFIX = "[REOPENED] "
 
@@ -278,8 +279,32 @@ async def report_issue(
         await _auto_assign_new_issue(session, issue_id, reporter)
     if request.is_sos:
         await _broadcast_sos(session, issue)
+    if not issue.is_duplicate:
+        await _tell_ward_subscribers(session, issue_id)
     await award_reward(session, "report", reporter.id, "report_issue", issue_id)
     return await respond_with_issue(session, issue_id, reporter)
+
+
+async def _tell_ward_subscribers(session: AsyncSession, issue_id: uuid.UUID) -> None:
+    """Push to the citizens who follow the issue's ward.
+
+    ``notify_ward_subscribers`` was never called, so subscribing to a ward told
+    nobody about anything.
+    """
+    from app.services.notification_service import notify_ward_subscribers
+
+    def push(sync_session: Session) -> None:
+        issue = sync_session.get(Issue, issue_id)
+        if issue is None:
+            return
+        notify_ward_subscribers(
+            sync_session,
+            issue,
+            title=f"New {issue.issue_type} issue in {issue.ward or 'a ward you follow'}",
+            body=(issue.description or "")[:SUBSCRIBER_PUSH_BODY_LENGTH],
+        )
+
+    await _run_side_effect(session, "ward subscriber push", push)
 
 
 async def _auto_assign_new_issue(

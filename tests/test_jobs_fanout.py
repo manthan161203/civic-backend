@@ -17,8 +17,8 @@ from app.core.time import now_utc
 from app.jobs import announcement_push_job
 from app.jobs.announcement_push_job import run_announcement_push_pass
 from app.jobs.escalation_job import run_escalation_pass
-from app.models.announcement import Announcement
-from app.models.notification import Notification
+from app.models.announcement_model import Announcement
+from app.models.notification_model import Notification
 from tests.conftest import make_user
 
 

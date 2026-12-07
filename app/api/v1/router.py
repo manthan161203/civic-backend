@@ -14,6 +14,7 @@ from app.api.v1.routes.admin import survey_routes as admin_survey_routes
 from app.api.v1.routes.admin import worker_complaint_routes as admin_worker_complaint_routes
 from app.api.v1.routes import (
     ai_routes,
+    announcement_routes,
     auth_routes,
     chat_routes,
     custom_issue_type_routes,
@@ -22,9 +23,11 @@ from app.api.v1.routes import (
     issue_feedback_routes,
     issue_routes,
     location_routes,
+    notification_routes,
     profile_routes,
     reward_routes,
     survey_routes,
+    ward_subscription_routes,
     worker_complaint_routes,
     worker_routes,
     worker_task_routes,
@@ -64,6 +67,9 @@ api_v1_router.include_router(worker_task_routes.router)
 api_v1_router.include_router(worker_routes.router)
 api_v1_router.include_router(worker_complaint_routes.router)
 api_v1_router.include_router(reward_routes.router)
+api_v1_router.include_router(notification_routes.router)
+api_v1_router.include_router(ward_subscription_routes.router)
+api_v1_router.include_router(announcement_routes.router)
 api_v1_router.include_router(admin_dispute_routes.router)
 api_v1_router.include_router(admin_survey_routes.router)
 api_v1_router.include_router(admin_custom_issue_type_routes.router)

@@ -47,8 +47,8 @@ def test_announcement_creation_does_not_notify_inline(client, super_admin, db):
     It used to be one INSERT + one COMMIT + one blocking FCM call per recipient
     inside the POST handler.
     """
-    from app.models.announcement import Announcement
-    from app.models.notification import Notification
+    from app.models.announcement_model import Announcement
+    from app.models.notification_model import Notification
 
     for _ in range(5):
         make_user(db, "citizen")
@@ -70,8 +70,8 @@ def test_announcement_creation_does_not_notify_inline(client, super_admin, db):
 
 def test_jobs_pass_delivers_queued_announcements(db, super_admin):
     from app.jobs.announcement_push_job import run_announcement_push_pass
-    from app.models.announcement import Announcement
-    from app.models.notification import Notification
+    from app.models.announcement_model import Announcement
+    from app.models.notification_model import Notification
 
     citizens = [make_user(db, "citizen") for _ in range(3)]
     ann = Announcement(
@@ -96,7 +96,7 @@ def test_jobs_pass_delivers_queued_announcements(db, super_admin):
 
 def test_dispatched_announcement_is_not_resent(db, super_admin):
     from app.jobs.announcement_push_job import run_announcement_push_pass
-    from app.models.announcement import Announcement
+    from app.models.announcement_model import Announcement
 
     make_user(db, "citizen")
     ann = Announcement(

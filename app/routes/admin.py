@@ -58,7 +58,7 @@ from app.core.security import hash_password
 from app.services import insight_ai_service, leaderboard_service
 from app.services.email_service import send_worker_invitation
 from app.database import get_db
-from app.models.announcement import Announcement
+from app.models.announcement_model import Announcement
 from app.models.geofence import Geofence
 from app.models.geofence_alert import GeofenceAlert
 from app.models.issue_model import Issue

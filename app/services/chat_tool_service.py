@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.constants.enums import ADMIN_ROLES, IssueStatus, UserRole
 from app.core.deps import user_scope_filter
 from app.core.time import local_tz, now_utc
-from app.models.announcement import Announcement
+from app.models.announcement_model import Announcement
 from app.models.issue_model import Issue
 from app.models.reward_model import RewardTransaction, UserBadge
 from app.models.user_model import User
