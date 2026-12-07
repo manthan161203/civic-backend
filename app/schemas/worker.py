@@ -55,38 +55,3 @@ class TaskAcceptReject(BaseModel):
         if v not in ("accept", "reject"):
             raise ValueError("action must be 'accept' or 'reject'")
         return v
-
-
-class ResolveIssue(BaseModel):
-    """Request body for ``POST /workers/tasks/{id}/resolve``.
-
-    Note: The after-photo is uploaded as multipart form data, not JSON.
-    ``resolution_notes`` is sent as a form field alongside the photo.
-
-    Attributes:
-        resolution_notes: Optional notes about how the issue was resolved.
-    """
-
-    resolution_notes: Optional[str] = Field(
-        None, description="Notes about how the issue was resolved"
-    )
-
-
-class WorkerStats(BaseModel):
-    """Response model for ``GET /workers/stats``.
-
-    Shows today's task statistics for the current worker.
-
-    Attributes:
-        tasks_assigned_today:  Number of tasks assigned to the worker today.
-        tasks_completed_today: Number of tasks the worker resolved today.
-        tasks_pending:         Number of tasks currently assigned/in_progress.
-        avg_rating:            Worker's average citizen rating (null if no ratings yet).
-    """
-
-    tasks_assigned_today: int
-    tasks_completed_today: int
-    tasks_pending: int
-    avg_rating: Optional[float] = Field(
-        None, description="Average citizen rating (1-5), null if unrated"
-    )

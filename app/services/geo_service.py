@@ -55,6 +55,10 @@ WORKLOAD_PENALTY_KM = 1.0
 # unless they are the only option.
 MAX_ACTIVE_TASKS = 10
 
+# How many workers auto-assignment locks and re-counts before it settles for an
+# overloaded one; each attempt skips a worker who filled up while it was ranking.
+MAX_ASSIGNMENT_ATTEMPTS = 3
+
 
 def _active_task_count(worker_id, db: Session) -> int:
     """Return the number of non-terminal tasks currently assigned to a worker."""
@@ -216,13 +220,10 @@ def auto_assign(issue, db: Session) -> bool:
         True if a worker was found and assigned, False otherwise.
     """
     # Stay inside the issue's district and skip anyone who already turned it down.
-    worker = find_nearest_worker(
-        issue.latitude,
-        issue.longitude,
-        issue.ward,
+    worker = _choose_and_lock_worker(
+        issue,
         db,
-        exclude_worker_ids=rejected_worker_ids(issue),
-        department=getattr(issue, "department", None),
+        excluded_ids=rejected_worker_ids(issue),
         district_id=find_issue_district_id(issue, db),
     )
     if not worker:
@@ -279,6 +280,48 @@ def auto_assign(issue, db: Session) -> bool:
 
 
 # ── Private helpers ───────────────────────────────────────────────────────────
+
+
+def _lock_worker(worker_id: uuid.UUID, db: Session) -> None:
+    """Hold the worker's row until the assigning transaction ends."""
+    from app.models.user_model import User
+
+    db.execute(select(User.id).where(User.id == worker_id).with_for_update())
+
+
+def _choose_and_lock_worker(
+    issue, db: Session, *, excluded_ids: List[uuid.UUID], district_id: Optional[uuid.UUID]
+):
+    """The best worker, locked, with a workload counted after the lock was taken.
+
+    The ranking counts each worker's tasks before anything is locked, so two issues
+    assigned at the same moment both saw a worker with room for one more task and both
+    went to them, past ``MAX_ACTIVE_TASKS``. The chosen worker's row is now locked, which
+    makes a parallel assignment of the same worker wait for this one, and the count is
+    taken again. A worker who filled up meanwhile is skipped for the next best; when only
+    overloaded workers remain, the first one is still used, as the ranking always allowed.
+    """
+    excluded = list(excluded_ids)
+    first_overloaded = None
+    for _ in range(MAX_ASSIGNMENT_ATTEMPTS):
+        worker = find_nearest_worker(
+            issue.latitude,
+            issue.longitude,
+            issue.ward,
+            db,
+            exclude_worker_ids=excluded,
+            department=getattr(issue, "department", None),
+            district_id=district_id,
+        )
+        if worker is None:
+            break
+        _lock_worker(worker.id, db)
+        if _active_task_count(worker.id, db) < MAX_ACTIVE_TASKS:
+            return worker
+        if first_overloaded is None:
+            first_overloaded = worker
+        excluded.append(worker.id)
+    return first_overloaded
 
 
 def _composite_score(distance_km: float, active_tasks: int) -> float:

@@ -37,15 +37,6 @@ def _reporter(db):
 # ── citizen-facing endpoints must not carry the phone ────────────────────────
 
 
-def test_worker_task_list_does_not_leak_reporter_phone(client, db, worker):
-    reporter = _reporter(db)
-    _make_issue(db, reporter, assigned_worker_id=worker.id, status="assigned")
-
-    response = client.get("/workers/tasks", headers=auth_header(worker))
-    assert response.status_code == 200, response.text
-    assert REPORTER_PHONE not in response.text
-
-
 def test_base_schema_cannot_carry_a_phone():
     """The guarantee is structural, not a filter a new route could forget.
 

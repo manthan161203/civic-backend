@@ -30,7 +30,8 @@ from app.utils.geo_math import BoundingBox, bounding_box, haversine_meters
 DUPLICATE_RADIUS_METERS = 50
 
 
-def _select_issues() -> Select[Any]:
+def select_issues_with_people() -> Select[Any]:
+    """Issues with the reporter and assigned worker loaded, as ``IssueResponse`` needs."""
     return select(Issue).options(selectinload(Issue.reporter), selectinload(Issue.assigned_worker))
 
 
@@ -39,12 +40,12 @@ class IssueRepository(BaseRepository[Issue]):
 
     def select_listable(self, user: User) -> Select[Any]:
         """The issues ``user`` may list, with relationships loaded; callers add filters and order."""
-        return restrict_to_listable_issues(_select_issues(), user)
+        return restrict_to_listable_issues(select_issues_with_people(), user)
 
     def select_following(self, user_id: uuid.UUID) -> Select[Any]:
         """Issues the user upvoted, other than their own (those are under "My issues")."""
         upvoted_issue_ids = select(IssueVote.issue_id).where(IssueVote.user_id == user_id)
-        return _select_issues().where(
+        return select_issues_with_people().where(
             Issue.id.in_(upvoted_issue_ids),
             Issue.is_deleted.is_(False),
             Issue.reporter_id != user_id,
@@ -53,13 +54,15 @@ class IssueRepository(BaseRepository[Issue]):
     async def find_with_people(self, issue_id: uuid.UUID) -> Optional[Issue]:
         """The issue with reporter and worker freshly loaded, whatever the session already holds."""
         return await self.session.scalar(
-            _select_issues().where(Issue.id == issue_id).execution_options(populate_existing=True)
+            select_issues_with_people()
+            .where(Issue.id == issue_id)
+            .execution_options(populate_existing=True)
         )
 
     async def find_live(self, issue_id: uuid.UUID) -> Optional[Issue]:
         """The issue unless it is deleted, with no visibility rule applied (writes check their own)."""
         return await self.session.scalar(
-            _select_issues().where(Issue.id == issue_id, Issue.is_deleted.is_(False))
+            select_issues_with_people().where(Issue.id == issue_id, Issue.is_deleted.is_(False))
         )
 
     async def find_live_for_update(self, issue_id: uuid.UUID) -> Optional[Issue]:
@@ -70,7 +73,7 @@ class IssueRepository(BaseRepository[Issue]):
         request now waits for the first and sees what it saved.
         """
         return await self.session.scalar(
-            _select_issues()
+            select_issues_with_people()
             .where(Issue.id == issue_id, Issue.is_deleted.is_(False))
             .with_for_update(of=Issue)
             .execution_options(populate_existing=True)
@@ -139,7 +142,9 @@ class IssueRepository(BaseRepository[Issue]):
         return await self.session.scalar(statement.limit(1))
 
     async def find_readable(self, issue_id: uuid.UUID, user: User) -> Optional[Issue]:
-        statement = restrict_to_readable_issues(_select_issues().where(Issue.id == issue_id), user)
+        statement = restrict_to_readable_issues(
+            select_issues_with_people().where(Issue.id == issue_id), user
+        )
         return await self.session.scalar(statement)
 
     async def list_unfinished_in_box(
@@ -159,7 +164,7 @@ class IssueRepository(BaseRepository[Issue]):
             (Issue.longitude - near_longitude) * longitude_scale, 2
         )
         statement = (
-            _select_issues()
+            select_issues_with_people()
             .where(
                 Issue.status != IssueStatus.CLOSED,
                 Issue.is_deleted.is_(False),
