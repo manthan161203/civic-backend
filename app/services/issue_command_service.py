@@ -280,16 +280,41 @@ async def report_issue(
     session.add(issue)
     await session.commit()
     issue_id = issue.id
-    logger.info("Issue %s reported (duplicate of %s)", issue_id, issue.parent_issue_id)
+    is_duplicate = issue.is_duplicate
+    if not is_duplicate:
+        from app.services.semantic_duplicate_service import find_duplicate_by_meaning
 
-    if not issue.is_duplicate:
+        parent_id = await find_duplicate_by_meaning(
+            session,
+            issue_id,
+            request.description,
+            request.latitude,
+            request.longitude,
+            reported_at=reported_at or now,
+            user_id=reporter.id,
+        )
+        if parent_id is not None:
+            await _mark_duplicate(session, issue_id, parent_id)
+            is_duplicate = True
+    logger.info("Issue %s reported (duplicate: %s)", issue_id, is_duplicate)
+
+    if not is_duplicate:
         await _auto_assign_new_issue(session, issue_id, reporter)
     if request.is_sos:
         await _broadcast_sos(session, issue)
-    if not issue.is_duplicate:
+    if not is_duplicate:
         await _tell_ward_subscribers(session, issue_id)
     await award_reward(session, "report", reporter.id, "report_issue", issue_id)
     return await respond_with_issue(session, issue_id, reporter)
+
+
+async def _mark_duplicate(session: AsyncSession, issue_id: uuid.UUID, parent_id: uuid.UUID) -> None:
+    issue = await lock_live_issue(session, issue_id)
+    if issue is None:
+        return
+    issue.is_duplicate = True
+    issue.parent_issue_id = parent_id
+    await session.commit()
 
 
 async def _tell_ward_subscribers(session: AsyncSession, issue_id: uuid.UUID) -> None:

@@ -16,6 +16,7 @@ Without ``GEMINI_API_KEY`` every call returns None; callers treat that as "AI un
 
 import time
 import uuid
+from types import SimpleNamespace
 from typing import Any, Optional, TypeVar
 
 from google import genai
@@ -23,6 +24,7 @@ from google.genai import types
 from pydantic import BaseModel, ValidationError
 
 from app.constants.ai import (
+    CHARACTERS_PER_TOKEN_ESTIMATE,
     GEMINI_RETRY_ATTEMPTS,
     GEMINI_RETRY_INITIAL_DELAY_SECONDS,
     GEMINI_RETRY_MAX_DELAY_SECONDS,
@@ -190,3 +192,44 @@ async def generate_structured(
         return None
     finally:
         await _record_call(feature, model, user_id, response, started, outcome)
+
+
+async def embed(
+    feature: AiFeature,
+    model: str,
+    text: str,
+    *,
+    user_id: Optional[uuid.UUID] = None,
+) -> Optional[list[float]]:
+    """The embedding of ``text``; None when AI is unavailable or the call fails.
+
+    Embedding answers carry no token counts, so the ledger is given an estimate of about
+    four characters a token: the budget must not see them as free.
+    """
+    client = await _available_client(feature)
+    if client is None:
+        return None
+
+    started = time.monotonic()
+    outcome = "ok"
+    usage = SimpleNamespace(
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=max(1, len(text) // CHARACTERS_PER_TOKEN_ESTIMATE),
+            candidates_token_count=0,
+            thoughts_token_count=0,
+        )
+    )
+    try:
+        response = await client.aio.models.embed_content(model=model, contents=text)
+        embeddings = response.embeddings or []
+        values = [float(value) for value in (embeddings[0].values or [])] if embeddings else []
+        if not values:
+            outcome = "invalid"
+            return None
+        return values
+    except Exception as error:  # The SDK raises its own and httpx errors.
+        outcome = "error"
+        logger.warning("Gemini call for %s failed: %s", feature, type(error).__name__)
+        return None
+    finally:
+        await _record_call(feature, model, user_id, usage, started, outcome)
