@@ -274,6 +274,15 @@ class RefreshTokenRequest(BaseModel):
     refresh_token: str = Field(..., description="Refresh token to exchange or revoke")
 
 
+class SessionTokenRequest(BaseModel):
+    """Body of ``/api/v1/auth/refresh`` and ``/logout``; a console signed in with cookies sends
+    no token (the refresh cookie and the CSRF header are used instead)."""
+
+    refresh_token: Optional[str] = Field(
+        default=None, description="Refresh token; leave out when signed in with cookies"
+    )
+
+
 class UpdateProfileRequest(BaseModel):
     """Request body for ``PUT /auth/profile``.
 
