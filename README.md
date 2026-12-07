@@ -134,6 +134,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `AI_MODERATION_ENABLED` | The jobs process reads new comments and issue descriptions; abuse and spam become AI flags in the admins' moderation queue (default true; nothing is hidden) |
 | `AI_TRANSLATION_ENABLED` | Workers and admins can read an issue's description and comments translated (`/api/v1/ai/issues/{issue_id}/translation`; default true; originals unchanged) |
 | `AI_SEMANTIC_DUPLICATES_ENABLED` | A report meaning the same as one within 50 m and 48 h, of any type, is marked its duplicate (`GEMINI_EMBEDDING_MODEL`; default true) |
+| `AI_WORKER_SUGGESTION_EXPLANATION_ENABLED` | A written explanation of the worker suggestions when an admin asks (`?explain=true`; default true; the ranking itself is always in code) |
 | `AI_SLA_RISK_ENABLED` | The written explanation of the SLA-risk list (`/api/v1/admin/insights/sla-risks`; default true; the list stays when false) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |

@@ -392,7 +392,7 @@ setup; the AI features; then P5 and P6.
         workers sync task and location actions (anyone could set a location), a deleted task
         cannot be accepted, an older location fix does not overwrite a newer one, and a
         client_id over 128 characters is a 422. **P4 domain moves are complete.**
-- [ ] AI features, one PR each, each behind its own setting:
+- [x] AI features, one PR each, each behind its own setting:
   - [x] report assist (`report_assist_service`, `POST /api/v1/ai/report-assist`,
         `AI_REPORT_ASSIST_ENABLED`, 20 per user per day): photo, voice or text (en, hi, gu)
         becomes a suggested category, severity and description (its first line sums it up:
@@ -417,8 +417,11 @@ setup; the AI features; then P5 and P6.
         (`issues.description_embedding REAL[]`) and compared in Python with the embedded originals
         of any type within 50 m and 48 h; at cosine 0.88 or more it is marked a duplicate as the
         type rule does; no backfill (the owner's choice)
-  - [ ] a written explanation of the worker suggestions (moved here from admin 2, which ranks and
-        gives the reasons in code), behind its own setting
+  - [x] a written explanation of the worker suggestions (`?explain=true` on
+        `/api/v1/admin/issues/{issue_id}/worker-suggestions`,
+        `insight_ai_service.explain_worker_suggestions`,
+        `AI_WORKER_SUGGESTION_EXPLANATION_ENABLED`): the ranking stays in code; the model only
+        writes it up, with workers named #1, #2, never by name
 
 ## P5. Hardening
 
