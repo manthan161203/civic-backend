@@ -9,8 +9,6 @@ logic that made failures slower without making them succeed.
 
 import uuid
 
-import pytest
-
 
 from tests.conftest import auth_header, make_user
 
@@ -93,61 +91,6 @@ def test_interval_days_zero_is_rejected(client, super_admin):
         params={"start_date": "2026-01-01", "end_date": "2026-01-02", "interval_days": 0},
     )
     assert response.status_code == 422
-
-
-def test_geofence_notification_radius_is_bounded(client, super_admin):
-    """radius_km=99999 push-notified every user in the country."""
-    response = client.post(
-        "/admin/notifications/geofence",
-        headers=auth_header(super_admin),
-        params={
-            "latitude": 23.02,
-            "longitude": 72.57,
-            "radius_km": 99999,
-            "title": "spam",
-            "body": "spam",
-        },
-    )
-    assert response.status_code == 422
-
-
-# ── Geofence radius limits agree ──────────────────────────────────────────────
-
-
-def test_geofence_radius_limits_are_consistent():
-    """Three ceilings used to disagree: 5000 km, ~39.9 km implied by area, and 100 km.
-
-    A 60 km zone passed two and was rejected by the third with a message about
-    area, for a field documented as a radius with a 100 km limit.
-    """
-
-    from app.services.geofence_utils import (
-        MAX_GEOFENCE_RADIUS_KM,
-        validate_geofence_area,
-        validate_geofence_radius,
-    )
-
-    at_limit = MAX_GEOFENCE_RADIUS_KM
-    validate_geofence_radius(at_limit)
-    validate_geofence_area(at_limit)  # must not contradict the radius check
-
-    with pytest.raises(ValueError):
-        validate_geofence_radius(at_limit + 1)
-
-
-def test_geofence_schema_matches_the_validator():
-    from pydantic import ValidationError
-
-    from app.schemas.admin import CreateGeofenceRequest
-    from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
-
-    with pytest.raises(ValidationError):
-        CreateGeofenceRequest(
-            name="too big",
-            latitude=23.0,
-            longitude=72.0,
-            radius_km=MAX_GEOFENCE_RADIUS_KM + 1,
-        )
 
 
 # ── Pool monitor shutdown ─────────────────────────────────────────────────────

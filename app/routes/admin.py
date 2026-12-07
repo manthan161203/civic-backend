@@ -26,15 +26,11 @@ from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import func
 
 from app.core.time import now_utc
-from app.services.geofence_utils import (
-    check_geofences_intersect,
-    point_in_geofence,
-    validate_geofence_radius,
-    validate_geofence_area,
-)
+from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -43,9 +39,7 @@ from app.core.database import get_async_session
 from app.core.deps import (
     apply_admin_scope,
     require_any_admin,
-    require_role,
     require_role_async,
-    user_scope_filter,
 )
 from app.core.logger import get_logger
 from app.services import (
@@ -54,6 +48,7 @@ from app.services import (
     admin_message_service,
     admin_override_service,
     admin_citizen_service,
+    admin_geofence_service,
     admin_insight_service,
     admin_issue_service,
     admin_worker_service,
@@ -63,6 +58,15 @@ from app.repositories.admin_worker_repository import WorkerFilters
 from app.schemas.admin_announcement_schemas import (
     AnnouncementCreateRequest,
     AnnouncementUpdateRequest,
+)
+from app.schemas.api_response_schemas import PageResponse
+from app.schemas.geofence_schemas import (
+    ALERT_BODY_MAX_LENGTH,
+    ALERT_TITLE_MAX_LENGTH,
+    GeofenceAlertCreateRequest,
+    GeofenceCreateRequest,
+    GeofenceResponse,
+    GeofenceUpdateRequest,
 )
 from app.schemas.admin_message_schemas import AdminMessageResponse, AdminMessageSendRequest
 from app.schemas.admin_override_schemas import OverrideGrantRequest
@@ -81,20 +85,10 @@ from app.repositories.admin_issue_repository import AdminIssueFilters
 from app.schemas.admin_issue_schemas import AdminScopeResponse, BlockResponseRequest
 from app.core.pagination import PageParams
 from app.database import get_db
-from app.models.geofence import Geofence
-from app.models.geofence_alert import GeofenceAlert
 from app.models.issue_model import Issue
 from app.models.issue_flag_model import IssueFlag
-from app.models.location_model import Taluka, Ward
 from app.models.user_model import User
-from app.core.config import settings
-from app.schemas.admin import (
-    AssignWorker,
-    CreateGeofenceRequest,
-    GeofenceListResponse,
-    GeofenceResponse,
-    UpdateGeofenceRequest,
-)
+from app.schemas.admin import AssignWorker
 from app.schemas.auth_schemas import UserResponse
 
 # Admins get the variants carrying the reporter's phone number. Every other
@@ -107,8 +101,7 @@ from app.services.utils import (
     validate_issue_status_filter,
 )
 from app.services.issue_access_service import get_readable_issue_or_404
-from app.core.exceptions import ValidationError
-from app.utils.geo_math import bounding_box, haversine_km
+from app.core.exceptions import InvalidRequestError, ValidationError
 
 logger = get_logger("admin")
 
@@ -1669,560 +1662,106 @@ def get_squad(
         raise HTTPException(status_code=500, detail="Failed to fetch squad.")
 
 
-# ── Geofences ─────────────────────────────────────────────────────────────────
+# ── Geofences (legacy adapters: use /api/v1/admin/geofences) ──────────────────
+
+LEGACY_GEOFENCE_HISTORY_NOTE = "migration b0c1d2e3f4 — earlier broadcasts were not recorded"
 
 
-def _jurisdiction_chain(
-    db: Session,
-    ward_id: Optional[uuid.UUID],
-    taluka_id: Optional[uuid.UUID],
-    district_id: Optional[uuid.UUID],
-    *,
-    strict: bool,
+@router.get(
+    "/geofences",
+    response_model=PageResponse[GeofenceResponse],
+    summary="Legacy: use GET /api/v1/admin/geofences",
+)
+async def list_geofences(
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=200),
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> PageResponse[GeofenceResponse]:
+    return await admin_geofence_service.list_geofences(
+        session, current_user, PageParams(page=page, size=size)
+    )
+
+
+@router.post(
+    "/geofences",
+    response_model=GeofenceResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use POST /api/v1/admin/geofences",
+)
+async def create_geofence(
+    body: GeofenceCreateRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> GeofenceResponse:
+    return await admin_geofence_service.create_geofence(session, current_user, body)
+
+
+@router.patch(
+    "/geofences/{geofence_id}",
+    response_model=GeofenceResponse,
+    summary="Legacy: use PATCH /api/v1/admin/geofences/{geofence_id}",
+)
+async def update_geofence(
+    geofence_id: uuid.UUID,
+    body: GeofenceUpdateRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> GeofenceResponse:
+    return await admin_geofence_service.update_geofence(session, current_user, geofence_id, body)
+
+
+@router.get(
+    "/geofences/{geofence_id}/workers",
+    response_model=dict,
+    summary="Legacy: use GET /api/v1/admin/geofences/{geofence_id}/workers",
+)
+async def geofence_workers(
+    geofence_id: uuid.UUID,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
 ) -> dict:
-    """Expand the most specific id given into a full ward/taluka/district chain.
-
-    ``apply_admin_scope`` filters on whichever single column matches the
-    caller's tier, so a zone stored with only ``ward_id`` would be invisible to
-    that ward's own taluka_admin. Every level therefore has to be present.
-
-    The chain is read from the ``Ward``/``Taluka`` rows rather than copied from
-    whoever supplied it. The denormalised columns on ``User`` are not reliably
-    complete — a ward_admin can have ``ward_id`` set and ``taluka_id`` NULL —
-    and trusting them produced exactly the under-populated row described above.
-
-    Args:
-        strict: raise 400 on an id that resolves to nothing. Used for
-            caller-supplied ids; a stale id on an admin's own record should
-            narrow their reach, not fail their request.
-    """
-
-    def _missing(what: str):
-        if strict:
-            raise HTTPException(status_code=400, detail=f"{what} does not exist")
-        return None
-
-    if ward_id:
-        ward = db.query(Ward).filter(Ward.id == ward_id).first()
-        if not ward:
-            _missing("ward_id")
-        else:
-            taluka = db.query(Taluka).filter(Taluka.id == ward.taluka_id).first()
-            return {
-                "ward_id": ward.id,
-                "taluka_id": ward.taluka_id,
-                "district_id": taluka.district_id if taluka else None,
-            }
-
-    if taluka_id:
-        taluka = db.query(Taluka).filter(Taluka.id == taluka_id).first()
-        if not taluka:
-            _missing("taluka_id")
-        else:
-            return {
-                "ward_id": None,
-                "taluka_id": taluka.id,
-                "district_id": taluka.district_id,
-            }
-
-    return {"ward_id": None, "taluka_id": None, "district_id": district_id}
-
-
-def _resolve_geofence_scope(current_user: User, body, db: Session) -> dict:
-    """Decide which jurisdiction a new geofence belongs to.
-
-    A **scoped admin** always gets their own scope, regardless of what the
-    request body asked for. Honouring a caller-supplied jurisdiction here would
-    be the same self-widening hole that ``PUT /auth/profile`` had: an admin able
-    to nominate a scope can create — and therefore manage — a zone anywhere.
-
-    A **super-admin** may target a jurisdiction explicitly. Supplying nothing
-    yields all-NULL: a state-level zone.
-
-    Returns:
-        A dict of ``ward_id``/``taluka_id``/``district_id`` ready to splat onto
-        the model.
-
-    Raises:
-        400: A super-admin named a ward or taluka that does not exist.
-    """
-    if current_user.role != "admin":
-        # A scoped admin with no scope at all is already refused upstream by
-        # get_admin_scope_filter's DENY_ALL, so this cannot quietly produce a
-        # state-level zone.
-        return _jurisdiction_chain(
-            db,
-            current_user.ward_id,
-            current_user.taluka_id,
-            current_user.district_id,
-            strict=False,
-        )
-
-    return _jurisdiction_chain(db, body.ward_id, body.taluka_id, body.district_id, strict=True)
-
-
-def _geofence_out(gf: Geofence, created_by_name: Optional[str] = None) -> GeofenceResponse:
-    """One serializer, so the four endpoints cannot drift apart."""
-    return GeofenceResponse(
-        id=gf.id,
-        name=gf.name,
-        latitude=gf.latitude,
-        longitude=gf.longitude,
-        radius_km=gf.radius_km,
-        created_by_name=(
-            created_by_name
-            if created_by_name is not None
-            else (gf.created_by.name if gf.created_by else None)
-        ),
-        created_at=gf.created_at,
-        ward_id=gf.ward_id,
-        taluka_id=gf.taluka_id,
-        district_id=gf.district_id,
+    """The old shape: each worker's flag is ``stale``."""
+    workers = await admin_geofence_service.list_workers_in_geofence(
+        session, current_user, geofence_id
     )
+    body = workers.model_dump(mode="json")
+    for worker in body["workers"]:
+        worker["stale"] = worker.pop("is_stale")
+    return body
 
 
-def _geofence_in_scope(geofence_id: uuid.UUID, current_user: User, db: Session) -> Geofence:
-    """Fetch a geofence the caller is allowed to act on, or 404.
-
-    404 rather than 403 on purpose: a zone outside your jurisdiction should not
-    be distinguishable from one that does not exist, or the endpoint becomes a
-    way to enumerate other districts' zones.
-    """
-    geofence = (
-        apply_admin_scope(db.query(Geofence), current_user, Geofence)
-        .filter(Geofence.id == geofence_id)
-        .first()
-    )
-    if not geofence:
-        raise HTTPException(
-            status_code=404, detail="Geofence not found or outside your jurisdiction"
-        )
-    return geofence
-
-
-@router.get("/geofences", response_model=GeofenceListResponse)
-def list_geofences(
-    page: int = Query(1, ge=1),
-    size: int = Query(20, ge=1, le=200),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """List geofences in the admin's jurisdiction, paginated.
-
-    - super-admin:    every zone, including state-level ones
-    - district_admin: zones in their district
-    - taluka_admin:   zones in their taluka
-    - ward_admin:     zones in their ward
-
-    Zones with no jurisdiction (all three ids NULL) are state-level and appear
-    only for a super-admin. Every geofence created before ``a9b0c1d2e3`` is in
-    that category — there was no boundary geometry to derive a jurisdiction
-    from, so they were left for a super-admin to assign rather than guessed at.
-
-    **Roles**: any admin.
-
-    Args:
-        page: Page number (1-indexed), default 1
-        size: Items per page (1-200), default 20
-
-    Returns:
-        GeofenceListResponse with items, total, page, size
-    """
-    try:
-        query = apply_admin_scope(db.query(Geofence), current_user, Geofence)
-
-        total = query.count()
-
-        geofences = (
-            query.order_by(Geofence.created_at.desc(), Geofence.id.desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
-
-        return GeofenceListResponse(
-            items=[_geofence_out(gf) for gf in geofences],
-            total=total,
-            page=page,
-            size=size,
-        )
-    except Exception as e:
-        logger.error(f"Error listing geofences: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch geofences.")
-
-
-@router.post("/geofences", response_model=GeofenceResponse, status_code=status.HTTP_201_CREATED)
-def create_geofence(
-    body: CreateGeofenceRequest,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Create a new geofence zone.
-
-    The zone is stamped with the caller's own jurisdiction. A scoped admin
-    cannot choose one — supplying ``ward_id``/``taluka_id``/``district_id`` is
-    honoured only for a super-admin, because an admin able to nominate a scope
-    could create, and thereafter manage, a zone anywhere in the state.
-
-    **Roles**: any admin.
-
-    Args:
-        body: CreateGeofenceRequest with name, latitude, longitude, radius_km,
-              and optionally a jurisdiction (super-admin only).
-
-    Returns:
-        Created GeofenceResponse
-    """
-    try:
-        # Validate input
-        if not body.name or not body.name.strip():
-            raise HTTPException(status_code=400, detail="Zone name is required")
-
-        if body.latitude < -90 or body.latitude > 90:
-            raise HTTPException(status_code=400, detail="Latitude must be between -90 and 90")
-
-        if body.longitude < -180 or body.longitude > 180:
-            raise HTTPException(status_code=400, detail="Longitude must be between -180 and 180")
-
-        if body.radius_km <= 0:
-            raise HTTPException(status_code=400, detail="Radius must be greater than 0")
-
-        # FIX: HIGH PRIORITY BUG #12 - Geofence validation incomplete
-        # Validate geofence radius is within reasonable bounds
-        try:
-            validate_geofence_radius(body.radius_km)
-            validate_geofence_area(body.radius_km)
-        except ValueError as e:
-            # ValueError from the geofence validators — those messages are
-            # written for operators and are safe, but bound the length.
-            raise HTTPException(status_code=400, detail=str(e)[:200])
-
-        # Where this zone belongs. Resolved before the overlap check so the
-        # comparison is against zones the caller can actually see.
-        scope = _resolve_geofence_scope(current_user, body, db)
-
-        # MEDIUM PRIORITY BUG FIX #4: Check for overlapping geofences
-        #
-        # Scoped to the caller's jurisdiction. Unscoped, this both loaded every
-        # zone in the state on each create and named the colliding ones in the
-        # 409 — so a ward_admin learned the names of zones in districts they
-        # cannot otherwise see. The trade-off is that overlaps across a
-        # jurisdiction boundary are no longer reported, which is the right way
-        # round: a neighbouring district's zone is not this admin's to move.
-        existing_geofences = apply_admin_scope(db.query(Geofence), current_user, Geofence).all()
-        overlapping = []
-        for existing in existing_geofences:
-            if check_geofences_intersect(
-                body.latitude,
-                body.longitude,
-                body.radius_km,
-                existing.latitude,
-                existing.longitude,
-                existing.radius_km,
-            ):
-                overlapping.append(existing.name)
-
-        if overlapping:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Geofence overlaps with existing zones: {', '.join(overlapping)}. "
-                f"Please adjust the location or radius to avoid overlap with: {', '.join(overlapping[:3])}"
-                + (" and more" if len(overlapping) > 3 else ""),
-            )
-
-        # Create geofence
-        geofence = Geofence(
-            id=uuid.uuid4(),
-            name=body.name.strip(),
-            latitude=body.latitude,
-            longitude=body.longitude,
-            radius_km=body.radius_km,
-            created_by_id=current_user.id,
-            **scope,
-        )
-
-        db.add(geofence)
-        db.commit()
-        db.refresh(geofence)
-
-        logger.info(
-            f"Admin {current_user.id} created geofence {geofence.id}: {geofence.name} "
-            f"ward={scope['ward_id']} taluka={scope['taluka_id']} district={scope['district_id']}"
-        )
-
-        return _geofence_out(geofence, created_by_name=current_user.name)
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error creating geofence: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to create geofence.")
-
-
-@router.patch("/geofences/{geofence_id}", response_model=GeofenceResponse)
-def update_geofence(
-    geofence_id: uuid.UUID,
-    body: UpdateGeofenceRequest,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Update a geofence zone (all fields optional).
-
-    Restricted to zones inside the caller's jurisdiction. Until this check
-    existed, any admin tier could edit any zone in the state.
-
-    A zone's jurisdiction is not editable here — moving a zone between wards is
-    a transfer of ownership, not a field update, and re-scoping it out from
-    under its current admin should be a deliberate super-admin act rather than a
-    side effect of nudging a radius.
-
-    **Roles**: any admin, within their own jurisdiction.
-
-    Args:
-        geofence_id: UUID of the geofence to update
-        body: UpdateGeofenceRequest with optional fields
-
-    Returns:
-        Updated GeofenceResponse
-    """
-    try:
-        geofence = _geofence_in_scope(geofence_id, current_user, db)
-
-        # Update fields if provided
-        if body.name is not None:
-            if not body.name or not body.name.strip():
-                raise HTTPException(status_code=400, detail="Zone name cannot be empty")
-            geofence.name = body.name.strip()
-
-        if body.latitude is not None:
-            if body.latitude < -90 or body.latitude > 90:
-                raise HTTPException(status_code=400, detail="Latitude must be between -90 and 90")
-            geofence.latitude = body.latitude
-
-        if body.longitude is not None:
-            if body.longitude < -180 or body.longitude > 180:
-                raise HTTPException(
-                    status_code=400, detail="Longitude must be between -180 and 180"
-                )
-            geofence.longitude = body.longitude
-
-        if body.radius_km is not None:
-            if body.radius_km <= 0:
-                raise HTTPException(status_code=400, detail="Radius must be greater than 0")
-            geofence.radius_km = body.radius_km
-
-        db.commit()
-        db.refresh(geofence)
-
-        logger.info(f"Admin {current_user.id} updated geofence {geofence.id}")
-
-        return _geofence_out(geofence)
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error updating geofence {geofence_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to update geofence.")
-
-
-@router.get("/geofences/{geofence_id}/workers", response_model=dict)
-def geofence_workers(
-    geofence_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Which workers are currently inside this zone.
-
-    ``User.latitude``/``longitude`` is a **single mutable point**, not a track —
-    it is overwritten on each location update and there is no history table. So
-    this answers "where was each worker when they last reported", which is not
-    the same as "where are they now".
-
-    That distinction matters enough to be in the payload rather than only in
-    this docstring: ``location_updated_at`` and ``location_age_minutes`` are
-    returned per worker, and ``stale`` marks anyone whose fix predates the
-    threshold below. Without it, a worker whose phone died three hours ago in
-    the zone reads as present.
-
-    Workers are restricted to the caller's jurisdiction by the same
-    ``user_scope_filter`` used elsewhere, so this cannot be used to locate
-    another district's staff.
-
-    **Roles**: any admin, for zones within their own jurisdiction.
-    """
-    #: A fix older than this is reported but flagged. Half an hour is roughly
-    #: the point past which "last seen here" stops implying "is here".
-    STALE_AFTER_MINUTES = 30
-
-    geofence = _geofence_in_scope(geofence_id, current_user, db)
-
-    try:
-        # Bounding box first so the exact haversine check below runs over a
-        # small candidate set rather than every worker in the state.
-        box = bounding_box(geofence.latitude, geofence.longitude, geofence.radius_km)
-
-        query = db.query(User).filter(
-            User.role == "worker",
-            User.is_active == True,  # noqa: E712
-            User.latitude.isnot(None),
-            User.longitude.isnot(None),
-            User.latitude.between(box.min_latitude, box.max_latitude),
-            User.longitude.between(box.min_longitude, box.max_longitude),
-        )
-        scope_filters = user_scope_filter(current_user)
-        if scope_filters:
-            query = query.filter(*scope_filters)
-
-        now = now_utc()
-        workers = []
-        for worker in query.limit(500).all():
-            if not point_in_geofence(
-                worker.latitude,
-                worker.longitude,
-                geofence.latitude,
-                geofence.longitude,
-                geofence.radius_km,
-            ):
-                continue
-
-            age_minutes = None
-            if worker.location_updated_at:
-                age_minutes = round((now - worker.location_updated_at).total_seconds() / 60, 1)
-
-            workers.append(
-                {
-                    "id": str(worker.id),
-                    "name": worker.name,
-                    "is_online": bool(worker.is_online),
-                    "latitude": worker.latitude,
-                    "longitude": worker.longitude,
-                    "distance_km": round(
-                        haversine_km(
-                            worker.latitude,
-                            worker.longitude,
-                            geofence.latitude,
-                            geofence.longitude,
-                        ),
-                        2,
-                    ),
-                    "location_updated_at": (
-                        worker.location_updated_at.isoformat()
-                        if worker.location_updated_at
-                        else None
-                    ),
-                    "location_age_minutes": age_minutes,
-                    # No fix timestamp at all is treated as stale — an unknown age
-                    # is not evidence of freshness.
-                    "stale": age_minutes is None or age_minutes > STALE_AFTER_MINUTES,
-                }
-            )
-
-        workers.sort(key=lambda w: w["distance_km"])
-    except Exception as e:
-        logger.error(f"Error listing workers in geofence {geofence_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch workers in zone.")
-
-    return {
-        "geofence": {
-            "id": str(geofence.id),
-            "name": geofence.name,
-            "latitude": geofence.latitude,
-            "longitude": geofence.longitude,
-            "radius_km": geofence.radius_km,
-        },
-        "total": len(workers),
-        "fresh": sum(1 for w in workers if not w["stale"]),
-        "stale_after_minutes": STALE_AFTER_MINUTES,
-        "workers": workers,
-    }
-
-
-@router.get("/geofences/{geofence_id}/alerts", response_model=dict)
-def geofence_alerts(
+@router.get(
+    "/geofences/{geofence_id}/alerts",
+    response_model=dict,
+    summary="Legacy: use GET /api/v1/admin/geofences/{geofence_id}/alerts",
+)
+async def geofence_alerts(
     geofence_id: uuid.UUID,
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Broadcast history for a zone, newest first.
-
-    History starts at migration ``b0c1d2e3f4``. Before it, ``POST
-    /admin/notifications/geofence`` persisted nothing at all, so there is no
-    earlier data and none was invented — an empty list on an old zone means "not
-    recorded", not "never alerted".
-
-    **Roles**: any admin, for zones within their own jurisdiction.
-    """
-    geofence = _geofence_in_scope(geofence_id, current_user, db)
-
-    try:
-        query = db.query(GeofenceAlert).filter(GeofenceAlert.geofence_id == geofence.id)
-        total = query.count()
-        rows = (
-            query.order_by(GeofenceAlert.created_at.desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
-    except Exception as e:
-        logger.error(f"Error listing alerts for geofence {geofence_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch zone alerts.")
-
-    return {
-        "items": [
-            {
-                "id": str(row.id),
-                "title": row.title,
-                "body": row.body,
-                "latitude": row.latitude,
-                "longitude": row.longitude,
-                "radius_km": row.radius_km,
-                "recipients_notified": row.recipients_notified,
-                "recipients_failed": row.recipients_failed,
-                "sent_by_id": str(row.sent_by_id) if row.sent_by_id else None,
-                "sent_by_name": row.sent_by.name if row.sent_by else None,
-                "created_at": row.created_at.isoformat() if row.created_at else None,
-            }
-            for row in rows
-        ],
-        "total": total,
-        "page": page,
-        "size": size,
-        "history_since": "migration b0c1d2e3f4 — earlier broadcasts were not recorded",
-    }
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    alerts = await admin_geofence_service.list_alerts(
+        session, current_user, geofence_id, PageParams(page=page, size=size)
+    )
+    body = alerts.model_dump(mode="json")
+    body["history_since"] = LEGACY_GEOFENCE_HISTORY_NOTE
+    return body
 
 
-@router.delete("/geofences/{geofence_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_geofence(
+@router.delete(
+    "/geofences/{geofence_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Legacy: use DELETE /api/v1/admin/geofences/{geofence_id}",
+)
+async def delete_geofence(
     geofence_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Delete a geofence zone.
-
-    Restricted to zones inside the caller's jurisdiction. This is the endpoint
-    the missing check mattered most on: a single-ward admin could delete any
-    zone in the state, and the deletion is not recoverable.
-
-    **Roles**: any admin, within their own jurisdiction.
-
-    Args:
-        geofence_id: UUID of the geofence to delete
-    """
-    try:
-        geofence = _geofence_in_scope(geofence_id, current_user, db)
-
-        db.delete(geofence)
-        db.commit()
-
-        logger.info(f"Admin {current_user.id} deleted geofence {geofence.id}")
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error deleting geofence {geofence_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to delete geofence.")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> None:
+    await admin_geofence_service.delete_geofence(session, current_user, geofence_id)
 
 
 # ── Analytics ─────────────────────────────────────────────────────────────────
@@ -2264,183 +1803,49 @@ async def get_insights(
     return insights.model_dump(mode="json")
 
 
-@router.post("/notifications/geofence", response_model=dict, status_code=status.HTTP_200_OK)
-def send_geofence_notification(
-    title: str = Query(..., description="Notification title"),
-    body: str = Query(..., description="Notification body"),
-    geofence_id: Optional[uuid.UUID] = Query(
-        None,
-        description="Broadcast to a saved zone. Supply this OR latitude/longitude/radius_km.",
-    ),
-    latitude: Optional[float] = Query(None, description="Center latitude (ad-hoc circle)"),
-    longitude: Optional[float] = Query(None, description="Center longitude (ad-hoc circle)"),
-    # le: unbounded, radius_km=99999 push-notified every user in the country
-    # with an attacker-controlled title and body, from any admin role.
-    radius_km: Optional[float] = Query(None, gt=0, le=50, description="Radius in km (max 50)"),
-    location_lat: Optional[float] = Query(
-        None, description="Clickable map location latitude (defaults to center)"
-    ),
-    location_lng: Optional[float] = Query(
-        None, description="Clickable map location longitude (defaults to center)"
-    ),
-    current_user: User = Depends(
-        require_role("admin", "district_admin", "taluka_admin", "ward_admin")
-    ),
-    db: Session = Depends(get_db),
-):
-    """
-    Send bulk push notification to all citizens and workers within a geofence.
-
-    Notifies users who have:
-    1. Location data (latitude/longitude from app)
-    2. FCM token registered
-    3. Active account
-
-    **Two ways to aim it:**
-
-    - ``geofence_id`` — broadcast to a saved zone. The centre and radius come
-      from the zone, and the resulting record is **linked** to it, which is what
-      makes ``GET /admin/geofences/{id}/alerts`` show a history. The zone must
-      be within your jurisdiction.
-    - ``latitude`` + ``longitude`` + ``radius_km`` — an ad-hoc circle, for a
-      one-off that does not correspond to a saved zone. Recorded with the circle
-      but no zone link, because attributing it to one would be a guess.
-
-    Either way the dispatch is written to ``geofence_alerts``. It previously
-    existed only as this response and a log line, so a broadcast that reached
-    nobody looked exactly like one that reached everybody.
-
-    **Returns**: Count of users notified, plus the id of the recorded alert.
-    """
-    zone = None
-    if geofence_id is not None:
-        if any(v is not None for v in (latitude, longitude, radius_km)):
-            raise HTTPException(
-                status_code=400,
-                detail="Supply either geofence_id or latitude/longitude/radius_km, not both",
-            )
-        zone = _geofence_in_scope(geofence_id, current_user, db)
-        latitude, longitude, radius_km = zone.latitude, zone.longitude, zone.radius_km
-        if radius_km > 50:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Zone radius {radius_km:g} km exceeds the 50 km broadcast limit",
-            )
-    elif None in (latitude, longitude, radius_km):
-        raise HTTPException(
-            status_code=400,
-            detail="Supply geofence_id, or all of latitude, longitude and radius_km",
-        )
-
+@router.post(
+    "/notifications/geofence",
+    response_model=dict,
+    status_code=status.HTTP_200_OK,
+    summary="Legacy: use POST /api/v1/admin/geofence-alerts",
+)
+async def send_geofence_notification(
+    title: str = Query(..., min_length=1, max_length=ALERT_TITLE_MAX_LENGTH),
+    body: str = Query(..., min_length=1, max_length=ALERT_BODY_MAX_LENGTH),
+    geofence_id: Optional[uuid.UUID] = Query(None),
+    latitude: Optional[float] = Query(None, ge=-90, le=90),
+    longitude: Optional[float] = Query(None, ge=-180, le=180),
+    radius_km: Optional[float] = Query(None, gt=0, le=MAX_GEOFENCE_RADIUS_KM),
+    location_lat: Optional[float] = Query(None, ge=-90, le=90),
+    location_lng: Optional[float] = Query(None, ge=-180, le=180),
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    """The old shape, from query parameters; supplying both or neither aim is a 400."""
     try:
-        from app.services.notification_service import notify
-
-        logger.info(
-            f"Geofence notification request: center=({latitude},{longitude}), "
-            f"radius={radius_km}km, title='{title}'"
-        )
-
-        # Candidates with location data and an FCM token, pre-filtered by a
-        # bounding box before the exact haversine check below, and capped.
-        #
-        # This pulled the entire user table into memory — every active citizen
-        # and worker in the country — and then filtered in Python. With the
-        # radius now bounded at 50 km the box is small, but the cap stays as a
-        # backstop: a single request must not be able to fan out without limit.
-        box = bounding_box(latitude, longitude, radius_km)
-
-        users = (
-            db.query(User)
-            .filter(
-                User.is_active == True,  # noqa: E712
-                User.latitude.isnot(None),
-                User.longitude.isnot(None),
-                User.fcm_token.isnot(None),
-                User.role.in_(["citizen", "worker"]),
-                User.latitude.between(box.min_latitude, box.max_latitude),
-                User.longitude.between(box.min_longitude, box.max_longitude),
-            )
-            .limit(settings.GEOFENCE_NOTIFY_MAX_RECIPIENTS)
-            .all()
-        )
-
-        logger.debug(f"Found {len(users)} users with location data and FCM tokens")
-
-        notified_count = 0
-        failed_count = 0
-
-        for user in users:
-            try:
-                distance_km = haversine_km(latitude, longitude, user.latitude, user.longitude)
-
-                if distance_km <= radius_km:
-                    # User is within geofence — save to DB and send FCM push
-                    # If no explicit location provided, default to the geofence center
-                    pin_lat = location_lat if location_lat is not None else latitude
-                    pin_lng = location_lng if location_lng is not None else longitude
-                    notify(
-                        db=db,
-                        user_id=str(user.id),
-                        title=title,
-                        body=body,
-                        notification_type="system",
-                        fcm_token=user.fcm_token,
-                        location_lat=pin_lat,
-                        location_lng=pin_lng,
-                    )
-                    notified_count += 1
-                    logger.debug(
-                        f"Notification sent to user {user.id} ({user.role}), distance: {distance_km:.1f}km"
-                    )
-            except Exception as e:
-                failed_count += 1
-                logger.warn(f"Failed to notify user {user.id}: {e}")
-
-        logger.info(
-            f"Geofence notification complete: {notified_count} users notified, "
-            f"{failed_count} failures"
-        )
-
-        # Record the broadcast. This used to exist only as the HTTP response and
-        # a log line, so a zone's alert history could not be shown, audited, or
-        # reconstructed — and a broadcast that reached nobody was
-        # indistinguishable from one that reached everybody.
-        #
-        # `geofence_id` is set only when the caller actually named a zone. For
-        # an ad-hoc circle it stays NULL rather than being matched to whichever
-        # saved zone happens to sit nearby, which would be a guess. The circle
-        # is stored either way, since that is the fact that occurred.
-        alert = GeofenceAlert(
-            id=uuid.uuid4(),
-            geofence_id=zone.id if zone else None,
+        request = GeofenceAlertCreateRequest(
+            title=title,
+            body=body,
+            geofence_id=geofence_id,
             latitude=latitude,
             longitude=longitude,
             radius_km=radius_km,
-            title=title[:200],
-            body=body,
-            sent_by_id=current_user.id,
-            recipients_notified=notified_count,
-            recipients_failed=failed_count,
-            ward_id=current_user.ward_id,
-            taluka_id=current_user.taluka_id,
-            district_id=current_user.district_id,
+            location_lat=location_lat,
+            location_lng=location_lng,
         )
-        db.add(alert)
-        db.commit()
-
-        return {
-            "success": True,
-            "alert_id": str(alert.id),
-            "citizens_notified": notified_count,
-            "citizens_failed": failed_count,
-            "geofence": {
-                "center": {"latitude": latitude, "longitude": longitude},
-                "radius_km": radius_km,
-            },
-        }
-    except Exception as e:
-        logger.error(f"Geofence notification error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to send geofence notifications.")
+    except PydanticValidationError as error:
+        raise InvalidRequestError(error.errors()[0]["msg"]) from error
+    alert = await admin_geofence_service.send_alert(session, current_user, request)
+    return {
+        "success": True,
+        "alert_id": str(alert.id),
+        "citizens_notified": alert.recipients_notified,
+        "citizens_failed": alert.recipients_failed,
+        "geofence": {
+            "center": {"latitude": alert.latitude, "longitude": alert.longitude},
+            "radius_km": alert.radius_km,
+        },
+    }
 
 
 # ── Private helpers ───────────────────────────────────────────────────────────
