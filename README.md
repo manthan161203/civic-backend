@@ -44,6 +44,7 @@ make run-jobs                # background jobs, in a second terminal
 | `make migration m="add issue index"` | Generate a migration from model changes |
 | `make check` | Everything CI runs: lint, types, tests, migrations, audit, lock check |
 | `make add pkg=<name>` | Add a dependency (never `pip install`) |
+| `make loadtest-smoke` | A 20-user k6 run against a throwaway API and database ([scripts/loadtest/README.md](scripts/loadtest/README.md)) |
 
 ## How the code is organised
 
@@ -155,6 +156,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #77 | `chore/k6-load-test` | k6 load test in `scripts/loadtest/` (one seeded citizen per virtual user, targets as thresholds); `make loadtest-smoke` runs 20 users against a throwaway API and database |
 | #76 | `feat/admin-cookie-auth` | The admin console can sign in with httpOnly cookies (`X-Auth-Mode: cookie`); cookie writes need `X-CSRF-Token`; mobile keeps bearer tokens; `AUTH_COOKIE_*` settings |
 | #75 | `feat/signed-upload-urls` | Local photos are served at `/uploads` only on signed links (HMAC, valid to the end of the next day); stored URLs and Cloudinary links unchanged |
 | #74 | `feat/refresh-token-reuse-detection` | A rotated refresh token reused after 30 s ends every session of its user (migration `p4e5f6a7b8`, `refresh_tokens.rotated_at`); within the grace or after sign-out it is only refused |

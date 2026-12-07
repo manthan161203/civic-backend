@@ -21,7 +21,7 @@ DEV_DB_TARGET := $(if $(CI),,db-up)
 
 .PHONY: help install add upgrade lint format typecheck db-up test-db test test-fast migrate \
         migration migrations-check run run-jobs seed audit check docker-build docker-up \
-        docker-down clean
+        docker-down clean loadtest-smoke loadtest
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-18s %s\n", $$1, $$2}'
@@ -87,6 +87,16 @@ run-jobs: ## The background jobs process (escalation, reclaim, announcement push
 
 seed: db-up ## Seed districts, talukas and wards (safe to re-run)
 	$(RUN) python scripts/seed_locations.py
+
+# Load test (k6 in Docker; scripts/loadtest/README.md)
+loadtest-smoke: ## 20 users for 1.5 min against a throwaway API on 127.0.0.1:8100 (never the dev database)
+	$(LOW_PRIORITY) scripts/loadtest/run-local-smoke.sh
+
+loadtest: ## k6 against BASE_URL with seeded tokens: make loadtest BASE_URL=https://staging... VUS=500
+	@test -n "$(BASE_URL)" || { echo "Set BASE_URL"; exit 1; }
+	docker run --rm -i -v "$(CURDIR)/scripts/loadtest:/scripts:ro" -w /scripts \
+	  -e BASE_URL="$(BASE_URL)" -e VUS="$(or $(VUS),500)" -e RAMP="$(or $(RAMP),2m)" \
+	  -e HOLD="$(or $(HOLD),5m)" $(or $(K6_IMAGE),grafana/k6) run civic-load.js
 
 # Security
 audit: ## Known-vulnerability scan of the locked dependencies, and a secret scan

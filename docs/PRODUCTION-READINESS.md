@@ -453,6 +453,9 @@ setup; the AI features; then P5 and P6.
 - [ ] Load test with k6 (Docker image, scripts in `scripts/loadtest/`) against a branch build on
       the sizing reference above: 500 concurrent users, read p95 under 300 ms, write p95 under
       600 ms, report with photo p95 under 2 s, errors under 0.5%.
+      The script, its seeding and `make loadtest-smoke` are done (`chore/k6-load-test`; 20 users
+      locally: read p95 24 ms, write 77 ms, photo 39 ms, no errors); the 500-user run on a
+      staging host is task 02 in `~/civic-tasks-for-me/`.
 - Realtime updates over SSE: not now (decided 2026-12-04); revisit if push plus refresh falls short.
 - [x] Upgrade dependencies within the lock: fastapi 0.165, sqlalchemy 2.1, uvicorn 0.55, pydantic
       2.14, pytest-cov 7, anyio 4.16. SQLAlchemy 2.1 makes psycopg 3 the default driver for a bare

@@ -51,6 +51,7 @@ Thumbs.db
 
 # ── Local dev uploads (DEV_MODE photos) ──────────────────
 uploads/
+scripts/loadtest/.tokens.json
 
 # ── Misc ─────────────────────────────────────────────────
 *.sqlite3
