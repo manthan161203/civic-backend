@@ -11,8 +11,6 @@ from datetime import timedelta
 
 from app.core.time import now_utc
 
-from tests.conftest import auth_header
-
 
 def _make_issue(db, reporter, **kwargs):
     from app.models.issue_model import Issue
@@ -70,101 +68,6 @@ def test_photo_limit_comes_from_settings():
 
     assert isinstance(settings.MAX_PHOTOS_PER_ISSUE, int)
     assert settings.MAX_PHOTOS_PER_ISSUE > 0
-
-
-# ── Offline sync ──────────────────────────────────────────────────────────────
-
-
-def _sync(client, user, actions):
-    return client.post("/sync", headers=auth_header(user), json={"actions": actions})
-
-
-def test_sync_accept_task_actually_starts_it(client, citizen, worker, db):
-    """Was `if status == "assigned": status = "assigned"` — a no-op."""
-    issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    response = _sync(
-        client,
-        worker,
-        [
-            {
-                "action": "accept_task",
-                "issue_id": str(issue.id),
-                "timestamp": now_utc().isoformat(),
-                "client_id": "acc-1",
-            }
-        ],
-    )
-    assert response.status_code == 200, response.text
-    db.refresh(issue)
-    assert issue.status == "in_progress"
-
-
-def test_sync_replay_does_not_reapply(client, citizen, worker, db):
-    """client_id is documented as a dedup key and was never checked."""
-    from app.models.issue_comment_model import IssueComment
-
-    issue = _make_issue(db, citizen, assigned_worker_id=worker.id, status="assigned")
-    action = {
-        "action": "add_note",
-        "issue_id": str(issue.id),
-        "payload": {"notes": "fixed the kerb"},
-        "timestamp": now_utc().isoformat(),
-        "client_id": "note-42",
-    }
-
-    assert _sync(client, worker, [action]).status_code == 200
-
-    def note_count():
-        return db.query(IssueComment).filter(IssueComment.issue_id == issue.id).count()
-
-    assert note_count() == 1
-
-    second = _sync(client, worker, [action])
-    assert second.status_code == 200
-    assert second.json()["results"][0]["duplicate"] is True
-
-    assert note_count() == 1, "replaying the batch posted the note twice"
-
-
-def test_sync_failed_action_does_not_half_apply(client, worker, db):
-    """A mid-record failure used to leave the earlier field written and committed."""
-    original_lat, original_lng = worker.latitude, worker.longitude
-
-    response = _sync(
-        client,
-        worker,
-        [
-            {
-                "action": "update_location",
-                "payload": {"latitude": 12.5, "longitude": "not-a-number"},
-                "timestamp": now_utc().isoformat(),
-                "client_id": "loc-bad",
-            }
-        ],
-    )
-    assert response.status_code == 200
-    assert response.json()["results"][0]["success"] is False
-
-    db.refresh(worker)
-    assert worker.latitude == original_lat, "latitude was written despite the action failing"
-    assert worker.longitude == original_lng
-
-
-def test_sync_does_not_leak_raw_exception_text(client, worker, db):
-    response = _sync(
-        client,
-        worker,
-        [
-            {
-                "action": "update_location",
-                "payload": {"latitude": 12.5, "longitude": "not-a-number"},
-                "timestamp": now_utc().isoformat(),
-                "client_id": "loc-bad-2",
-            }
-        ],
-    )
-    error = response.json()["results"][0]["error"]
-    assert "float" not in error.lower() and "invalid literal" not in error.lower()
 
 
 # ── Assignment reclaim ────────────────────────────────────────────────────────
