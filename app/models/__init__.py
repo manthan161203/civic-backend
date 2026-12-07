@@ -5,8 +5,8 @@ from app.models.ai_usage_event_model import AiUsageEvent
 from app.models.announcement_model import Announcement
 from app.models.custom_issue_type_model import CustomIssueType
 from app.models.dispute_model import Dispute
-from app.models.geofence import Geofence
-from app.models.geofence_alert import GeofenceAlert
+from app.models.geofence_model import Geofence
+from app.models.geofence_alert_model import GeofenceAlert
 from app.models.idempotency_key_model import IdempotencyKey
 from app.models.issue_model import Issue
 from app.models.issue_bookmark_model import IssueBookmark
