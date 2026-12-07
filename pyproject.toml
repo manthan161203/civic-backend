@@ -148,8 +148,9 @@ source = ["app"]
 branch = false
 
 [tool.coverage.report]
-# Floor set just under the 46% measured on 2026-12-03. Raise it as domains gain tests; never lower it.
-fail_under = 45
+# Floor set under the 78.7% measured on 2026-12-07 (it was 45 when the restructure began).
+# Raise it as code gains tests; never lower it.
+fail_under = 75
 skip_covered = true
 show_missing = true
 

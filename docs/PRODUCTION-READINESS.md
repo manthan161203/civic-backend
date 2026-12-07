@@ -469,7 +469,8 @@ setup; the AI features; then P5 and P6.
 
 - [ ] Remove the legacy unversioned routes and adapters, once the mobile release on `/api/v1` is out.
 - [ ] Remove the sync engine and `psycopg2`.
-- [ ] Raise the coverage floor.
+- [x] Raise the coverage floor: 45% → 75% (measured 78.7% on 2026-12-07). Removing the legacy
+      routes in this phase will move the figure again; raise it then.
 - [ ] Rename every file the P4 PRs did not reach to the CLAUDE.md section 7 names.
 - [x] Rewrite the stale docs:
   - ~~README: endpoint counts and the `DEV_MODE` section~~ done early (`docs/readme`); every
