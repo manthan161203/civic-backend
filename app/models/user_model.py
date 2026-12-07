@@ -24,7 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
 if TYPE_CHECKING:
-    from app.models.admin_message import AdminMessage
+    from app.models.admin_message_model import AdminMessage
     from app.models.issue_model import Issue
     from app.models.notification_model import Notification
 

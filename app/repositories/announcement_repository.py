@@ -1,14 +1,16 @@
-"""Announcements as readers see them. Never commits. Admin writes stay in the admin routes
-until that domain moves (roadmap P4, admin 3)."""
+"""Announcements as readers and admins see them. Never commits."""
 
 import uuid
 from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 
+from app.constants.enums import UserRole
+from app.core.deps import apply_admin_scope
 from app.models.announcement_model import Announcement
+from app.models.user_model import User
 from app.models.location_model import Ward
 from app.repositories.base_repository import BaseRepository
 
@@ -52,3 +54,50 @@ class AnnouncementRepository(BaseRepository[Announcement]):
         )
         rows = await self.session.execute(statement.offset(offset).limit(limit))
         return rows.all(), int(total or 0)
+
+    def select_for_admin(
+        self,
+        admin: User,
+        *,
+        own_taluka_id: Optional[uuid.UUID],
+        own_district_id: Optional[uuid.UUID],
+        live_at: Optional[datetime],
+    ) -> Select[Any]:
+        """Announcements an admin manages or receives, newest first.
+
+        The super admin sees all. Anyone else sees state-wide ones, those placed in their
+        area (``apply_admin_scope``, override grants included), and those aimed at their own
+        taluka or district from above. With ``live_at`` expired ones are left out.
+        """
+        statement = select(Announcement)
+        if admin.role != UserRole.ADMIN:
+            in_area = apply_admin_scope(select(Announcement.id), admin, Announcement)
+            audiences = [
+                Announcement.scope == "state",
+                Announcement.id.in_(in_area.scalar_subquery()),
+            ]
+            if own_taluka_id is not None:
+                audiences.append(
+                    and_(Announcement.scope == "taluka", Announcement.taluka_id == own_taluka_id)
+                )
+            if own_district_id is not None:
+                audiences.append(
+                    and_(
+                        Announcement.scope == "district",
+                        Announcement.district_id == own_district_id,
+                    )
+                )
+            statement = statement.where(or_(*audiences))
+        if live_at is not None:
+            statement = statement.where(
+                or_(Announcement.expires_at.is_(None), Announcement.expires_at > live_at)
+            )
+        return statement.order_by(Announcement.created_at.desc(), Announcement.id)
+
+    async def find_for_update(self, announcement_id: uuid.UUID) -> Optional[Announcement]:
+        return await self.session.scalar(
+            select(Announcement)
+            .where(Announcement.id == announcement_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )

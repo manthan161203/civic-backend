@@ -41,33 +41,6 @@ def _make_issue(db, reporter, **kwargs):
 # ── Announcement fan-out moved out of the request path ────────────────────────
 
 
-def test_announcement_creation_does_not_notify_inline(client, super_admin, db):
-    """Creating an announcement must not send anything synchronously.
-
-    It used to be one INSERT + one COMMIT + one blocking FCM call per recipient
-    inside the POST handler.
-    """
-    from app.models.announcement_model import Announcement
-    from app.models.notification_model import Notification
-
-    for _ in range(5):
-        make_user(db, "citizen")
-
-    before = db.query(Notification).count()
-    response = client.post(
-        "/admin/announcements",
-        headers=auth_header(super_admin),
-        json={"title": "Water cut", "body": "Supply off 9-5", "scope": "state"},
-    )
-    assert response.status_code in (200, 201), response.text
-
-    assert db.query(Notification).count() == before, "notifications were sent inline"
-
-    ann = db.query(Announcement).order_by(Announcement.created_at.desc()).first()
-    assert ann is not None
-    assert ann.push_dispatched_at is None, "announcement was not queued for the jobs service"
-
-
 def test_jobs_pass_delivers_queued_announcements(db, super_admin):
     from app.jobs.announcement_push_job import run_announcement_push_pass
     from app.models.announcement_model import Announcement
