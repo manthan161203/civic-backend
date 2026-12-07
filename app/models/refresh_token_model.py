@@ -13,6 +13,7 @@ purged hourly by the auto-escalation background task (records older than 30 days
 
 import uuid
 from datetime import datetime
+from typing import Optional
 
 import sqlalchemy as sa
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
@@ -34,6 +35,9 @@ class RefreshToken(Base):
     )  # SHA-256 hex digest
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     is_revoked: Mapped[bool] = mapped_column(Boolean, server_default=sa.false(), nullable=False)
+    # Set when the token was rotated (exchanged for a new pair), not when it was signed out.
+    # A rotated token presented again after REFRESH_REUSE_GRACE means it was stolen.
+    rotated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
