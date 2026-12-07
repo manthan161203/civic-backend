@@ -362,7 +362,7 @@ setup; the AI features; then P5 and P6.
         outbox (it committed per recipient), title and body are bounded; moving or resizing a
         zone runs the overlap check; a scoped admin with no area gets 403 (it created a
         state-level zone it could not see); legacy routes are adapters
-- [ ] admin 4, in two PRs:
+- [x] admin 4, in two PRs:
   - [x] bulk actions, the auto-assign sweep, CSV export and squads on `/api/v1/admin/issues`
         (`admin_issue_service.act_on_many` / `auto_assign_open`, `issue_export_service`,
         `admin_squad_service`): bulk assign checks the worker like the assign route and skips
@@ -372,8 +372,12 @@ setup; the AI features; then P5 and P6.
         could not place; exported cells that start like a formula get an apostrophe; a squad's
         lead and assistants must be active workers in the admin's area (assistants were never
         checked) and a finished issue gets no squad; legacy routes are adapters
-  - [ ] moderation (flags; disputes, complaints and custom types moved earlier), SOS, heatmap
-        and time machine
+  - [x] flag moderation, the heatmap, the time machine and the SOS banner on `/api/v1/admin`
+        (`admin_flag_service`, `admin_map_service`; disputes, complaints and custom types moved
+        earlier): the SOS banner answered 500 whenever an SOS was active, an unknown flag status
+        or a malformed date answered 500, and the heatmap and time machine had no limit; a
+        snapshot shows the issues open at the end of its day; `app/routes/admin.py` now holds
+        only adapters
 - [ ] sync (calls the same services as the online endpoints), public, setup
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,

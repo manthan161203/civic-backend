@@ -10,7 +10,7 @@ logic that made failures slower without making them succeed.
 import uuid
 
 
-from tests.conftest import auth_header, make_user
+from tests.conftest import make_user
 
 
 def _make_issue(db, reporter, **kwargs):
@@ -78,19 +78,6 @@ def test_dispatched_announcement_is_not_resent(db, super_admin):
 
     assert run_announcement_push_pass(db) == 1
     assert run_announcement_push_pass(db) == 0, "already-dispatched announcement was resent"
-
-
-# ── Bounded query parameters ──────────────────────────────────────────────────
-
-
-def test_interval_days_zero_is_rejected(client, super_admin):
-    """`current += timedelta(days=0)` never advanced — the loop OOM-killed the pod."""
-    response = client.get(
-        "/admin/heatmap/timemachine",
-        headers=auth_header(super_admin),
-        params={"start_date": "2026-01-01", "end_date": "2026-01-02", "interval_days": 0},
-    )
-    assert response.status_code == 422
 
 
 # ── Pool monitor shutdown ─────────────────────────────────────────────────────

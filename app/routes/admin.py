@@ -20,28 +20,32 @@ Frontend Integration Notes:
 """
 
 import uuid
-from datetime import timedelta
+from datetime import date
 from typing import Dict, List, Optional
-
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError as PydanticValidationError
 
-from app.core.time import now_utc
 from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
 
-from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity, IssueStatus, UserRole
+from app.constants.enums import (
+    ADMIN_ROLES,
+    FlagStatus,
+    IssuePriority,
+    IssueSeverity,
+    IssueStatus,
+    UserRole,
+)
 from app.core.database import get_async_session
 from app.core.deps import (
-    apply_admin_scope,
-    require_any_admin,
     require_role_async,
 )
 from app.core.logger import get_logger
 from app.services import (
     admin_account_service,
+    admin_flag_service,
+    admin_map_service,
     admin_announcement_service,
     admin_message_service,
     admin_override_service,
@@ -90,12 +94,11 @@ from app.schemas.admin_issue_schemas import (
     BulkIssueActionResponse,
 )
 from app.schemas.squad_schemas import SquadCreateRequest, SquadResponse
+from app.schemas.admin_flag_schemas import AdminFlagResponse, FlagReviewRequest
+from app.schemas.admin_map_schemas import HeatmapPoint, SosIssueResponse, TimeMachineSnapshot
 from app.api.v1.routes.admin.issue_routes import csv_response
 from fastapi.responses import Response
 from app.core.pagination import PageParams
-from app.database import get_db
-from app.models.issue_model import Issue
-from app.models.issue_flag_model import IssueFlag
 from app.models.user_model import User
 from app.schemas.admin import AssignWorker
 from app.schemas.auth_schemas import UserResponse
@@ -105,7 +108,6 @@ from app.schemas.auth_schemas import UserResponse
 # the docstring on IssueReporterInfo.
 from app.schemas.issue_schemas import IssueAdminListResponse, IssueAdminResponse
 from app.services.utils import (
-    apply_not_deleted_filter,
     validate_issue_status_filter,
 )
 from app.core.exceptions import InvalidRequestError, ValidationError
@@ -1049,247 +1051,90 @@ async def delete_announcement(
     await admin_announcement_service.delete_announcement(session, current_user, announcement_id)
 
 
-# ── Flags / moderation ────────────────────────────────────────────────────────
+# ── Flags, map and SOS (legacy adapters: use /api/v1/admin/flags, /heatmap, /sos) ──
 
 
-@router.get("/flags")
-def list_flags(
-    status_filter: Optional[str] = Query(
-        None, alias="status", description="pending|reviewed|dismissed"
-    ),
+@router.get("/flags", response_model=Dict, summary="Legacy: use GET /api/v1/admin/flags")
+async def list_flags(
+    status_filter: Optional[FlagStatus] = Query(None, alias="status"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """List content flags/reports for moderation. **Roles**: any admin (scoped).
-
-    Scoped to the admin's jurisdiction. This returned every flag in the system
-    to any of the four admin roles, so a single-ward moderator saw — and could
-    act on — reports from every ward in the state.
-    """
-    try:
-        query = db.query(IssueFlag)
-        allowed = scoped_issue_ids(current_user, db)
-        if allowed is not None:
-            query = query.filter(IssueFlag.issue_id.in_(allowed))
-        if status_filter:
-            query = query.filter(IssueFlag.status == status_filter)
-        total = query.count()
-        flags = (
-            query.order_by(IssueFlag.created_at.desc()).offset((page - 1) * size).limit(size).all()
-        )
-    except Exception as e:
-        logger.error(f"Error listing flags: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch flags.")
-    return {
-        "items": [_flag_out(f) for f in flags],
-        "total": total,
-        "page": page,
-        "size": size,
-    }
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    flags = await admin_flag_service.list_flags(
+        session, current_user, status_filter, PageParams(page=page, size=size)
+    )
+    return flags.model_dump(mode="json")
 
 
-@router.patch("/flags/{flag_id}")
-def update_flag(
+@router.patch(
+    "/flags/{flag_id}",
+    response_model=AdminFlagResponse,
+    summary="Legacy: use PATCH /api/v1/admin/flags/{flag_id}",
+)
+async def update_flag(
     flag_id: uuid.UUID,
     flag_status: str = Query(..., alias="status", description="reviewed|dismissed"),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Mark a flag as reviewed or dismissed. **Roles**: any admin."""
-    if flag_status not in ("reviewed", "dismissed"):
-        raise HTTPException(status_code=400, detail="status must be 'reviewed' or 'dismissed'")
-    query = db.query(IssueFlag).filter(IssueFlag.id == flag_id)
-    allowed = scoped_issue_ids(current_user, db)
-    if allowed is not None:
-        query = query.filter(IssueFlag.issue_id.in_(allowed))
-    flag = query.first()
-    if not flag:
-        # 404 rather than 403 — an out-of-jurisdiction flag should not be
-        # distinguishable from one that does not exist.
-        raise HTTPException(status_code=404, detail="Flag not found")
-    flag.status = flag_status
-    db.commit()
-    logger.info(f"Admin {current_user.id} set flag {flag_id} → {flag_status}")
-    return _flag_out(flag)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> AdminFlagResponse:
+    """The old contract: the status is a query parameter, and anything else is a 400."""
+    if flag_status not in (FlagStatus.REVIEWED, FlagStatus.DISMISSED):
+        raise InvalidRequestError("status must be 'reviewed' or 'dismissed'")
+    return await admin_flag_service.review_flag(
+        session, current_user, flag_id, FlagReviewRequest(status=flag_status).status
+    )
 
 
-# ── Heatmap ───────────────────────────────────────────────────────────────────
+@router.get(
+    "/heatmap",
+    response_model=list[HeatmapPoint],
+    summary="Legacy: use GET /api/v1/admin/heatmap",
+)
+async def get_heatmap(
+    issue_type: Optional[str] = Query(None, max_length=100),
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> list[HeatmapPoint]:
+    heatmap = await admin_map_service.get_heatmap(session, current_user, issue_type)
+    return heatmap.points
 
 
-@router.get("/heatmap", response_model=List[Dict])
-def get_heatmap(
-    issue_type: Optional[str] = Query(None),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Heatmap data for admin map visualization. **Roles**: any admin."""
-    try:
-        query = apply_admin_scope(db.query(Issue), current_user, Issue)
-        query = query.filter(Issue.status.in_(["open", "assigned", "in_progress"]))
-        query = apply_not_deleted_filter(query)
-        if issue_type:
-            query = query.filter(Issue.issue_type == issue_type)
-        weight_map = {"high": 3, "medium": 2, "low": 1}
-        result = [
-            {
-                "lat": i.latitude,
-                "lng": i.longitude,
-                "weight": weight_map.get(i.severity, 1),
-                "issue_type": i.issue_type,
-                "id": str(i.id),
-                "is_sos": i.is_sos,
-                "address": i.address,
-                "ward_name": i.ward,
-                "status": i.status,
-                "description": i.description,
-            }
-            for i in query.all()
-        ]
-    except Exception as e:
-        logger.error(f"Error fetching heatmap: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch heatmap data.")
-    return result
-
-
-# ── Heatmap Time Machine ─────────────────────────────────────────────────────
-
-
-@router.get("/heatmap/timemachine", response_model=List[Dict])
-def heatmap_time_machine(
-    start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
-    end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
-    # ge=1: with no lower bound, interval_days=0 made `current += timedelta(days=0)`
-    # loop forever appending a snapshot dict each pass, until the process was
-    # OOM-killed. One GET from any admin role took the pod down.
+@router.get(
+    "/heatmap/timemachine",
+    response_model=list[TimeMachineSnapshot],
+    summary="Legacy: use GET /api/v1/admin/heatmap/time-machine",
+)
+async def heatmap_time_machine(
+    start_date: date = Query(..., description="Start date (YYYY-MM-DD)"),
+    end_date: date = Query(..., description="End date (YYYY-MM-DD)"),
     interval_days: int = Query(1, ge=1, le=365, description="Interval in days for each snapshot"),
-    issue_type: Optional[str] = Query(None),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Heatmap Time Machine — Returns snapshots of issue state over a date range.
-
-    Allows admins to visualize how issues appeared and were resolved over time
-    (e.g., watching a cluster of potholes disappear over a 2-week period).
-
-    **Roles**: any admin.
-
-    Returns:
-        List of snapshots, each containing date and active issue positions.
-    """
-    try:
-        from datetime import datetime as dt
-
-        start = dt.strptime(start_date, "%Y-%m-%d")
-        end = dt.strptime(end_date, "%Y-%m-%d")
-
-        if (end - start).days > 90:
-            raise HTTPException(status_code=400, detail="Maximum range is 90 days.")
-
-        # Fetch all issues created in the range
-        issues = apply_admin_scope(db.query(Issue), current_user, Issue).filter(
-            Issue.created_at <= end + timedelta(days=1),
-        )
-        issues = apply_not_deleted_filter(issues)
-        if issue_type:
-            issues = issues.filter(Issue.issue_type == issue_type)
-        all_issues = issues.all()
-
-        snapshots = []
-        current = start
-        weight_map = {"high": 3, "medium": 2, "low": 1}
-
-        while current <= end:
-            # For each snapshot date, find issues that were active (not yet resolved)
-            active = []
-            for i in all_issues:
-                created = i.created_at.replace(tzinfo=None) if i.created_at else None
-                resolved = i.resolved_at.replace(tzinfo=None) if i.resolved_at else None
-
-                if created and created <= current:
-                    if resolved is None or resolved > current:
-                        active.append(
-                            {
-                                "lat": i.latitude,
-                                "lng": i.longitude,
-                                "weight": weight_map.get(i.severity, 1),
-                                "issue_type": i.issue_type,
-                                "id": str(i.id),
-                                "status": i.status,
-                            }
-                        )
-
-            snapshots.append(
-                {
-                    "date": current.strftime("%Y-%m-%d"),
-                    "active_count": len(active),
-                    "points": active,
-                }
-            )
-            current += timedelta(days=interval_days)
-
-        logger.info(
-            f"Heatmap time machine: {len(snapshots)} snapshots from {start_date} to {end_date}"
-        )
-        return snapshots
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Heatmap time machine error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to generate heatmap timeline.")
+    issue_type: Optional[str] = Query(None, max_length=100),
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> list[TimeMachineSnapshot]:
+    time_machine = await admin_map_service.get_time_machine(
+        session,
+        current_user,
+        start_date=start_date,
+        end_date=end_date,
+        interval_days=interval_days,
+        issue_type=issue_type,
+    )
+    return time_machine.snapshots
 
 
-# ── SOS Active Issues ─────────────────────────────────────────────────────────
-
-
-@router.get("/sos/active", response_model=List[Dict])
-def get_active_sos(
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get all active SOS / Emergency issues for the red alert banner.
-
-    **Roles**: any admin.
-
-    Returns:
-        List of active SOS issues with location, type, and time since report.
-    """
-    try:
-        sos_issues = (
-            apply_admin_scope(db.query(Issue), current_user, Issue)
-            .filter(
-                Issue.is_sos == True,
-                Issue.status.in_(["open", "assigned", "in_progress"]),
-            )
-            .order_by(Issue.created_at.desc())
-        )
-        sos_issues = apply_not_deleted_filter(sos_issues).all()
-
-        now = now_utc()
-        result = []
-        for i in sos_issues:
-            elapsed = now - i.created_at.replace(tzinfo=None)
-            result.append(
-                {
-                    "id": str(i.id),
-                    "id_short": str(i.id)[:8],
-                    "issue_type": i.issue_type,
-                    "status": i.status,
-                    "address": i.address,
-                    "ward": i.ward,
-                    "latitude": i.latitude,
-                    "longitude": i.longitude,
-                    "created_at": i.created_at.isoformat(),
-                    "minutes_ago": round(elapsed.total_seconds() / 60),
-                }
-            )
-
-        logger.debug(f"Active SOS issues: {len(result)}")
-        return result
-    except Exception as e:
-        logger.error(f"Error fetching active SOS: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch SOS issues.")
+@router.get(
+    "/sos/active",
+    response_model=list[SosIssueResponse],
+    summary="Legacy: use GET /api/v1/admin/sos",
+)
+async def get_active_sos(
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> list[SosIssueResponse]:
+    return await admin_map_service.list_active_sos(session, current_user)
 
 
 # ── Squads (legacy adapters: use /api/v1/admin/issues/{issue_id}/squad) ───────
@@ -1526,36 +1371,4 @@ async def send_geofence_notification(
             "center": {"latitude": alert.latitude, "longitude": alert.longitude},
             "radius_km": alert.radius_km,
         },
-    }
-
-
-# ── Private helpers ───────────────────────────────────────────────────────────
-
-
-def scoped_issue_ids(current_user: User, db: Session):
-    """Subquery of the issue IDs this admin may act on.
-
-    Several admin resources — flags, disputes, squads, surveys — are not
-    themselves geographic but hang off an issue that is. Filtering them by
-    ``<model>.issue_id.in_(scoped_issue_ids(...))`` gives them the same
-    jurisdiction boundary as the issue list, in one place.
-
-    Returns ``None`` for a super-admin, meaning "no restriction" — callers
-    should skip the filter entirely rather than applying an always-true one.
-    """
-    if current_user.role == "admin":
-        return None
-    return apply_admin_scope(db.query(Issue.id), current_user, Issue).scalar_subquery()
-
-
-def _flag_out(f: IssueFlag) -> dict:
-    return {
-        "id": str(f.id),
-        "reporter_id": str(f.reporter_id),
-        "issue_id": str(f.issue_id) if f.issue_id else None,
-        "comment_id": str(f.comment_id) if f.comment_id else None,
-        "reason": f.reason,
-        "details": f.details,
-        "status": f.status,
-        "created_at": f.created_at.isoformat() if f.created_at else None,
     }
