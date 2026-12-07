@@ -335,10 +335,17 @@ setup; the AI features; then P5 and P6.
         name; suggestions for an issue at `/api/v1/admin/issues/{id}/worker-suggestions`, ranked in
         code by availability, shift, distance and workload with plain reasons (a Gemini
         explanation of the ranking waits for the AI features); legacy routes are adapters
-  - [ ] citizens, sub-admins, roles, user deletion, overrides; then delete the sync
-        `token_service.revoke_all_user_tokens`; decide whether PATCH `/issues/{id}` with
-        `assigned_worker_id` takes the assign route's rule (it accepts an offline worker, a
-        worker who turned the issue down, and a finished issue)
+  - [x] citizens, admin accounts, roles and user deletion on `/api/v1/admin`
+        (`admin_citizen_service`, `admin_account_service`): a sub-admin's place must lie in the
+        caller's area on create as on update, the place matching the role is required and the
+        ones above it are filled in; deletion is checked through `user_in_area`; deactivating
+        a citizen or deleting a user ends every session; a former worker's open tasks reopen;
+        the sync `token_service.revoke_all_user_tokens` is gone
+  - [ ] overrides that apply: the scope helpers also allow an admin's active grants (decided
+        2026-12-07; they were stored and listed but never read)
+  - [ ] decide whether PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's
+        rule (it accepts an offline worker, a worker who turned the issue down, and a finished
+        issue)
 - [ ] admin 3: messages, announcements, geofences, bulk notifications
 - [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS,
       heatmap; bulk assign and `auto-assign-open` inside the admin's scope; `create_squad` checks
