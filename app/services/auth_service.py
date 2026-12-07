@@ -390,12 +390,21 @@ async def sign_in_with_google(session: AsyncSession, id_token: str) -> TokenResp
 
 async def send_aadhaar_code(session: AsyncSession, aadhaar_number: str) -> dict:
     """Ask the KYC provider to text a code to the Aadhaar-linked mobile."""
-    from app.services.aadhar_service import send_aadhar_otp, validate_aadhar_format
+    from app.services.aadhar_service import (
+        AadhaarNumberRejectedError,
+        send_aadhar_otp,
+        validate_aadhar_format,
+    )
 
     if not validate_aadhar_format(aadhaar_number):
         raise InvalidRequestError("Invalid Aadhaar number format")
     try:
         return await send_aadhar_otp(aadhaar_number, session)
+    except AadhaarNumberRejectedError as error:
+        # Before this, the provider's rejection escaped as an unhandled 500.
+        raise InvalidRequestError(
+            "A code cannot be sent for this Aadhaar number. Check the number and try again."
+        ) from error
     except RuntimeError as error:
         logger.warning("Aadhaar KYC provider error: %s", error)
         raise ServiceUnavailableError(
