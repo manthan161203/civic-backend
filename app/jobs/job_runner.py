@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 from app.core.config import settings, validate_settings
 from app.core.logger import get_logger
+from app.core.sentry import init_sentry
 from app.core.time import now_utc
 from app.database import SessionLocal, check_db_connection, dispose_pool, engine
 from app.jobs.announcement_push_job import run_announcement_push_pass
@@ -154,6 +155,8 @@ def run_locked_cycle(last_streak_date):
 
 async def main() -> None:
     """Start the background workers and run until interrupted."""
+    # The jobs process reports its own errors; before, only the API process started Sentry.
+    init_sentry("jobs")
     # Same contract as the API: a production process with an unsafe
     # configuration must not start.
     validate_settings()
