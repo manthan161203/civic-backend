@@ -154,6 +154,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #71 | `refactor/pyjwt-argon2` | Tokens on PyJWT and passwords on argon2-cffi (python-jose and passlib gone); stored hashes still verify and are redone at the next password sign-in; no accepted audit findings left |
 | #70 | `chore/remove-unused-dependencies` | Removed `requests`, and the dev tools `factory-boy`, `faker` and `pytest-mock`, which nothing imported |
 | #69 | `feat/v1-ai-suggestion-explanation` | A written explanation of the worker suggestions (`?explain=true`, `AI_WORKER_SUGGESTION_EXPLANATION_ENABLED`); workers named #1, #2, never by name; the ranking stays in code. Wave 11 AI features done |
 | #68 | `feat/v1-ai-semantic-duplicates` | Duplicates by meaning (`AI_SEMANTIC_DUPLICATES_ENABLED`, migration `o3d4e5f6a7`): a report embedded and compared with originals of any type within 50 m and 48 h; similar enough marks it a duplicate |
