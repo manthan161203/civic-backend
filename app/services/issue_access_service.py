@@ -9,14 +9,13 @@ The rules are written once, as functions that narrow any statement with a
 for the async repositories.
 """
 
-import uuid
 from typing import TypeVar
 
 from sqlalchemy.orm import Query, Session
 
 from app.constants.enums import UserRole
 from app.core.deps import apply_admin_scope
-from app.core.exceptions import AuthorizationError, ResourceNotFoundError
+from app.core.exceptions import AuthorizationError
 from app.models.issue_model import Issue
 from app.models.user_model import User
 
@@ -70,12 +69,3 @@ def ensure_worker_may_read(issue: Issue, user: User) -> None:
 def scoped_issue_query(db: Session, user: User) -> Query:
     """Sync ``Issue`` query of what ``user`` may list, for the legacy routes."""
     return restrict_to_listable_issues(db.query(Issue), user)
-
-
-def get_readable_issue_or_404(db: Session, issue_id: uuid.UUID, user: User) -> Issue:
-    """Sync: one issue ``user`` may read, or 404 / 403, for the legacy routes."""
-    issue = restrict_to_readable_issues(db.query(Issue).filter(Issue.id == issue_id), user).first()
-    if issue is None:
-        raise ResourceNotFoundError("Issue", issue_id)
-    ensure_worker_may_read(issue, user)
-    return issue

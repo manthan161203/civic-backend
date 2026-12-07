@@ -4,6 +4,7 @@ import uuid
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity, IssueStatus
@@ -14,7 +15,10 @@ from app.models.user_model import User
 from app.repositories.admin_issue_repository import AdminIssueFilters
 from app.schemas.admin_issue_schemas import (
     AiFlag,
+    AutoAssignOpenResponse,
     BlockResponseRequest,
+    BulkIssueActionRequest,
+    BulkIssueActionResponse,
     BulkUnblockRequest,
     BulkUnblockResponse,
     IssueAssignRequest,
@@ -23,7 +27,13 @@ from app.schemas.admin_issue_schemas import (
 from app.schemas.api_response_schemas import ApiResponse, PageResponse
 from app.schemas.issue_schemas import IssueAdminResponse
 from app.schemas.admin_worker_schemas import WorkerSuggestionsResponse
-from app.services import admin_issue_service, admin_worker_service
+from app.schemas.squad_schemas import SquadCreateRequest, SquadResponse
+from app.services import (
+    admin_issue_service,
+    admin_squad_service,
+    admin_worker_service,
+    issue_export_service,
+)
 
 router = APIRouter(prefix="/admin/issues", tags=["Admin: issues"])
 
@@ -111,6 +121,79 @@ async def bulk_unblock(
         session, admin, body.issue_ids, body.admin_notes
     )
     return ApiResponse(data=result)
+
+
+@router.post(
+    "/bulk",
+    response_model=ApiResponse[BulkIssueActionResponse],
+    summary="Close, escalate, assign or reprioritise many issues in your area at once",
+    responses={
+        **ADMIN_ONLY,
+        400: {"description": "The worker is offline or not taking work"},
+        403: {"description": "Not an admin, or the worker is outside your area"},
+        404: {"description": "No such active worker"},
+        409: {"description": "Someone else is changing one of these issues right now"},
+        422: {"description": "No ids, more than 100, an unknown action or priority"},
+    },
+)
+async def act_on_many_issues(
+    body: BulkIssueActionRequest,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[BulkIssueActionResponse]:
+    return ApiResponse(data=await admin_issue_service.act_on_many(session, admin, body))
+
+
+@router.post(
+    "/auto-assign-open",
+    response_model=ApiResponse[AutoAssignOpenResponse],
+    summary="Route open, unassigned issues in your area to workers, escalated first",
+    responses=ADMIN_ONLY,
+)
+async def auto_assign_open_issues(
+    limit: int = Query(50, ge=1, le=200, description="Most issues to try in one call"),
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[AutoAssignOpenResponse]:
+    return ApiResponse(data=await admin_issue_service.auto_assign_open(session, admin, limit))
+
+
+@router.get(
+    "/export",
+    response_class=Response,
+    summary="Live issues in your area as CSV, newest first (at most 50,000 rows)",
+    responses={
+        **ADMIN_ONLY,
+        200: {
+            "content": {"text/csv": {}},
+            "description": "X-Export-Truncated: true when there were more rows",
+        },
+        422: {"description": "An unknown status, or days outside 1-365"},
+    },
+)
+async def export_issues(
+    status_filter: Optional[IssueStatus] = Query(None, alias="status"),
+    issue_type: Optional[str] = Query(None, max_length=100),
+    ward: Optional[str] = Query(None, max_length=200),
+    days: int = Query(30, ge=1, le=365),
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> Response:
+    export = await issue_export_service.export_issues(
+        session, admin, days=days, status=status_filter, issue_type=issue_type, ward=ward
+    )
+    return csv_response(export)
+
+
+def csv_response(export: issue_export_service.IssueExport) -> Response:
+    return Response(
+        content=export.csv_text,
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": "attachment; filename=issues_export.csv",
+            "X-Export-Truncated": "true" if export.is_truncated else "false",
+        },
+    )
 
 
 @router.post(
@@ -212,3 +295,42 @@ async def delete_issue(
     session: AsyncSession = Depends(get_async_session),
 ) -> None:
     await admin_issue_service.delete_issue(session, admin, issue_id)
+
+
+@router.post(
+    "/{issue_id}/squad",
+    response_model=ApiResponse[SquadResponse],
+    status_code=status.HTTP_201_CREATED,
+    summary="Put a lead worker and assistants from your area on the issue; the lead takes it",
+    responses={
+        **ISSUE_CHANGE,
+        400: {"description": "The issue is resolved or closed, or the lead turned it down"},
+        404: {
+            "description": "No live issue in your area, or a member is not an active worker in it"
+        },
+        409: {"description": "The issue already has a squad, or is being changed right now"},
+        422: {"description": "A worker listed twice, or more than 10 assistants"},
+    },
+)
+async def create_squad(
+    issue_id: uuid.UUID,
+    body: SquadCreateRequest,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[SquadResponse]:
+    squad = await admin_squad_service.create_squad(session, admin, issue_id, body)
+    return ApiResponse(data=squad)
+
+
+@router.get(
+    "/{issue_id}/squad",
+    response_model=ApiResponse[SquadResponse],
+    summary="The issue's squad",
+    responses={**ADMIN_ONLY, 404: {"description": "No live issue in your area, or no squad"}},
+)
+async def get_squad(
+    issue_id: uuid.UUID,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[SquadResponse]:
+    return ApiResponse(data=await admin_squad_service.get_squad(session, admin, issue_id))

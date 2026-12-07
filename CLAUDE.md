@@ -163,14 +163,17 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   (`leaderboard_service` on `RewardRepository`; paying and taking back a resolution in `rewards_service`),
   the notification inbox (`notification_inbox_service`), ward subscriptions (`ward_subscription_service`),
   what announcements a reader sees (`announcement_service`), an admin's issue actions, with one rule
-  for the assign and reassign routes (`admin_issue_service.assign_worker`; PATCH `assigned_worker_id` still
+  for the assign, reassign and bulk-assign routes (`admin_issue_service.assign_worker` and `act_on_many`; PATCH `assigned_worker_id` still
   checks only an active worker in scope, see the admin 2 roadmap item),
   the admin dashboard, charts, insights, ward digest and SLA-risk list (`admin_insight_service`),
   worker management and worker suggestions for an issue (`admin_worker_service`),
   citizens for admins (`admin_citizen_service`), admin accounts, role changes and user deletion (`admin_account_service`),
   override grants (`admin_override_service`; enforced in the scope helpers),
   admin messages (`admin_message_service`), announcements admins post (`admin_announcement_service`; the place an
-  admin targets is checked by `location_service.resolve_place_in_admin_scope`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  admin targets is checked by `location_service.resolve_place_in_admin_scope`), squads (`admin_squad_service`), the
+  admin CSV export (`issue_export_service`; formula-looking cells are neutralised), the admin auto-assign sweep
+  (`auto_assign_waiting_issue` in `issue_command_service`, also used after a reopen), geofences and geofence broadcasts
+  (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;

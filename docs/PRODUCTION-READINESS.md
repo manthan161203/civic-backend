@@ -349,17 +349,31 @@ setup; the AI features; then P5 and P6.
   - [ ] decide whether PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's
         rule (it accepts an offline worker, a worker who turned the issue down, and a finished
         issue)
-- [ ] admin 3, in two PRs:
+- [x] admin 3, in two PRs:
   - [x] messages and announcements on `/api/v1/admin` (`admin_message_service`,
         `admin_announcement_service`): an announcement's place must match its scope and lie in
         the admin's area (`location_service.resolve_place_in_admin_scope`), the places above it
         are filled in, state-wide is the super admin's; the push job sends a placeless ward,
         taluka or district announcement to nobody (it went to every citizen); messages take only
         their listed types and urgencies; legacy routes are adapters
-  - [ ] geofences and bulk (geofence) notifications
-- [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS,
-      heatmap; bulk assign and `auto-assign-open` inside the admin's scope; `create_squad` checks
-      its assistants
+  - [x] geofences and geofence broadcasts on `/api/v1/admin` (`admin_geofence_service`): a
+        broadcast reaches only people in the admin's area (an ad-hoc circle reached other
+        districts), its notifications, pushes and alert record are one transaction through the
+        outbox (it committed per recipient), title and body are bounded; moving or resizing a
+        zone runs the overlap check; a scoped admin with no area gets 403 (it created a
+        state-level zone it could not see); legacy routes are adapters
+- [ ] admin 4, in two PRs:
+  - [x] bulk actions, the auto-assign sweep, CSV export and squads on `/api/v1/admin/issues`
+        (`admin_issue_service.act_on_many` / `auto_assign_open`, `issue_export_service`,
+        `admin_squad_service`): bulk assign checks the worker like the assign route and skips
+        finished, deleted and refused issues (it took a worker from anywhere and reopened
+        resolved issues), an unknown priority is a 422 (it was a 500); the sweep worked (it
+        answered 500 on every call) and no longer alerts every super admin once per issue it
+        could not place; exported cells that start like a formula get an apostrophe; a squad's
+        lead and assistants must be active workers in the admin's area (assistants were never
+        checked) and a finished issue gets no squad; legacy routes are adapters
+  - [ ] moderation (flags; disputes, complaints and custom types moved earlier), SOS, heatmap
+        and time machine
 - [ ] sync (calls the same services as the online endpoints), public, setup
 - [ ] AI features, one PR each, each behind its own setting:
   - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
