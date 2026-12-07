@@ -58,3 +58,17 @@ def bounding_box(latitude: float, longitude: float, radius_km: float) -> Boundin
         longitude - longitude_delta,
         longitude + longitude_delta,
     )
+
+
+def is_circle_overlapping(
+    latitude_a: float,
+    longitude_a: float,
+    radius_a_km: float,
+    latitude_b: float,
+    longitude_b: float,
+    radius_b_km: float,
+) -> bool:
+    """Whether two circles overlap: their centres are closer than the sum of the radii."""
+    return (
+        haversine_km(latitude_a, longitude_a, latitude_b, longitude_b) < radius_a_km + radius_b_km
+    )

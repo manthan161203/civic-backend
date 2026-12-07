@@ -91,7 +91,7 @@ def test_pool_monitor_stops_without_waiting_out_the_interval():
     """
     import time
 
-    from app.services.pool_monitor import PoolHealthCheckThread
+    from app.services.pool_health_service import PoolHealthCheckThread
 
     thread = PoolHealthCheckThread(interval_seconds=300)
     thread.start()
@@ -111,7 +111,7 @@ def test_pool_health_handles_non_numeric_stats():
     `'N/A' < pool_size * 0.8` raised TypeError, so the endpoint reported
     "unknown" instead of a real assessment.
     """
-    from app.services.pool_monitor import assess_pool_health
+    from app.services.pool_health_service import assess_pool_health
 
     result = assess_pool_health({"checked_out": "N/A", "pool_size": 5, "overflow": "N/A"})
     assert result["status"] in ("healthy", "warning", "critical")

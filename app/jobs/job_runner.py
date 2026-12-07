@@ -24,7 +24,7 @@ from app.jobs.announcement_push_job import run_announcement_push_pass
 from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
 from app.jobs.cleanup_job import run_cleanup_pass
 from app.jobs.escalation_job import run_escalation_pass
-from app.services.pool_monitor import PoolHealthCheckThread
+from app.services.pool_health_service import PoolHealthCheckThread
 
 logger = get_logger("jobs")
 
