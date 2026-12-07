@@ -134,6 +134,18 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     },
     # Auto-assignment found no worker. This key was missing, so the alert raised a
     # KeyError and no admin was ever told an issue needed a worker by hand.
+    # An admin cleared or answered a worker's blocked task. Both keys were missing, so
+    # each route saved its change and then answered 500 on the KeyError.
+    "unblocked": {
+        "en": ("Task unblocked", "Your {issue_type} task in {ward} can go ahead: {admin_note}"),
+        "hi": ("कार्य अनब्लॉक हुआ", "{ward} में आपका {issue_type} कार्य आगे बढ़ सकता है: {admin_note}"),
+        "gu": ("કાર્ય અનબ્લોક થયું", "{ward} માં તમારું {issue_type} કાર્ય આગળ વધી શકે છે: {admin_note}"),
+    },
+    "block_response": {
+        "en": ("Reply about your blocked task", "{message}{proceed_note}"),
+        "hi": ("आपके रुके कार्य पर जवाब", "{message}{proceed_note}"),
+        "gu": ("તમારા અટકેલા કાર્ય પર જવાબ", "{message}{proceed_note}"),
+    },
     "manual_assignment_required": {
         "en": (
             "Issue needs a worker",
