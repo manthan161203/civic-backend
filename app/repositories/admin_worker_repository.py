@@ -176,7 +176,7 @@ class AdminWorkerRepository(BaseRepository[User]):
             )
             .group_by(Issue.assigned_worker_id)
         )
-        return {worker_id: int(count) for worker_id, count in rows.all()}
+        return {worker_id: int(count) for worker_id, count in rows.all() if worker_id is not None}
 
     async def list_shifts(
         self, worker_ids: Sequence[uuid.UUID]

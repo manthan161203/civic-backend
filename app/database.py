@@ -17,7 +17,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import QueuePool
 
 from app.core.config import settings
-from app.core.database import build_timeout_settings
+from app.core.database import build_sync_database_url, build_timeout_settings
 from app.core.logger import get_logger
 
 logger = get_logger("database")
@@ -61,7 +61,7 @@ class PoolStats:
 pool_stats = PoolStats()
 
 engine = create_engine(
-    settings.DATABASE_URL,
+    build_sync_database_url(settings.DATABASE_URL),
     poolclass=QueuePool,
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,

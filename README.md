@@ -154,6 +154,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #73 | `chore/dependency-upgrades` | fastapi 0.165, SQLAlchemy 2.1, uvicorn 0.55, pydantic 2.14, pytest-cov 7, anyio 4.16; the sync engine and Alembic pin psycopg2 (`build_sync_database_url`) |
 | #72 | `chore/log-and-sentry-hardening` | sentry-sdk 3 (`data_collection`), breadcrumbs only from WARNING, every logger masks phone, Aadhaar and email numbers, `X-Request-ID` checked, CORS headers on 413 and 429 |
 | #71 | `refactor/pyjwt-argon2` | Tokens on PyJWT and passwords on argon2-cffi (python-jose and passlib gone); stored hashes still verify and are redone at the next password sign-in; no accepted audit findings left |
 | #70 | `chore/remove-unused-dependencies` | Removed `requests`, and the dev tools `factory-boy`, `faker` and `pytest-mock`, which nothing imported |

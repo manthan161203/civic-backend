@@ -61,6 +61,7 @@ TEST_DATABASE_URL = os.environ.get(
 )
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
+from app.core.database import build_sync_database_url  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.models.location_model import District, Taluka, Ward  # noqa: E402
@@ -104,7 +105,7 @@ def engine():
             "drops every table, so TEST_DATABASE_URL must name a test database."
         )
 
-    eng = create_engine(TEST_DATABASE_URL, pool_pre_ping=True)
+    eng = create_engine(build_sync_database_url(TEST_DATABASE_URL), pool_pre_ping=True)
     # Import every model so Base.metadata is complete before create_all.
     import app.models  # noqa: F401
 

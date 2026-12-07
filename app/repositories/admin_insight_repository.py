@@ -195,4 +195,4 @@ class AdminInsightRepository(BaseRepository[Issue]):
             )
             .group_by(Issue.assigned_worker_id)
         )
-        return {worker_id: int(count) for worker_id, count in rows.all()}
+        return {worker_id: int(count) for worker_id, count in rows.all() if worker_id is not None}

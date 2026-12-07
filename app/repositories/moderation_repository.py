@@ -5,14 +5,14 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import Row, select, update
+from sqlalchemy import Select, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.constants.enums import FlagStatus
 from app.models.issue_comment_model import IssueComment
 from app.models.issue_flag_model import IssueFlag
 from app.models.issue_model import Issue
-from app.repositories.base_repository import BaseRepository
+from app.repositories.base_repository import AnyRow, BaseRepository
 
 AI_FLAG_SOURCE = "ai"
 
@@ -20,10 +20,10 @@ AI_FLAG_SOURCE = "ai"
 class ModerationRepository(BaseRepository[IssueFlag]):
     model = IssueFlag
 
-    async def claim_comments(self, now: datetime, limit: int) -> Sequence[Row[Any]]:
+    async def claim_comments(self, now: datetime, limit: int) -> Sequence[AnyRow]:
         """Mark up to ``limit`` unread comments read, oldest first; (id, issue id, body,
         is_internal) for each. SKIP LOCKED, so two jobs processes never take the same one."""
-        waiting = (
+        waiting: Select[Any] = (
             select(IssueComment.id)
             .where(IssueComment.moderated_at.is_(None))
             .order_by(IssueComment.created_at)
@@ -41,7 +41,7 @@ class ModerationRepository(BaseRepository[IssueFlag]):
         )
         return rows.all()
 
-    async def claim_issues(self, now: datetime, limit: int) -> Sequence[Row[Any]]:
+    async def claim_issues(self, now: datetime, limit: int) -> Sequence[AnyRow]:
         """The same for issue descriptions; (id, description) for each."""
         waiting = (
             select(Issue.id)

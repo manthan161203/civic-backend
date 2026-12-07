@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import ScalarResult, Select, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.constants.issues import OPEN_ISSUE_STATUSES
@@ -20,7 +20,7 @@ from app.models.issue_model import Issue
 from app.models.issue_comment_model import IssueComment
 from app.models.issue_vote_model import IssueVote
 from app.models.user_model import User
-from app.repositories.base_repository import BaseRepository
+from app.repositories.base_repository import AnySelect, BaseRepository
 from app.services.issue_access_service import (
     restrict_to_listable_issues,
     restrict_to_readable_issues,
@@ -44,7 +44,9 @@ class IssueRepository(BaseRepository[Issue]):
 
     def select_following(self, user_id: uuid.UUID) -> Select[Any]:
         """Issues the user upvoted, other than their own (those are under "My issues")."""
-        upvoted_issue_ids = select(IssueVote.issue_id).where(IssueVote.user_id == user_id)
+        upvoted_issue_ids: Select[Any] = select(IssueVote.issue_id).where(
+            IssueVote.user_id == user_id
+        )
         return select_issues_with_people().where(
             Issue.id.in_(upvoted_issue_ids),
             Issue.is_deleted.is_(False),
@@ -136,7 +138,7 @@ class IssueRepository(BaseRepository[Issue]):
             )
         )
         return [
-            (issue_id, list(embedding))
+            (issue_id, list(embedding or []))
             for issue_id, issue_latitude, issue_longitude, embedding in rows.all()
             if haversine_meters(latitude, longitude, issue_latitude, issue_longitude)
             <= DUPLICATE_RADIUS_METERS
@@ -217,7 +219,7 @@ class IssueRepository(BaseRepository[Issue]):
         issue_ids = list(issue_ids)
         if not issue_ids:
             return {}
-        statement = select(IssueComment.issue_id, func.count(IssueComment.id)).where(
+        statement: AnySelect = select(IssueComment.issue_id, func.count(IssueComment.id)).where(
             IssueComment.issue_id.in_(issue_ids)
         )
         if not include_internal:
@@ -231,7 +233,7 @@ class IssueRepository(BaseRepository[Issue]):
         issue_ids = list(issue_ids)
         if not issue_ids:
             return set()
-        rows = await self.session.scalars(
+        rows: ScalarResult[Any] = await self.session.scalars(
             select(IssueVote.issue_id).where(
                 IssueVote.user_id == user_id, IssueVote.issue_id.in_(issue_ids)
             )

@@ -2,9 +2,9 @@
 
 import uuid
 from collections.abc import Iterable
-from typing import Optional
+from typing import Any, Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import ScalarResult, delete, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models.issue_bookmark_model import IssueBookmark
@@ -49,7 +49,7 @@ class BookmarkRepository(BaseRepository[IssueBookmark]):
         issue_ids = list(issue_ids)
         if not issue_ids:
             return set()
-        rows = await self.session.scalars(
+        rows: ScalarResult[Any] = await self.session.scalars(
             select(IssueBookmark.issue_id).where(
                 IssueBookmark.user_id == user_id, IssueBookmark.issue_id.in_(issue_ids)
             )
