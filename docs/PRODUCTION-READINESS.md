@@ -341,8 +341,11 @@ setup; the AI features; then P5 and P6.
         ones above it are filled in; deletion is checked through `user_in_area`; deactivating
         a citizen or deleting a user ends every session; a former worker's open tasks reopen;
         the sync `token_service.revoke_all_user_tokens` is gone
-  - [ ] overrides that apply: the scope helpers also allow an admin's active grants (decided
-        2026-12-07; they were stored and listed but never read)
+  - [x] overrides that apply (decided 2026-12-07; they were stored and listed but never read):
+        `apply_admin_scope`, `user_scope_filter` and `WardRepository.is_in_admin_scope` allow
+        an admin's live grants beside their own area, a taluka grant covering its wards and a
+        district grant its talukas; grants on `/api/v1/admin/overrides` name a real place and
+        last 1 minute to 30 days or until revoked; grants and revocations are audited
   - [ ] decide whether PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's
         rule (it accepts an offline worker, a worker who turned the issue down, and a finished
         issue)

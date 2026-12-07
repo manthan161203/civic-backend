@@ -104,6 +104,9 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   and `require_role_async(UserRole...)` under `/api/v1`.
 - **Scope:** `get_admin_scope_filter`, `apply_admin_scope` and `user_scope_filter` in
   `app/core/deps.py` limit admins to their district, taluka or ward. They fail closed with `DENY_ALL`.
+  `apply_admin_scope` and `user_scope_filter` also allow the places in an admin's live override
+  grants (`admin_overrides`, granted by the super admin; not revoked, not expired); a scope check
+  that reads `get_admin_scope_filter` directly must add `granted_ward_ids` itself.
   `user_in_area` matches a user through their ward and taluka as well as their own columns, because
   workers often have only a ward recorded; assigning or routing a worker always goes through it.
 - **Login paths:** phone OTP, password, Google, Aadhaar, worker invitation.
@@ -164,7 +167,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   checks only an active worker in scope, see the admin 2 roadmap item),
   the admin dashboard, charts, insights, ward digest and SLA-risk list (`admin_insight_service`),
   worker management and worker suggestions for an issue (`admin_worker_service`),
-  citizens for admins (`admin_citizen_service`), admin accounts, role changes and user deletion (`admin_account_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  citizens for admins (`admin_citizen_service`), admin accounts, role changes and user deletion (`admin_account_service`),
+  override grants (`admin_override_service`; enforced in the scope helpers), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
