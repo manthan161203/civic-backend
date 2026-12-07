@@ -314,14 +314,19 @@ setup; the AI features; then P5 and P6.
         after one try (B23); the "needs a worker" admin alert saves; migration `l0a1b2c3d4`
         indexes the inbox and `users.fcm_token`; legacy routes are adapters; notification,
         announcement and ward-subscription models renamed to `*_model.py` and typed
-- [ ] admin 1, in two PRs:
+- [x] admin 1, in two PRs:
   - [x] issues on `/api/v1/admin/issues` and `/api/v1/admin/me/scope` (`admin_issue_service`,
         `AdminIssueRepository`): one assignment rule for the assign and reassign routes (an unfinished live
         issue in the area; an active, online, available worker in the area under the task limit
         who has not turned it down); every action under the issue's row lock and only on live
         issues in the area; unblock and block replies no longer 500 (missing templates); the bulk
         unblock is one scoped statement and tells each worker; legacy routes are adapters
-  - [ ] dashboard, analytics, insights; AI ward digest and an explained SLA-breach risk list
+  - [x] dashboard, analytics and insights on `/api/v1/admin` (`admin_insight_service`,
+        `AdminInsightRepository`): counts in SQL over the area without deleted issues, "resolved
+        today" from local midnight including closed issues, online workers in the area, charts by
+        local day, the written summary cached in Redis; the ward digest
+        (`AI_WARD_DIGEST_ENABLED`) and the SLA-risk list ranked in code and explained by Gemini
+        (`AI_SLA_RISK_ENABLED`), both answering with their numbers and no text without a key
 - [ ] admin 2: workers, citizens, sub-admins, overrides; worker-assignment suggestions ranked by
       distance, workload and scope (Gemini only explains the ranking); then delete the sync
       `token_service.revoke_all_user_tokens`, which only the legacy admin routes use; decide
