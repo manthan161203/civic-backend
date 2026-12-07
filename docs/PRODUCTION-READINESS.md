@@ -327,11 +327,18 @@ setup; the AI features; then P5 and P6.
         local day, the written summary cached in Redis; the ward digest
         (`AI_WARD_DIGEST_ENABLED`) and the SLA-risk list ranked in code and explained by Gemini
         (`AI_SLA_RISK_ENABLED`), both answering with their numbers and no text without a key
-- [ ] admin 2: workers, citizens, sub-admins, overrides; worker-assignment suggestions ranked by
-      distance, workload and scope (Gemini only explains the ranking); then delete the sync
-      `token_service.revoke_all_user_tokens`, which only the legacy admin routes use; decide
-      whether PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's rule (it
-      accepts an offline worker, a worker who turned the issue down, and a finished issue)
+- [ ] admin 2, in two PRs:
+  - [x] workers on `/api/v1/admin/workers` (`admin_worker_service`, `AdminWorkerRepository`):
+        list, invite (temporary password returned when the email fails), edit, deactivate (every
+        session ends and pushes stop, also when an edit sets `is_active` false), reactivate,
+        locations, profile and report counted as on every board, never a phone for a missing
+        name; suggestions for an issue at `/api/v1/admin/issues/{id}/worker-suggestions`, ranked in
+        code by availability, shift, distance and workload with plain reasons (a Gemini
+        explanation of the ranking waits for the AI features); legacy routes are adapters
+  - [ ] citizens, sub-admins, roles, user deletion, overrides; then delete the sync
+        `token_service.revoke_all_user_tokens`; decide whether PATCH `/issues/{id}` with
+        `assigned_worker_id` takes the assign route's rule (it accepts an offline worker, a
+        worker who turned the issue down, and a finished issue)
 - [ ] admin 3: messages, announcements, geofences, bulk notifications
 - [ ] admin 4: squads, moderation (flags, disputes, complaints, custom types), export, SOS,
       heatmap; bulk assign and `auto-assign-open` inside the admin's scope; `create_squad` checks
@@ -344,6 +351,8 @@ setup; the AI features; then P5 and P6.
   - [ ] moderation of comments and descriptions into the moderation queue, never a silent drop
   - [ ] translation of issue text and comments for workers and admins, keeping the original
   - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule
+  - [ ] a written explanation of the worker suggestions (moved here from admin 2, which ranks and
+        gives the reasons in code), behind its own setting
 
 ## P5. Hardening
 

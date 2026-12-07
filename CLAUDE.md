@@ -162,7 +162,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   what announcements a reader sees (`announcement_service`), an admin's issue actions, with one rule
   for the assign and reassign routes (`admin_issue_service.assign_worker`; PATCH `assigned_worker_id` still
   checks only an active worker in scope, see the admin 2 roadmap item),
-  the admin dashboard, charts, insights, ward digest and SLA-risk list (`admin_insight_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  the admin dashboard, charts, insights, ward digest and SLA-risk list (`admin_insight_service`),
+  worker management and worker suggestions for an issue (`admin_worker_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
