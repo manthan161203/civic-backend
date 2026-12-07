@@ -402,7 +402,12 @@ setup; the AI features; then P5 and P6.
         after-photo of another place or an unfixed problem is a poor resolution, which alerts the
         admins over the issue and lists it under the poor-resolution review, and the resolution
         stands; stored photos are read back only from our uploads folder or Cloudinary account
-  - [ ] moderation of comments and descriptions into the moderation queue, never a silent drop
+  - [x] moderation (`moderation_service`, run by the jobs process, `AI_MODERATION_ENABLED`):
+        each new public comment and issue description is read once (`moderated_at`); abuse,
+        hate, harassment, sexual content, threats and spam become a pending flag with
+        `source` "ai" and no reporter in the admins' queue (`GET /api/v1/admin/flags`); nothing
+        is hidden or deleted (the owner's choice), and text the model could not read is
+        retried on the next pass
   - [ ] translation of issue text and comments for workers and admins, keeping the original
   - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule
   - [ ] a written explanation of the worker suggestions (moved here from admin 2, which ranks and

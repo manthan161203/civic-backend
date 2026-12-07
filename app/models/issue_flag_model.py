@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, Text, func, text
+from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Index, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -28,10 +28,11 @@ class IssueFlag(Base):
     __tablename__ = "issue_flags"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    reporter_id: Mapped[uuid.UUID] = mapped_column(
+    # NULL for a flag AI moderation raised (source "ai"); a citizen's flag always names them.
+    reporter_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
 
@@ -59,11 +60,33 @@ class IssueFlag(Base):
         default="pending",
         index=True,
     )
+    source: Mapped[str] = mapped_column(
+        Enum("citizen", "ai", name="flag_source"),
+        nullable=False,
+        default="citizen",
+        server_default="citizen",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
     __table_args__ = (
+        CheckConstraint(
+            "source = 'ai' OR reporter_id IS NOT NULL", name="ck_issue_flags_citizen_reporter"
+        ),
+        # AI moderation flags an issue's description, or a comment, once.
+        Index(
+            "uq_issue_flags_ai_issue",
+            "issue_id",
+            unique=True,
+            postgresql_where=text("source = 'ai' AND comment_id IS NULL"),
+        ),
+        Index(
+            "uq_issue_flags_ai_comment",
+            "comment_id",
+            unique=True,
+            postgresql_where=text("source = 'ai' AND comment_id IS NOT NULL"),
+        ),
         Index(
             "uq_issue_flags_reporter_issue",
             "reporter_id",
@@ -80,6 +103,6 @@ class IssueFlag(Base):
         ),
     )
 
-    reporter: Mapped["User"] = relationship("User")
+    reporter: Mapped[Optional["User"]] = relationship("User")
     issue: Mapped["Issue"] = relationship("Issue")
     comment: Mapped[Optional["IssueComment"]] = relationship("IssueComment")

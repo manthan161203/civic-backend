@@ -90,7 +90,8 @@ lock on a dedicated connection, so a second runner cannot process a cycle twice.
 
 Requests never call the push or SMS providers. They queue messages in `outbox_messages` in the
 same transaction as the change, and the jobs process delivers them every `OUTBOX_POLL_SECONDS`
-with retries (`app/services/outbox_service.py`). Locally, run `make run-jobs` to see push
+with retries (`app/services/outbox_service.py`). On the same beat it runs one batch of AI
+moderation (`app/services/moderation_service.py`). Locally, run `make run-jobs` to see push
 notifications and status SMS arrive (with the `console` backends they are logged there). Sign-in
 codes are the exception and are still sent by the API.
 
@@ -130,6 +131,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `AI_WARD_DIGEST_ENABLED` | The written weekly ward digest for admins (`/api/v1/admin/insights/ward-digest`; default true; its numbers stay when false) |
 | `AI_REPORT_ASSIST_ENABLED`, `AI_REPORT_ASSISTS_PER_USER_PER_DAY` | Draft reports from a photo, voice note or text (`/api/v1/ai/report-assist`; default true, 20 per user per day; "unavailable" when false or without a key) |
 | `AI_RESOLUTION_CHECK_ENABLED` | Compare a resolution's after-photo with the before-photo on `GEMINI_SMART_MODEL` (default true); a mismatch goes to admin review; when false the after-photo is checked alone |
+| `AI_MODERATION_ENABLED` | The jobs process reads new comments and issue descriptions; abuse and spam become AI flags in the admins' moderation queue (default true; nothing is hidden) |
 | `AI_SLA_RISK_ENABLED` | The written explanation of the SLA-risk list (`/api/v1/admin/insights/sla-risks`; default true; the list stays when false) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |
@@ -149,6 +151,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #66 | `feat/v1-ai-moderation` | AI moderation (`AI_MODERATION_ENABLED`, migration `n2c3d4e5f6`): the jobs process reads new comments and descriptions; abuse and spam become `source: "ai"` flags in the admins' queue; nothing is hidden |
 | #65 | `feat/v1-ai-resolution-check` | The resolution check compares the after-photo with the before-photo (`AI_RESOLUTION_CHECK_ENABLED`); another place or an unfixed problem goes to admin review and the resolution stands |
 | #64 | `feat/v1-ai-report-assist` | Report assist: `POST /api/v1/ai/report-assist` drafts a report (category, severity, description in en, hi or gu) from a photo, voice note or text; nothing is filed; behind `AI_REPORT_ASSIST_ENABLED`, 20 per user per day |
 | #63 | `feat/sentry-setup` | Sentry for both processes and without personal data: one `init_sentry` in `app/core/sentry.py`, now also called by the jobs process (before, only the API reported); no local variables, request bodies, cookies, query strings, client addresses or non-plain headers, query strings stripped from breadcrumbs and HTTP spans, phone/code/Aadhaar/token field names scrubbed; events tagged with the process |

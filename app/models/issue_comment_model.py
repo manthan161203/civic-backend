@@ -8,7 +8,7 @@ Each comment is scoped to a single issue and has a single author.
 
 import uuid
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Text, func
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Text, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import backref, relationship
 
@@ -39,6 +39,16 @@ class IssueComment(Base):
     body = Column(Text, nullable=False)
     is_internal = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # When AI moderation read the body; NULL means not yet (moderation_job).
+    moderated_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index(
+            "ix_issue_comments_awaiting_moderation",
+            "created_at",
+            postgresql_where=text("moderated_at IS NULL"),
+        ),
+    )
 
     issue = relationship("Issue", back_populates="comments")
     author = relationship("User")

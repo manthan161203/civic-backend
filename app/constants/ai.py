@@ -15,6 +15,7 @@ class AiFeature(StrEnum):
     SLA_RISK = "sla_risk"
     REPORT_ASSIST = "report_assist"
     COMPARE_RESOLUTION = "compare_resolution"
+    MODERATE = "moderate"
 
 
 # US dollars per million tokens (input, output including thinking), from the Gemini API

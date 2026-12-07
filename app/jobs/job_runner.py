@@ -87,7 +87,24 @@ async def run_jobs_loop() -> None:
             last_streak_date = await asyncio.to_thread(run_locked_cycle, last_streak_date)
             next_cycle_at = time.monotonic() + JOBS_INTERVAL_SECONDS
         await asyncio.to_thread(run_outbox_pass)
+        await run_moderation()
         await asyncio.sleep(settings.OUTBOX_POLL_SECONDS)
+
+
+async def run_moderation() -> int:
+    """One batch of AI moderation (``moderation_service``); a failure is logged, never raised."""
+    from app.core.database import AsyncSessionLocal
+    from app.services.moderation_service import is_enabled, run_moderation_pass
+
+    if not is_enabled():
+        return 0
+    async with AsyncSessionLocal() as session:
+        try:
+            return await run_moderation_pass(session)
+        except Exception as e:
+            logger.error(f"AI moderation pass failed: {e}", exc_info=True)
+            await session.rollback()
+            return 0
 
 
 def run_outbox_pass() -> int:

@@ -60,6 +60,11 @@ class Issue(Base):
             postgresql_where=text("is_deleted = false"),
         ),
         Index("ix_issues_parent_issue_id", "parent_issue_id"),
+        Index(
+            "ix_issues_awaiting_moderation",
+            "created_at",
+            postgresql_where=text("moderated_at IS NULL"),
+        ),
         Index("ix_issues_ward_status_created", "ward_id", "status", "created_at"),
         Index("ix_issues_reporter_created", "reporter_id", "created_at"),
         Index(
@@ -163,6 +168,8 @@ class Issue(Base):
         String, nullable=True
     )  # good / partial / poor
     ai_resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # When AI moderation read the description; NULL means not yet (moderation_job).
+    moderated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     resolution_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     citizen_rating: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
