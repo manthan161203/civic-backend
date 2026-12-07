@@ -431,3 +431,42 @@ async def geocode_ward(session: AsyncSession, admin: User, ward_id: uuid.UUID) -
     await session.commit()
     logger.info("Geocoded ward %s: %s, %s", ward.name, ward.centroid_lat, ward.centroid_lon)
     return ward
+
+
+async def resolve_place_in_admin_scope(
+    session: AsyncSession, admin: User, level: str, place_id: uuid.UUID
+) -> tuple[Optional[uuid.UUID], Optional[uuid.UUID], uuid.UUID]:
+    """(ward, taluka, district) for a place an admin targets; 404 unknown, 403 outside their area.
+
+    A ward fills in its taluka and district, a taluka its district. A ward counts as inside
+    the area through the admin's own scope or a live override grant
+    (``WardRepository.is_in_admin_scope``); a taluka only for its taluka or district admin,
+    a district only for its district admin. The super admin may target any place.
+    """
+    is_super = admin.role == UserRole.ADMIN
+    if level == LocationLevel.WARD:
+        wards = WardRepository(session)
+        place = await wards.find_place_ids(place_id)
+        if place is None:
+            raise ResourceNotFoundError("Ward", place_id)
+        if not await wards.is_in_admin_scope(place_id, admin):
+            raise AuthorizationError("target", "a ward outside your area")
+        return place_id, place[0], place[1]
+    if level == LocationLevel.TALUKA:
+        taluka = await session.get(Taluka, place_id)
+        if taluka is None:
+            raise ResourceNotFoundError("Taluka", place_id)
+        is_own = (admin.role == UserRole.TALUKA_ADMIN and admin.taluka_id == taluka.id) or (
+            admin.role == UserRole.DISTRICT_ADMIN and admin.district_id == taluka.district_id
+        )
+        if not (is_super or is_own):
+            raise AuthorizationError("target", "a taluka outside your area")
+        return None, taluka.id, taluka.district_id
+    district = await session.get(District, place_id)
+    if district is None:
+        raise ResourceNotFoundError("District", place_id)
+    if not (
+        is_super or (admin.role == UserRole.DISTRICT_ADMIN and admin.district_id == district.id)
+    ):
+        raise AuthorizationError("target", "a district outside your area")
+    return None, None, district.id
