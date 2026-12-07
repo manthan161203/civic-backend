@@ -58,8 +58,7 @@ one is reviewed, not exploitable here, and leaves the list as soon as its cause 
 
 | Advisory | Package | Why it does not apply | Leaves when |
 |---|---|---|---|
-| PYSEC-2026-1325 (CVE-2024-23342) | `ecdsa` 0.19.2 | A timing attack on ECDSA *signing*. Civic signs tokens with HMAC only; `ecdsa` is installed only as a dependency of `python-jose`. | `python-jose` is replaced (P5) |
-| PYSEC-2026-4298 (CVE-2026-85394) | `python-jose` 3.5.0 | Forging HS256 tokens needs the service to hold an asymmetric public key and not restrict algorithms. Civic decodes with `algorithms=[settings.ALGORITHM]` (`app/core/security.py`) and `validate_settings` only allows HS256/384/512 (`app/core/config.py`). | `python-jose` is replaced by `pyjwt` (P5) |
+| (none) | | `ecdsa` and `python-jose` left with the pyjwt + argon2-cffi PR | |
 
 ## P1. Tooling and safety net
 
@@ -218,7 +217,7 @@ setup; the AI features; then P5 and P6.
   - [x] database timeouts, pool size per process, graceful shutdown, jobs runner (B11)
   - [x] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G). Two
         third-party warnings remain: anyio's pytest plugin (fixed upstream, goes with the
-        dependency upgrades) and passlib's argon2 handler (goes with pyjwt + argon2-cffi in P5)
+        dependency upgrades) and passlib's argon2 handler (gone with pyjwt + argon2-cffi in P5)
 - [x] Many concurrent users:
   - [x] outbox table drained by the jobs process for push and status SMS (B8). Worker-invitation
         email is already async (aiosmtplib) and stays inline; post-upload AI classification moves
@@ -428,7 +427,9 @@ setup; the AI features; then P5 and P6.
 - [x] Redis-backed rate limiting, with `FORWARDED_ALLOW_IPS` documented. Done in P4 ("Many
       concurrent users").
 - [ ] Refresh-token reuse detection, with a short grace for two refreshes at the same moment.
-- [ ] Replace `python-jose` and `passlib` with `pyjwt` and `argon2-cffi`.
+- [x] Replace `python-jose` and `passlib` with `pyjwt` and `argon2-cffi`: the stored Argon2id hashes
+      still verify and are redone with argon2-cffi's parameters at the next password sign-in;
+      tokens are unchanged; the two accepted audit findings (`ecdsa`, `python-jose`) are gone.
 - [ ] Mask phone numbers in logs (31 calls), send Sentry breadcrumbs only at WARNING, validate
       `X-Request-ID`, add CORS headers to 413 and 429 responses; move to sentry-sdk 3.
 - [ ] Indexes on `issues(latitude, longitude)` and `parent_issue_id`; SOS broadcast as a bounded

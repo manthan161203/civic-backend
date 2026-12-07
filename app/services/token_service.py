@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
 
-from jose import JWTError, jwt
+import jwt
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -56,7 +56,7 @@ def read_refresh_token_subject(token: str) -> Optional[str]:
     """The user id in a well-signed, unexpired refresh token, or None. Does not check revocation."""
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-    except JWTError as error:
+    except jwt.PyJWTError as error:
         logger.warning("Refresh token rejected: %s", error)
         return None
     if payload.get("type") != REFRESH_TOKEN_TYPE:

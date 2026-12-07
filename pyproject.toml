@@ -11,7 +11,6 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "aiosmtplib",
     "alembic",
-    # passlib's argon2 hasher needs this backend; nothing imports it by name.
     "argon2-cffi",
     "asyncpg",
     "bleach",
@@ -26,13 +25,12 @@ dependencies = [
     "httpx",
     # Sentry's Starlette integration imports starlette.templating at startup, which needs jinja2.
     "jinja2",
-    "passlib",
     # The Postgres driver SQLAlchemy loads from the database URL; nothing imports it by name.
     "psycopg2-binary",
     "pydantic",
     "pydantic-settings",
-    "python-jose",
     # FastAPI needs this to parse uploads and form fields; nothing imports it by name.
+    "pyjwt",
     "python-multipart",
     "redis",
     "sentry-sdk",

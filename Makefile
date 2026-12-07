@@ -12,7 +12,7 @@ LOW_PRIORITY := nice -n 19 $(shell command -v ionice >/dev/null 2>&1 && echo ion
 RUN := uv run --frozen
 # Accepted pip-audit findings. Each needs a reason in docs/PRODUCTION-READINESS.md
 # ("Accepted dependency findings") and leaves this list as soon as a fix can be installed.
-ACCEPTED_VULNERABILITIES := PYSEC-2026-1325 PYSEC-2026-4298
+ACCEPTED_VULNERABILITIES :=
 AUDIT_REQUIREMENTS_FILE := $(shell mktemp -u /tmp/civic-backend-audit-XXXXXX.txt)
 # CI provides Postgres as a service container, so the targets below skip starting their own.
 # GitHub Actions sets CI=true.
