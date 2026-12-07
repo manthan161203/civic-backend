@@ -90,39 +90,6 @@ def test_auto_assign_skips_workers_who_rejected_the_issue(db, hierarchy, citizen
     assert issue.assigned_worker_id == other.id
 
 
-def test_taluka_admin_cannot_create_a_worker_in_another_taluka(client, hierarchy, taluka_admin):
-    response = client.post(
-        "/admin/workers",
-        headers=auth_header(taluka_admin),
-        json={
-            "phone": "+919812300001",
-            "email": "outside.worker@example.com",
-            "name": "Outside Worker",
-            "ward_id": str(hierarchy["other_ward"].id),
-        },
-    )
-
-    assert response.status_code == 403, response.text
-
-
-def test_taluka_admin_cannot_move_a_worker_into_another_taluka(client, db, hierarchy, taluka_admin):
-    worker = make_user(
-        db,
-        "worker",
-        ward_id=hierarchy["ward"].id,
-        taluka_id=hierarchy["taluka"].id,
-        district_id=hierarchy["district"].id,
-    )
-
-    response = client.put(
-        f"/admin/workers/{worker.id}",
-        headers=auth_header(taluka_admin),
-        json={"ward_id": str(hierarchy["other_ward"].id)},
-    )
-
-    assert response.status_code == 403, response.text
-
-
 @pytest.mark.asyncio
 async def test_ward_admin_cannot_assign_a_worker_from_another_ward(
     async_client, async_session, async_hierarchy

@@ -20,7 +20,6 @@ Frontend Integration Notes:
 """
 
 import re
-import secrets
 import uuid
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
@@ -41,7 +40,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueSeverity
-from app.constants.issues import FINISHED_ISSUE_STATUSES, UNNAMED_WORKER_LABEL
 from app.core.database import get_async_session
 from app.core.deps import (
     apply_admin_scope,
@@ -51,13 +49,22 @@ from app.core.deps import (
     user_scope_filter,
 )
 from app.core.logger import get_logger
-from app.core.security import hash_password
-from app.services import admin_insight_service, admin_issue_service, leaderboard_service
+from app.services import (
+    admin_insight_service,
+    admin_issue_service,
+    admin_worker_service,
+    leaderboard_service,
+)
+from app.repositories.admin_worker_repository import WorkerFilters
+from app.schemas.admin_worker_schemas import (
+    WorkerCreateRequest,
+    WorkerInvitationResponse,
+    WorkerUpdateRequest,
+)
 from app.schemas.admin_insight_schemas import AdminDashboardResponse
 from app.repositories.admin_issue_repository import AdminIssueFilters
 from app.schemas.admin_issue_schemas import AdminScopeResponse, BlockResponseRequest
 from app.core.pagination import PageParams
-from app.services.email_service import send_worker_invitation
 from app.database import get_db
 from app.models.announcement_model import Announcement
 from app.models.geofence import Geofence
@@ -69,14 +76,11 @@ from app.models.user_model import User
 from app.core.config import settings
 from app.schemas.admin import (
     AssignWorker,
-    CreateWorker,
     CreateGeofenceRequest,
     GeofenceListResponse,
     GeofenceResponse,
-    UpdateWorker,
     UpdateSubAdmin,
     UpdateGeofenceRequest,
-    WorkerInvitationResult,
 )
 from app.schemas.auth_schemas import UserResponse
 
@@ -763,8 +767,8 @@ async def get_my_scope(
 # ── Workers ───────────────────────────────────────────────────────────────────
 
 
-@router.get("/workers", response_model=Dict)
-def list_workers(
+@router.get("/workers", response_model=Dict, summary="Legacy: use GET /api/v1/admin/workers")
+async def list_workers(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
     is_online: Optional[bool] = Query(None),
@@ -776,418 +780,95 @@ def list_workers(
     ward: Optional[str] = Query(None),
     department: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """List workers in the admin's scope. **Roles**: any admin.
-
-    Query params:
-      - is_active: true/false to list active or deactivated workers.
-      - pending_invite: true lists workers who still hold the temporary password
-        they were invited with — i.e. they have never signed in.
-
-    `pending_invite` exists because the console's "Invited workers" tab used to
-    approximate it with ``is_active=false``, which is a different set entirely:
-    deactivated workers. The two never overlap, so that tab listed people who
-    could not be re-invited while hiding everyone who was actually waiting on an
-    invitation.
-    """
-    try:
-        # Filter on the role directly. This used to call get_users_by_role(),
-        # which ends in .all(), pull every worker row into Python, and send the
-        # UUIDs straight back to Postgres as an IN list — which also blows past
-        # the bind-parameter limit once the worker table is large.
-        query = db.query(User).filter(User.role == "worker")
-        if is_active is None:
-            query = query.filter(User.is_active == True)  # noqa: E712
-
-        if is_active is not None:
-            query = query.filter(User.is_active == is_active)
-
-        if pending_invite is not None:
-            # An invitation is only outstanding while the account is still
-            # usable; a deactivated worker holding a temporary password is not
-            # waiting on anything, and offering to re-send to them would create
-            # a working sign-in link for a disabled account.
-            if pending_invite:
-                query = query.filter(
-                    User.must_change_password == True,  # noqa: E712
-                    User.is_active == True,  # noqa: E712
-                )
-            else:
-                query = query.filter(User.must_change_password == False)  # noqa: E712
-
-        # Scope by location FK when available
-        scope = user_scope_filter(current_user)
-        if scope:
-            query = query.filter(*scope)
-
-        if is_online is not None:
-            query = query.filter(User.is_online == is_online)
-        if ward:
-            query = query.filter(User.ward == ward)
-        if department:
-            query = query.filter(User.department == department)
-        if search:
-            like = f"%{search}%"
-            query = query.filter((User.name.ilike(like)) | (User.phone.ilike(like)))
-
-        total = query.count()
-        workers = query.order_by(User.name).offset((page - 1) * size).limit(size).all()
-    except Exception as e:
-        logger.error(f"Error listing workers: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch workers.")
-
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    workers = await admin_worker_service.list_workers(
+        session,
+        current_user,
+        WorkerFilters(
+            is_online=is_online,
+            is_active=True if is_active is None else is_active,
+            pending_invite=pending_invite,
+            ward=ward,
+            department=department,
+            search=search,
+        ),
+        PageParams(page=page, size=size),
+    )
     return {
-        "items": [UserResponse.model_validate(w).model_dump() for w in workers],
-        "total": total,
+        "items": [worker.model_dump() for worker in workers.items],
+        "total": workers.total,
         "page": page,
         "size": size,
     }
 
 
-async def _try_send_invitation(
-    *, to_email: str, worker_name: str, phone: str, temp_password: str
-) -> bool:
-    """Send the invitation, converting any failure into a False return.
-
-    The password hash is committed before this runs, so an exception escaping
-    here would leave the worker holding a credential that no longer exists
-    anywhere in readable form. Delivery is allowed to fail; losing the password
-    is not.
-    """
-    try:
-        return await send_worker_invitation(
-            to_email=to_email,
-            worker_name=worker_name,
-            phone=phone,
-            temp_password=temp_password,
-        )
-    except Exception as e:
-        logger.error("Invitation email raised %s: %s", type(e).__name__, e, exc_info=True)
-        return False
-
-
-def _invitation_result(
-    worker: User, temp_password: str, email_sent: bool
-) -> WorkerInvitationResult:
-    """Build the invitation response, disclosing the password only when needed.
-
-    Only the hash is stored, so if the worker did not receive the email this is
-    the last place the password exists. The console email backend counts as "not
-    delivered" — it logs a redacted message and sends nothing.
-    """
-    delivered = email_sent and settings.EMAIL_BACKEND != "console"
-    if delivered:
-        message = f"Invitation email sent to {worker.email}."
-    elif settings.EMAIL_BACKEND == "console":
-        message = (
-            "EMAIL_BACKEND is 'console', so no email was sent. "
-            "Give the temporary password below to the worker."
-        )
-    else:
-        message = (
-            "The invitation email could not be delivered. Give the temporary "
-            "password below to the worker, or call the resend endpoint once "
-            "email is working again."
-        )
-        logger.error(
-            "Invitation email delivery failed for worker %s (%s)",
-            worker.id,
-            worker.email,
-        )
-
-    return WorkerInvitationResult(
-        user=UserResponse.model_validate(worker),
-        invitation_email_sent=delivered,
-        temp_password=None if delivered else temp_password,
-        message=message,
-    )
-
-
-@router.post("/workers", response_model=WorkerInvitationResult, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/workers",
+    response_model=WorkerInvitationResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use POST /api/v1/admin/workers",
+)
 async def create_worker(
-    body: CreateWorker,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Create a new worker account.
-
-    Generates a temporary password and sends an invitation email to the worker.
-    The worker starts as inactive (is_active=False) and must change the password
-    within 7 days of receiving the invitation.
-
-    ward_admin can only create workers for their own ward.
-    taluka_admin/district_admin/admin can assign any ward.
-
-    **Roles**: any admin.
-    """
-
-    try:
-        # Check phone uniqueness
-        existing_phone = db.query(User).filter(User.phone == body.phone).first()
-        if existing_phone:
-            raise HTTPException(status_code=409, detail="Phone number already registered")
-
-        # Check email uniqueness
-        existing_email = db.query(User).filter(User.email == body.email).first()
-        if existing_email:
-            raise HTTPException(status_code=409, detail="Email address already registered")
-
-        ward_id = getattr(body, "ward_id", None)
-        taluka_id = getattr(body, "taluka_id", None)
-        district_id = getattr(body, "district_id", None)
-
-        # Scope enforcement: each admin tier can only create workers within their jurisdiction
-        if current_user.role == "ward_admin":
-            ward_id = current_user.ward_id
-            taluka_id = current_user.taluka_id
-            district_id = current_user.district_id
-        elif current_user.role == "taluka_admin":
-            taluka_id = current_user.taluka_id
-            district_id = current_user.district_id
-        elif current_user.role == "district_admin":
-            district_id = current_user.district_id
-
-        # The ward decides the worker's taluka and district below, so it must lie inside the
-        # caller's own area; a taluka admin could otherwise create a worker in another taluka.
-        _assert_scope_within_caller(
-            current_user,
-            ward_id=ward_id,
-            taluka_id=taluka_id if current_user.role == "district_admin" else None,
-            district_id=None,
-            db=db,
-        )
-
-        # Auto-populate taluka_id and district_id from ward hierarchy
-        if ward_id:
-            from app.models.location_model import Ward
-
-            ward_obj = db.query(Ward).filter(Ward.id == ward_id).first()
-            if ward_obj:
-                taluka_id = ward_obj.taluka_id
-                # Get district from taluka
-                from app.models.location_model import Taluka
-
-                taluka_obj = db.query(Taluka).filter(Taluka.id == taluka_id).first()
-                if taluka_obj:
-                    district_id = taluka_obj.district_id
-
-        # Generate temporary password (16-character URL-safe string)
-        temp_password = secrets.token_urlsafe(12)
-
-        # Create worker with temporary password and invitation fields
-        worker = User(
-            phone=body.phone,
-            email=body.email,
-            name=body.name,
-            ward=body.ward,
-            ward_id=ward_id,
-            taluka_id=taluka_id,
-            district_id=district_id,
-            department=getattr(body, "department", None),
-            role="worker",
-            password_hash=hash_password(temp_password),
-            is_active=False,  # Pending until first login
-            must_change_password=True,
-            invitation_sent_at=now_utc(),
-        )
-        db.add(worker)
-        db.commit()
-        db.refresh(worker)
-
-        # Best-effort email: the account is already committed, so a delivery
-        # failure must not lose the credential. The password is returned to the
-        # calling admin instead of being logged — see WorkerInvitationResult.
-        email_sent = await _try_send_invitation(
-            to_email=body.email,
-            worker_name=body.name or "",
-            phone=body.phone,
-            temp_password=temp_password,
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating worker: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to create worker account.")
-
-    logger.info(f"Admin {current_user.id} created worker {worker.id} ({body.phone})")
-    return _invitation_result(worker, temp_password, email_sent)
+    body: WorkerCreateRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> WorkerInvitationResponse:
+    return await admin_worker_service.create_worker(session, current_user, body)
 
 
-@router.post("/workers/{worker_id}/resend-invitation", response_model=WorkerInvitationResult)
+@router.post(
+    "/workers/{worker_id}/resend-invitation",
+    response_model=WorkerInvitationResponse,
+    summary="Legacy: use POST /api/v1/admin/workers/{worker_id}/invitation",
+)
 async def resend_worker_invitation(
     worker_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Issue a fresh temporary password for a worker and re-send the invitation.
-
-    The recovery path for a worker whose invitation email never arrived. Without
-    it, a failed delivery left the account permanently unusable: the password is
-    stored only as a hash, and the account is deactivated after 7 days of
-    inactivity by the escalation job.
-
-    Rotates the password, so any previously issued one stops working. Only
-    applies to workers who have not yet completed their first login.
-
-    **Roles**: any admin (scoped).
-
-    Raises:
-        404: Worker not found, or outside your jurisdiction.
-        409: Worker has already set their own password.
-    """
-    query = db.query(User).filter(User.id == worker_id, User.role == "worker")
-    scope = user_scope_filter(current_user)
-    if scope:
-        query = query.filter(*scope)
-    worker = query.first()
-    if not worker:
-        raise HTTPException(status_code=404, detail="Worker not found")
-
-    if not worker.must_change_password:
-        raise HTTPException(
-            status_code=409,
-            detail="This worker has already set their own password; use password reset instead.",
-        )
-
-    if not worker.email:
-        raise HTTPException(status_code=409, detail="This worker has no email address on file.")
-
-    try:
-        temp_password = secrets.token_urlsafe(12)
-        worker.password_hash = hash_password(temp_password)
-        worker.invitation_sent_at = now_utc()
-        db.commit()
-        db.refresh(worker)
-
-        email_sent = await _try_send_invitation(
-            to_email=worker.email,
-            worker_name=worker.name or "",
-            phone=worker.phone,
-            temp_password=temp_password,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error resending invitation for worker {worker_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to resend invitation.")
-
-    logger.info(f"Admin {current_user.id} resent invitation for worker {worker.id}")
-    return _invitation_result(worker, temp_password, email_sent)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> WorkerInvitationResponse:
+    return await admin_worker_service.resend_invitation(session, current_user, worker_id)
 
 
-@router.put("/workers/{worker_id}", response_model=UserResponse)
-def update_worker(
+@router.put(
+    "/workers/{worker_id}",
+    response_model=UserResponse,
+    summary="Legacy: use PATCH /api/v1/admin/workers/{worker_id}",
+)
+async def update_worker(
     worker_id: uuid.UUID,
-    body: UpdateWorker,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Update a worker's profile. **Roles**: any admin (scoped)."""
-    query = db.query(User).filter(User.id == worker_id, User.role == "worker")
-    scope = user_scope_filter(current_user)
-    if scope:
-        query = query.filter(*scope)
-    worker = query.first()
-    if not worker:
-        raise HTTPException(status_code=404, detail="Worker not found")
-
-    try:
-        if body.name is not None:
-            worker.name = body.name
-        if body.phone is not None:
-            # Validate phone format
-            if not re.match(r"^\+91\d{10}$", body.phone):
-                raise HTTPException(status_code=400, detail="Phone must be in format +91XXXXXXXXXX")
-            # Check for uniqueness if changed
-            if body.phone != worker.phone:
-                existing = db.query(User).filter(User.phone == body.phone).first()
-                if existing:
-                    raise HTTPException(status_code=409, detail="Phone number already in use")
-                worker.phone = body.phone
-        if body.ward is not None:
-            worker.ward = body.ward
-        if body.ward_id is not None:
-            _assert_scope_within_caller(
-                current_user, ward_id=body.ward_id, taluka_id=None, district_id=None, db=db
-            )
-            worker.ward_id = body.ward_id
-            # Auto-populate taluka_id and district_id from ward hierarchy
-            from app.models.location_model import Ward, Taluka
-
-            ward_obj = db.query(Ward).filter(Ward.id == body.ward_id).first()
-            if ward_obj:
-                worker.taluka_id = ward_obj.taluka_id
-                taluka_obj = db.query(Taluka).filter(Taluka.id == ward_obj.taluka_id).first()
-                if taluka_obj:
-                    worker.district_id = taluka_obj.district_id
-        if body.department is not None:
-            worker.department = body.department
-        if body.is_active is not None:
-            worker.is_active = body.is_active
-        db.commit()
-        db.refresh(worker)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error updating worker {worker_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to update worker.")
-
-    logger.info(f"Admin {current_user.id} updated worker {worker_id}")
-    return UserResponse.model_validate(worker)
+    body: WorkerUpdateRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> UserResponse:
+    return await admin_worker_service.update_worker(session, current_user, worker_id, body)
 
 
-@router.post("/workers/{worker_id}/deactivate", response_model=UserResponse)
-def deactivate_worker(
+@router.post(
+    "/workers/{worker_id}/deactivate",
+    response_model=UserResponse,
+    summary="Legacy: use POST /api/v1/admin/workers/{worker_id}/deactivate",
+)
+async def deactivate_worker(
     worker_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Deactivate a worker account. **Roles**: any admin (scoped)."""
-    worker = _get_scoped_worker(worker_id, current_user, db)
-    try:
-        worker.is_active = False
-        worker.is_online = False
-        worker.is_available = False
-        # Retire the outstanding invitation, if any. The login and verify-otp
-        # paths reactivate a pending worker who still has one, so leaving these
-        # set let a deactivated worker sign in and undo this.
-        worker.must_change_password = False
-        worker.invitation_sent_at = None
-        # And retire their live access tokens, which are stateless and would
-        # otherwise keep working until they expired.
-        worker.tokens_valid_from = now_utc()
-        revoke_all_user_tokens(str(worker_id), db)
-        db.commit()
-        db.refresh(worker)
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Error deactivating worker {worker_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to deactivate worker.")
-    logger.info(f"Admin {current_user.id} deactivated worker {worker_id}")
-    return UserResponse.model_validate(worker)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> UserResponse:
+    return await admin_worker_service.deactivate_worker(session, current_user, worker_id)
 
 
-@router.post("/workers/{worker_id}/reactivate", response_model=UserResponse)
-def reactivate_worker(
+@router.post(
+    "/workers/{worker_id}/reactivate",
+    response_model=UserResponse,
+    summary="Legacy: use POST /api/v1/admin/workers/{worker_id}/reactivate",
+)
+async def reactivate_worker(
     worker_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Reactivate a worker account. **Roles**: any admin (scoped)."""
-    worker = _get_scoped_worker(worker_id, current_user, db)
-    try:
-        worker.is_active = True
-        db.commit()
-        db.refresh(worker)
-    except Exception as e:
-        logger.error(f"Error reactivating worker {worker_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to reactivate worker.")
-    logger.info(f"Admin {current_user.id} reactivated worker {worker_id}")
-    return UserResponse.model_validate(worker)
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> UserResponse:
+    return await admin_worker_service.reactivate_worker(session, current_user, worker_id)
 
 
 @router.get(
@@ -1230,206 +911,70 @@ async def worker_leaderboard(
     ]
 
 
-@router.get("/workers/locations", response_model=List[Dict])
-def get_all_worker_locations(
+@router.get(
+    "/workers/locations",
+    response_model=List[Dict],
+    summary="Legacy: use GET /api/v1/admin/workers/locations",
+)
+async def get_all_worker_locations(
     online_only: bool = Query(True),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Live locations of all workers for the admin map. **Roles**: any admin."""
-    try:
-        # See the note in list_workers — direct role filter, no round-trip.
-        query = db.query(User).filter(User.role == "worker", User.is_active == True)  # noqa: E712
-        scope = user_scope_filter(current_user)
-        if scope:
-            query = query.filter(*scope)
-        if online_only:
-            query = query.filter(User.is_online == True)
-        result = [
-            {
-                "worker_id": str(w.id),
-                "name": w.name or w.phone,
-                "ward": w.ward,
-                "department": w.department,
-                "is_online": w.is_online,
-                "is_available": w.is_available,
-                "latitude": w.latitude,
-                "longitude": w.longitude,
-                "location_updated_at": w.location_updated_at,
-            }
-            for w in query.all()
-            if w.latitude is not None and w.longitude is not None
-        ]
-    except Exception as e:
-        logger.error(f"Error fetching worker locations: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch worker locations.")
-    return result
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> list[dict]:
+    locations = await admin_worker_service.list_locations(
+        session, current_user, online_only=online_only
+    )
+    return [location.model_dump(mode="json") for location in locations]
 
 
-@router.get("/workers/{worker_id}", response_model=Dict)
-def get_worker(
+@router.get(
+    "/workers/{worker_id}",
+    response_model=Dict,
+    summary="Legacy: use GET /api/v1/admin/workers/{worker_id}",
+)
+async def get_worker(
     worker_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get a single worker's full profile with task statistics. **Roles**: any admin."""
-    worker = _get_scoped_worker(worker_id, current_user, db)
-    try:
-        resolved = (
-            db.query(func.count(Issue.id))
-            .filter(Issue.assigned_worker_id == worker.id, Issue.status == "resolved")
-            .scalar()
-            or 0
-        )
-        pending = (
-            db.query(func.count(Issue.id))
-            .filter(
-                Issue.assigned_worker_id == worker.id, Issue.status.in_(["assigned", "in_progress"])
-            )
-            .scalar()
-            or 0
-        )
-        avg_rating = (
-            db.query(func.avg(Issue.citizen_rating))
-            .filter(Issue.assigned_worker_id == worker.id, Issue.citizen_rating.isnot(None))
-            .scalar()
-        )
-    except Exception as e:
-        logger.error(f"Error fetching worker {worker_id} stats: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch worker details.")
-
-    profile = UserResponse.model_validate(worker).model_dump()
-    profile["stats"] = {
-        "tasks_resolved": resolved,
-        "tasks_pending": pending,
-        "avg_rating": round(float(avg_rating), 2) if avg_rating else None,
-    }
-    return profile
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    profile = await admin_worker_service.get_worker_profile(session, current_user, worker_id)
+    return profile.model_dump(mode="json")
 
 
-@router.get("/workers/{worker_id}/location", response_model=Dict)
-def get_worker_location(
+@router.get(
+    "/workers/{worker_id}/location",
+    response_model=Dict,
+    summary="Legacy: use GET /api/v1/admin/workers/{worker_id}/location",
+)
+async def get_worker_location(
     worker_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get last known GPS location of a worker. **Roles**: any admin."""
-    worker = _get_scoped_worker(worker_id, current_user, db)
-    return {
-        "worker_id": str(worker.id),
-        "name": worker.name,
-        "is_online": worker.is_online,
-        "latitude": worker.latitude,
-        "longitude": worker.longitude,
-        "location_updated_at": worker.location_updated_at,
-    }
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    location = await admin_worker_service.get_location(session, current_user, worker_id)
+    return location.model_dump(
+        mode="json",
+        include={"worker_id", "name", "is_online", "latitude", "longitude", "location_updated_at"},
+    )
 
 
-@router.get("/workers/{worker_id}/report", response_model=Dict)
-def get_worker_performance_report(
+@router.get(
+    "/workers/{worker_id}/report",
+    response_model=Dict,
+    summary="Legacy: use GET /api/v1/admin/workers/{worker_id}/report",
+)
+async def get_worker_performance_report(
     worker_id: uuid.UUID,
     days: int = Query(30, ge=1, le=365, description="Number of days to look back"),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Period-based performance report for a single worker.
-
-    Returns task counts, resolution rate, avg rating, avg resolution time,
-    and a daily breakdown of resolved tasks for the period.
-
-    **Roles**: any admin (scoped).
-    """
-    from sqlalchemy import extract
-
-    worker = _get_scoped_worker(worker_id, current_user, db)
-    since = now_utc() - timedelta(days=days)
-
-    try:
-        # "Resolved" meant status resolved only here, so a closed issue (resolved, then
-        # confirmed by the citizen) dropped out of the worker's numbers; it means
-        # finished, as on every board (B21). Deleted issues are not the worker's work.
-        base = db.query(Issue).filter(
-            Issue.assigned_worker_id == worker.id,
-            Issue.created_at >= since,
-            Issue.is_deleted.is_(False),
-        )
-
-        total_assigned = base.count()
-        resolved = base.filter(Issue.status.in_(FINISHED_ISSUE_STATUSES)).count()
-        in_progress = base.filter(Issue.status == "in_progress").count()
-        rejected = base.filter(Issue.reassignment_count > 0).count()
-
-        avg_resolution_secs = (
-            base.filter(Issue.status.in_(FINISHED_ISSUE_STATUSES), Issue.resolved_at.isnot(None))
-            .with_entities(
-                func.avg(extract("epoch", Issue.resolved_at) - extract("epoch", Issue.created_at))
-            )
-            .scalar()
-        )
-        avg_resolution_hours = (
-            round(float(avg_resolution_secs) / 3600, 1) if avg_resolution_secs else None
-        )
-
-        avg_rating_val = (
-            base.filter(Issue.citizen_rating.isnot(None))
-            .with_entities(func.avg(Issue.citizen_rating))
-            .scalar()
-        )
-        avg_rating = round(float(avg_rating_val), 2) if avg_rating_val else None
-
-        five_star_count = base.filter(Issue.citizen_rating == 5).count()
-        resolution_rate = round((resolved / total_assigned) * 100, 1) if total_assigned else 0.0
-
-        # Daily breakdown of resolved tasks over the period
-        daily_rows = (
-            db.query(
-                func.date(Issue.resolved_at).label("day"),
-                func.count(Issue.id).label("count"),
-            )
-            .filter(
-                Issue.assigned_worker_id == worker.id,
-                Issue.status.in_(FINISHED_ISSUE_STATUSES),
-                Issue.is_deleted.is_(False),
-                Issue.resolved_at >= since,
-            )
-            .group_by(func.date(Issue.resolved_at))
-            .order_by(func.date(Issue.resolved_at))
-            .all()
-        )
-        daily_resolved = [{"date": str(row.day), "resolved": row.count} for row in daily_rows]
-
-        # Issue breakdown by type
-        type_rows = (
-            base.filter(Issue.status.in_(FINISHED_ISSUE_STATUSES))
-            .with_entities(Issue.issue_type, func.count(Issue.id))
-            .group_by(Issue.issue_type)
-            .all()
-        )
-        by_type = {row[0]: row[1] for row in type_rows}
-
-    except Exception as e:
-        logger.error(
-            f"Error generating performance report for worker {worker_id}: {e}", exc_info=True
-        )
-        raise HTTPException(status_code=500, detail="Failed to generate worker report.")
-
-    return {
-        "worker_id": str(worker.id),
-        "name": worker.name or UNNAMED_WORKER_LABEL,
-        "ward": worker.ward,
-        "department": worker.department,
-        "period_days": days,
-        "total_assigned": total_assigned,
-        "resolved": resolved,
-        "in_progress": in_progress,
-        "rejected_count": rejected,
-        "resolution_rate": resolution_rate,
-        "avg_resolution_hours": avg_resolution_hours,
-        "avg_citizen_rating": avg_rating,
-        "five_star_count": five_star_count,
-        "by_issue_type": by_type,
-        "daily_resolved": daily_resolved,
-    }
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    report = await admin_worker_service.get_report(session, current_user, worker_id, days)
+    body = report.model_dump(mode="json")
+    body["daily_resolved"] = [
+        {"date": str(day.date), "resolved": day.resolved} for day in report.daily_resolved
+    ]
+    return body
 
 
 # ── Citizens ──────────────────────────────────────────────────────────────────
@@ -3854,18 +3399,6 @@ def _assert_scope_within_caller(
         elif caller.role == "district_admin":
             if not taluka or taluka.district_id != caller.district_id:
                 raise HTTPException(status_code=403, detail="That ward is outside your district")
-
-
-def _get_scoped_worker(worker_id: uuid.UUID, admin_user: User, db: Session) -> User:
-    """Fetch a worker by ID, scoped to the admin's geographic area."""
-    query = db.query(User).filter(User.id == worker_id, User.role == "worker")
-    scope = user_scope_filter(admin_user)
-    if scope:
-        query = query.filter(*scope)
-    worker = query.first()
-    if not worker:
-        raise HTTPException(status_code=404, detail="Worker not found")
-    return worker
 
 
 def _announcement_out(ann: Announcement) -> dict:

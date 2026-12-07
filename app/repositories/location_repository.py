@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Sequence
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import selectinload
@@ -10,6 +10,9 @@ from sqlalchemy.orm import selectinload
 from app.models.location_model import District, Taluka, Ward
 from app.repositories.base_repository import BaseRepository
 from app.utils.geo_math import BoundingBox
+
+if TYPE_CHECKING:
+    from app.models.user_model import User
 
 
 class DistrictRepository(BaseRepository[District]):
@@ -81,6 +84,35 @@ class TalukaRepository(BaseRepository[Taluka]):
 
 class WardRepository(BaseRepository[Ward]):
     model = Ward
+
+    async def find_place_ids(self, ward_id: uuid.UUID) -> Optional[tuple[uuid.UUID, uuid.UUID]]:
+        """The ward's taluka and district ids, or None for an unknown ward."""
+        row = (
+            await self.session.execute(
+                select(Ward.taluka_id, Taluka.district_id)
+                .join(Taluka, Taluka.id == Ward.taluka_id)
+                .where(Ward.id == ward_id)
+            )
+        ).first()
+        return (row[0], row[1]) if row is not None else None
+
+    async def is_in_admin_scope(self, ward_id: uuid.UUID, admin: "User") -> bool:
+        """Whether the ward lies inside the admin's district, taluka or ward."""
+        from app.core.deps import DENY_ALL, get_admin_scope_filter
+
+        scope = get_admin_scope_filter(admin)
+        if scope.get(DENY_ALL):
+            return False
+        statement = (
+            select(Ward.id).join(Taluka, Taluka.id == Ward.taluka_id).where(Ward.id == ward_id)
+        )
+        if "ward_id" in scope:
+            statement = statement.where(Ward.id == scope["ward_id"])
+        elif "taluka_id" in scope:
+            statement = statement.where(Ward.taluka_id == scope["taluka_id"])
+        elif "district_id" in scope:
+            statement = statement.where(Taluka.district_id == scope["district_id"])
+        return await self.session.scalar(statement) is not None
 
     async def list_in_taluka(self, taluka_id: uuid.UUID) -> Sequence[Ward]:
         rows = await self.session.scalars(

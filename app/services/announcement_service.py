@@ -18,6 +18,7 @@ from app.core.pagination import PageParams, build_page
 from app.core.time import now_utc
 from app.models.user_model import User
 from app.repositories.announcement_repository import AnnouncementRepository
+from app.repositories.location_repository import WardRepository
 from app.repositories.ward_subscription_repository import WardSubscriptionRepository
 from app.schemas.announcement_schemas import AnnouncementResponse
 from app.schemas.api_response_schemas import PageResponse
@@ -27,12 +28,11 @@ async def _own_places(
     session: AsyncSession, user: User
 ) -> tuple[set[uuid.UUID], set[uuid.UUID], set[uuid.UUID]]:
     """The reader's wards, talukas and districts: home, recorded, and followed wards."""
-    repository = AnnouncementRepository(session)
     ward_ids = {ward_id for ward_id in (user.ward_id,) if ward_id}
     taluka_ids = {taluka_id for taluka_id in (user.taluka_id,) if taluka_id}
     district_ids = {district_id for district_id in (user.district_id,) if district_id}
     if user.ward_id:
-        place = await repository.find_ward_place(user.ward_id)
+        place = await WardRepository(session).find_place_ids(user.ward_id)
         if place is not None:
             taluka_ids.add(place[0])
             district_ids.add(place[1])

@@ -4,12 +4,12 @@ until that domain moves (roadmap P4, admin 3)."""
 import uuid
 from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any
 
 from sqlalchemy import Select, func, or_, select
 
 from app.models.announcement_model import Announcement
-from app.models.location_model import Taluka, Ward
+from app.models.location_model import Ward
 from app.repositories.base_repository import BaseRepository
 
 
@@ -52,14 +52,3 @@ class AnnouncementRepository(BaseRepository[Announcement]):
         )
         rows = await self.session.execute(statement.offset(offset).limit(limit))
         return rows.all(), int(total or 0)
-
-    async def find_ward_place(self, ward_id: uuid.UUID) -> Optional[tuple[uuid.UUID, uuid.UUID]]:
-        """The ward's taluka and district, or None for an unknown ward."""
-        row = (
-            await self.session.execute(
-                select(Ward.taluka_id, Taluka.district_id)
-                .join(Taluka, Taluka.id == Ward.taluka_id)
-                .where(Ward.id == ward_id)
-            )
-        ).first()
-        return (row[0], row[1]) if row is not None else None

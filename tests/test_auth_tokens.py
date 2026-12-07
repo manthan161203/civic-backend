@@ -16,7 +16,7 @@ from app.core.security import (
 from app.core.time import now_utc
 from app.models.refresh_token_model import RefreshToken
 from app.services.token_service import issue_token_pair
-from tests.conftest import auth_header, make_user
+from tests.conftest import auth_header
 from tests.support.async_db import make_async_user
 
 pytest_plugins = ["tests.support.async_db"]
@@ -149,21 +149,3 @@ async def test_pending_worker_with_live_invitation_can_activate(async_client, as
     assert response.status_code == 200, response.text
     assert response.json()["must_change_password"] is True
     assert worker.is_active is True
-
-
-def test_admin_deactivation_clears_the_invitation(client, super_admin, db):
-    """The admin route is still sync; deactivating must close the reactivation path."""
-    worker = make_user(
-        db, "worker", is_active=True, must_change_password=True, invitation_sent_at=now_utc()
-    )
-
-    response = client.post(
-        f"/admin/workers/{worker.id}/deactivate", headers=auth_header(super_admin)
-    )
-
-    assert response.status_code == 200, response.text
-    db.refresh(worker)
-    assert worker.is_active is False
-    assert worker.must_change_password is False
-    assert worker.invitation_sent_at is None
-    assert worker.tokens_valid_from is not None

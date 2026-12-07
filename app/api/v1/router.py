@@ -15,6 +15,7 @@ from app.api.v1.routes.admin import reward_routes as admin_reward_routes
 from app.api.v1.routes.admin import scope_routes as admin_scope_routes
 from app.api.v1.routes.admin import survey_routes as admin_survey_routes
 from app.api.v1.routes.admin import worker_complaint_routes as admin_worker_complaint_routes
+from app.api.v1.routes.admin import worker_routes as admin_worker_routes
 from app.api.v1.routes import (
     ai_routes,
     announcement_routes,
@@ -81,3 +82,5 @@ api_v1_router.include_router(admin_survey_routes.router)
 api_v1_router.include_router(admin_custom_issue_type_routes.router)
 api_v1_router.include_router(admin_worker_complaint_routes.router)
 api_v1_router.include_router(admin_reward_routes.router)
+# After the reward routes: /admin/workers/leaderboard must match before /admin/workers/{worker_id}.
+api_v1_router.include_router(admin_worker_routes.router)
