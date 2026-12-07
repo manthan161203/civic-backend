@@ -45,9 +45,9 @@ from app.schemas.geofence_schemas import (
     GeofenceWorkerResponse,
     GeofenceWorkersResponse,
 )
-from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM, check_geofences_intersect
+from app.constants.geo import MAX_GEOFENCE_RADIUS_KM
 from app.services.location_service import resolve_place_in_admin_scope
-from app.utils.geo_math import bounding_box, haversine_km
+from app.utils.geo_math import bounding_box, haversine_km, is_circle_overlapping
 
 logger = get_logger(__name__)
 
@@ -155,7 +155,7 @@ async def _raise_if_overlapping(
     overlapping = sorted(
         zone.name
         for zone in nearby
-        if check_geofences_intersect(
+        if is_circle_overlapping(
             latitude, longitude, radius_km, zone.latitude, zone.longitude, zone.radius_km
         )
     )

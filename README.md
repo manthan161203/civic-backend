@@ -159,6 +159,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #81 | `refactor/rename-leftover-modules` | Geofence limit in `app/constants/geo.py`, the overlap test in `geo_math`; `pool_monitor` is `pool_health_service` |
 | #80 | `docs/rewrite-stale-docs` | docs/OVERVIEW, QUICK-REFERENCE, POSTMAN-SETUP and SECURITY rewritten from the code |
 | #79 | `chore/raise-coverage-floor` | Coverage floor 45% → 75% (measured 78.6%) |
 | #78 | `chore/dev-cors-origins` | `.env.example` lists the local console origins instead of `*`, which refuses the console's sign-in cookies; RUN-LOCALLY explains it |

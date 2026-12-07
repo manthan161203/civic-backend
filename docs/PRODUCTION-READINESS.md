@@ -472,6 +472,13 @@ setup; the AI features; then P5 and P6.
 - [x] Raise the coverage floor: 45% → 75% (measured 78.7% on 2026-12-07). Removing the legacy
       routes in this phase will move the figure again; raise it then.
 - [ ] Rename every file the P4 PRs did not reach to the CLAUDE.md section 7 names.
+  - [x] `app/services/geofence_utils.py` split into `app/constants/geo.py` (the radius limit) and
+        `is_circle_overlapping` in `app/utils/geo_math.py`; `app/services/pool_monitor.py` is
+        `pool_health_service.py`.
+  - [ ] Left for after the legacy routes go, because they shrink or disappear with them:
+        `app/services/utils.py` (sync helpers), `app/schemas/admin.py` and `worker.py` (only the
+        legacy routes use them), `app/core/constants.py` (into `app/constants/<topic>.py`), and
+        `app/services/storage.py` (into `app/integrations/storage/`).
 - [x] Rewrite the stale docs:
   - ~~README: endpoint counts and the `DEV_MODE` section~~ done early (`docs/readme`); every
     branch now keeps the README current (CLAUDE.md rule 10)

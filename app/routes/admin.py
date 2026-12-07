@@ -26,7 +26,7 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import ValidationError as PydanticValidationError
 
-from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
+from app.constants.geo import MAX_GEOFENCE_RADIUS_KM
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import (

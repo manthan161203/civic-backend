@@ -6,7 +6,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.services.geofence_utils import MAX_GEOFENCE_RADIUS_KM
+from app.constants.geo import MAX_GEOFENCE_RADIUS_KM
 
 MIN_GEOFENCE_RADIUS_KM = 0.1
 GEOFENCE_NAME_MAX_LENGTH = 255

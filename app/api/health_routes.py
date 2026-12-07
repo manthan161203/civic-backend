@@ -95,6 +95,6 @@ async def pool() -> Any:
     """Gated on POOL_HEALTH_ENDPOINT_ENABLED, which defaults off in production."""
     if not settings.POOL_HEALTH_ENDPOINT_ENABLED:
         return JSONResponse(status_code=404, content=NOT_FOUND)
-    from app.services.pool_monitor import get_pool_health
+    from app.services.pool_health_service import get_pool_health
 
     return get_pool_health()
