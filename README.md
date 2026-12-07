@@ -33,6 +33,9 @@ make run-jobs                # background jobs, in a second terminal
 - Creating the first admin and signing in without SMS: [RUN-LOCALLY.md](RUN-LOCALLY.md)
 - The whole stack in Docker instead: `make docker-up`
 - Backups and restore: [RESTORE.md](RESTORE.md)
+- How it fits together, the security model, a working reference and calling the API by hand:
+  [docs/OVERVIEW.md](docs/OVERVIEW.md), [docs/SECURITY.md](docs/SECURITY.md),
+  [docs/QUICK-REFERENCE.md](docs/QUICK-REFERENCE.md), [docs/POSTMAN-SETUP.md](docs/POSTMAN-SETUP.md)
 
 `make help` lists every target. The ones used daily:
 
