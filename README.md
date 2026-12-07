@@ -155,6 +155,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #77 | `chore/k6-load-test` | k6 load test in `scripts/loadtest/` (one seeded citizen per virtual user, targets as thresholds); `make loadtest-smoke` runs 20 users against a throwaway API and database |
 | #75 | `feat/signed-upload-urls` | Local photos are served at `/uploads` only on signed links (HMAC, valid to the end of the next day); stored URLs and Cloudinary links unchanged |
 | #74 | `feat/refresh-token-reuse-detection` | A rotated refresh token reused after 30 s ends every session of its user (migration `p4e5f6a7b8`, `refresh_tokens.rotated_at`); within the grace or after sign-out it is only refused |
 | #73 | `chore/dependency-upgrades` | fastapi 0.165, SQLAlchemy 2.1, uvicorn 0.55, pydantic 2.14, pytest-cov 7, anyio 4.16; the sync engine and Alembic pin psycopg2 (`build_sync_database_url`) |
