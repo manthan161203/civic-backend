@@ -15,7 +15,7 @@ from google.genai import types
 from app.constants.ai import AiFeature
 from app.core.config import settings
 from app.integrations.ai import gemini_client
-from app.integrations.ai.prompts import INSIGHTS_SYSTEM_PROMPT
+from app.integrations.ai.prompts import EXPLAIN_SUGGESTIONS_PROMPT, INSIGHTS_SYSTEM_PROMPT
 
 # Only this many notable movements and anomalies are described, so the model is not
 # invited to narrate a category that went from 2 to 3.
@@ -50,6 +50,31 @@ async def summarise_insights(
             # all 1024 tokens and left no summary (checked live 2026-12-04); LOW used about
             # 300. MINIMAL is not supported by the smart model.
             thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
+        ),
+        user_id=user_id,
+    )
+    if response is None:
+        return None
+    return (response.text or "").strip() or None
+
+
+async def explain_worker_suggestions(
+    issue_facts: dict[str, Any],
+    suggestions: list[dict[str, Any]],
+    *,
+    user_id: Optional[uuid.UUID] = None,
+) -> Optional[str]:
+    """A few sentences on why the workers rank as they do, or None when AI is unavailable.
+
+    The workers are given as #1, #2 in list order, never by name.
+    """
+    response = await gemini_client.generate(
+        AiFeature.EXPLAIN_SUGGESTIONS,
+        settings.GEMINI_FAST_MODEL,
+        [json.dumps({"issue": issue_facts, "ranked_workers": suggestions}, default=str)],
+        types.GenerateContentConfig(
+            system_instruction=EXPLAIN_SUGGESTIONS_PROMPT,
+            max_output_tokens=settings.AI_MAX_TOKENS,
         ),
         user_id=user_id,
     )

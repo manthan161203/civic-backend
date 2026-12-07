@@ -113,6 +113,14 @@ def build_translation_prompt(language: Language) -> str:
     )
 
 
+# ── Worker suggestion explanation ─────────────────────────────────────────────
+# Sent with the ranked suggestions (admin_worker_service.suggest_workers).
+
+EXPLAIN_SUGGESTIONS_PROMPT = """You explain to a municipal admin why workers were ranked as they are for one civic issue. The ranking is already decided: workers who are online and taking tasks first, then those on shift, then by distance plus a penalty for each open task. Do not re-rank or recommend anyone other than #1.
+
+In 2 to 4 plain English sentences, at most 90 words: say why #1 is first, and what sets the next one or two apart (farther, busier, off shift, offline, paused). Refer to workers only as #1, #2 and so on. Use only the facts given; if a worker has no GPS position, say so."""
+
+
 # ── Multilingual Chatbot ──────────────────────────────────────────────────────
 # The system instruction for every chat turn (app/services/chat_service.py). The service
 # appends who the user is and, when the chat is about one issue, that issue's detail.

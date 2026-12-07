@@ -120,7 +120,7 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   classification and verification (the after-photo compared with the before-photo, read back
   with `storage.read_stored_image`) are in `app/services/issue_ai_service.py`, voice notes in
   `transcription_service.py` (format from the bytes, `app/utils/audio_type.py`), the admin insight
-  summary in `insight_ai_service.py`, draft reports from a photo, voice note or text in
+  summary and the worker-suggestion write-up in `insight_ai_service.py`, draft reports from a photo, voice note or text in
   `report_assist_service.py` (nothing is filed), translations of an issue's words for workers and
   admins in `translation_service.py` (the original stays), duplicates by meaning in
   `semantic_duplicate_service.py` (embeddings in `issues.description_embedding`, cosine in

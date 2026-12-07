@@ -18,6 +18,7 @@ class AiFeature(StrEnum):
     MODERATE = "moderate"
     TRANSLATE = "translate"
     EMBED_ISSUE = "embed_issue"
+    EXPLAIN_SUGGESTIONS = "explain_suggestions"
 
 
 # US dollars per million tokens (input, output including thinking), from the Gemini API

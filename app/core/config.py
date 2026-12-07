@@ -272,6 +272,9 @@ class Settings(BaseSettings):
     # A new report whose description means the same as one within 50 m and 48 h, of any type,
     # is marked its duplicate (GEMINI_EMBEDDING_MODEL embeddings in issues.description_embedding).
     AI_SEMANTIC_DUPLICATES_ENABLED: bool = True
+    # A written explanation of the worker suggestions for an issue, when the admin asks for it
+    # (?explain=true); the ranking itself is always done in code.
+    AI_WORKER_SUGGESTION_EXPLANATION_ENABLED: bool = True
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""
