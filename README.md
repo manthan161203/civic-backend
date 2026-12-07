@@ -149,6 +149,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #65 | `feat/v1-ai-resolution-check` | The resolution check compares the after-photo with the before-photo (`AI_RESOLUTION_CHECK_ENABLED`); another place or an unfixed problem goes to admin review and the resolution stands |
 | #64 | `feat/v1-ai-report-assist` | Report assist: `POST /api/v1/ai/report-assist` drafts a report (category, severity, description in en, hi or gu) from a photo, voice note or text; nothing is filed; behind `AI_REPORT_ASSIST_ENABLED`, 20 per user per day |
 | #63 | `feat/sentry-setup` | Sentry for both processes and without personal data: one `init_sentry` in `app/core/sentry.py`, now also called by the jobs process (before, only the API reported); no local variables, request bodies, cookies, query strings, client addresses or non-plain headers, query strings stripped from breadcrumbs and HTTP spans, phone/code/Aadhaar/token field names scrubbed; events tagged with the process |
 | #62 | `feat/v1-sync` | Offline sync through the online services (`/api/v1/sync`); fixes: any timestamp was accepted (a report could be backdated years), anyone could set a location, a deleted task could be accepted, an older fix overwrote a newer one. P4 domain moves are complete |
