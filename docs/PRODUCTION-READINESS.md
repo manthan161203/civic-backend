@@ -215,9 +215,9 @@ setup; the AI features; then P5 and P6.
         side effects cannot break a saved report, daily limit locked and counted from local
         midnight (B5, B12)
   - [x] database timeouts, pool size per process, graceful shutdown, jobs runner (B11)
-  - [x] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G). Two
-        third-party warnings remain: anyio's pytest plugin (fixed upstream, goes with the
-        dependency upgrades) and passlib's argon2 handler (gone with pyjwt + argon2-cffi in P5)
+  - [x] no deprecated code; DeprecationWarnings from `app` and `tests` fail the suite (G). Both
+        third-party warnings are gone: anyio's pytest plugin (fixed by the dependency upgrades)
+        and passlib's argon2 handler (gone with pyjwt + argon2-cffi in P5)
 - [x] Many concurrent users:
   - [x] outbox table drained by the jobs process for push and status SMS (B8). Worker-invitation
         email is already async (aiosmtplib) and stays inline; post-upload AI classification moves
@@ -445,7 +445,10 @@ setup; the AI features; then P5 and P6.
       the sizing reference above: 500 concurrent users, read p95 under 300 ms, write p95 under
       600 ms, report with photo p95 under 2 s, errors under 0.5%.
 - Realtime updates over SSE: not now (decided 2026-12-04); revisit if push plus refresh falls short.
-- [ ] Upgrade dependencies within the lock: fastapi, sqlalchemy 2.1, uvicorn, pydantic, pytest-cov.
+- [x] Upgrade dependencies within the lock: fastapi 0.165, sqlalchemy 2.1, uvicorn 0.55, pydantic
+      2.14, pytest-cov 7, anyio 4.16. SQLAlchemy 2.1 makes psycopg 3 the default driver for a bare
+      `postgresql://` URL, so the sync engine, Alembic and the tests address psycopg2 explicitly
+      (`build_sync_database_url`) until P6 removes it.
 - [x] Remove unused dependencies after checking imports: `requests`, and the dev tools
       `factory-boy`, `faker` and `pytest-mock`, which nothing imported. `tenacity`, the LangChain
       family and `orjson` had already gone with the Gemini chat PR.

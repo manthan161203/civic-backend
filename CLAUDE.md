@@ -79,7 +79,8 @@ app/models/          24 SQLAlchemy models, all registered in app/models/__init__
 app/schemas/         6 modules; ~30 more Pydantic models are still defined inside route files
 app/core/            config, deps (auth + scope), security, exceptions, logger, rate_limit, time
 app/database.py      engine, SessionLocal, get_db, Base
-app/core/database.py   async engine, AsyncSessionLocal, get_async_session (for /api/v1 code)
+app/core/database.py   async engine, AsyncSessionLocal, get_async_session (for /api/v1 code);
+                       build_sync_database_url pins psycopg2 for the sync engine and Alembic
 app/repositories/      BaseRepository (find_by_id, list_page) + <domain>_repository.py; never commit
 app/utils/geo_math.py  haversine_km / haversine_meters / bounding_box: the only distance math
 app/api/v1/router.py   the /api/v1 router: /meta + app/api/v1/routes/<domain>_routes.py; errors use the envelope
