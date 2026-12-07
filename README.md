@@ -145,6 +145,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| — | `fix/smtp-email` | Worker invitation email sent properly over SMTP: STARTTLS once on 587, TLS on 465, a 20 s timeout, standard MIME with Date and Message-ID, escaped HTML, a named sender; phone numbers no longer logged; tested against Gmail |
 | #43 | `feat/v1-worker-profile-complaints` | Worker availability, location and shifts on `/api/v1/workers/me`; complaints on `/api/v1/worker-complaints` and `/api/v1/admin/worker-complaints`; fixes: night shifts refused and never matched by routing, a day off counted as on shift, a double shift save answering 500, complaints against any worker with no issue, state-wide complaint alerts, unscoped complaint counts, photos uploaded on the event loop without a limit, decided complaints decided again |
 | #42 | `build/greenlet-on-apple-silicon` | `greenlet` is a direct dependency, so `/api/v1` and the async tests work on Apple Silicon; heavy `make` targets skip `ionice` where it does not exist |
 | #41 | `feat/v1-worker-tasks` | A worker's tasks on `/api/v1/workers/me` (list, history, stats, accept, reject, block, resolve); one resolution path for PATCH and the task route; fixes: deleted issues listed and changed as tasks, PATCH resolutions paid no points, escalation, blocked-task and poor-resolution alerts skipped the admins over the issue, parallel auto-assignments overfilling a worker |
