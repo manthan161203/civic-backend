@@ -119,7 +119,8 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   and cost ledger in `ai_usage_events`); prompts live in `app/integrations/ai/prompts.py`. Photo
   classification and verification are in `app/services/issue_ai_service.py`, voice notes in
   `transcription_service.py` (format from the bytes, `app/utils/audio_type.py`), the admin insight
-  summary in `insight_ai_service.py`. The chat assistant (`chat_service.py`) runs a manual
+  summary in `insight_ai_service.py`, draft reports from a photo, voice note or text in
+  `report_assist_service.py` (nothing is filed). The chat assistant (`chat_service.py`) runs a manual
   function-calling loop (at most 4 rounds of 4 lookups) over the typed, scope-checked lookups in
   `chat_tool_service.py`, closed over the signed-in user. User text goes through
   `redact_personal_numbers` (`app/utils/pii_redaction.py`) before any model sees it. There is no

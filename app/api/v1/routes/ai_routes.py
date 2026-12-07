@@ -4,19 +4,24 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 
-from app.constants.enums import Language
+from app.constants.enums import Language, UserRole
 from app.core.config import settings
-from app.core.deps import get_current_user_async
+from app.core.deps import get_current_user_async, require_role_async
 from app.core.rate_limit import limiter
 from app.models.user_model import User
-from app.schemas.ai_schemas import TranscriptionResponse
+from app.schemas.ai_schemas import ReportAssistResponse, TranscriptionResponse
 from app.schemas.api_response_schemas import ApiResponse
-from app.services import transcription_service
+from app.services import report_assist_service, transcription_service
 
 router = APIRouter(prefix="/ai", tags=["AI"])
 
 # The legacy POST /issues/transcribe counts against the same daily allowance.
 TRANSCRIPTION_RATE_LIMIT_SCOPE = "ai-transcription"
+REPORT_ASSIST_RATE_LIMIT_SCOPE = "ai-report-assist"
+REPORT_TEXT_MAX_LENGTH = 2000
+
+# The people who may file a report (POST /api/v1/issues) may ask for a draft of one.
+require_reporter = require_role_async(UserRole.CITIZEN, UserRole.ADMIN)
 
 TRANSCRIPTION_ERRORS: dict[int | str, dict[str, Any]] = {
     401: {"description": "Not signed in"},
@@ -54,3 +59,42 @@ async def create_transcription(
         await audio.read(), spoken_language, user_id=current_user.id
     )
     return ApiResponse(data=TranscriptionResponse(text=text, language=spoken_language))
+
+
+def report_assist_limit() -> str:
+    """Draft reports per user per day, read on each request so a change applies at once."""
+    return f"{settings.AI_REPORT_ASSISTS_PER_USER_PER_DAY}/day"
+
+
+@router.post(
+    "/report-assist",
+    response_model=ApiResponse[ReportAssistResponse],
+    summary="Draft a report from a photo, a voice note or text; nothing is filed",
+    responses={
+        401: {"description": "Not signed in"},
+        403: {"description": "Not a citizen or the super admin"},
+        413: {"description": "The upload is larger than the request size limit"},
+        422: {"description": "Nothing to draft from, or a photo or audio that is not accepted"},
+        429: {"description": "Today's drafts are used up"},
+    },
+)
+@limiter.shared_limit(report_assist_limit, scope=REPORT_ASSIST_RATE_LIMIT_SCOPE)
+async def create_report_draft(
+    request: Request,
+    photo: Optional[UploadFile] = File(None, description="A photo of the problem"),
+    audio: Optional[UploadFile] = File(None, description="A voice note describing it"),
+    text: Optional[str] = Form(None, max_length=REPORT_TEXT_MAX_LENGTH),
+    language: Optional[Language] = Form(
+        None, description="The language to write the draft in; the user's own when left out"
+    ),
+    current_user: User = Depends(require_reporter),
+) -> ApiResponse[ReportAssistResponse]:
+    draft = await report_assist_service.suggest_report(
+        user_id=current_user.id,
+        language=language or Language(current_user.language),
+        text=text,
+        photo_bytes=await photo.read() if photo else None,
+        audio_bytes=await audio.read() if audio else None,
+    )
+    message = "" if draft.is_available else "Suggestions are unavailable; please fill in the form."
+    return ApiResponse(data=draft, message=message)

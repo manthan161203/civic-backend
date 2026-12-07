@@ -36,7 +36,8 @@ EMPTY_VERIFICATION: dict[str, Any] = {
 DEFAULT_IMAGE_MIME_TYPE = "image/jpeg"
 
 
-def _image_part(image_bytes: bytes, mime_type: str) -> types.Part:
+def image_part(image_bytes: bytes, mime_type: str) -> types.Part:
+    """An image for a Gemini request; anything not an image type is sent as JPEG."""
     if not mime_type.startswith("image/"):
         mime_type = DEFAULT_IMAGE_MIME_TYPE
     return types.Part.from_bytes(data=image_bytes, mime_type=mime_type)
@@ -52,7 +53,7 @@ async def classify_issue(
     classification = await generate_structured(
         AiFeature.CLASSIFY_PHOTO,
         settings.GEMINI_FAST_MODEL,
-        [_image_part(image_bytes, mime_type), CLASSIFY_ISSUE_PROMPT],
+        [image_part(image_bytes, mime_type), CLASSIFY_ISSUE_PROMPT],
         IssueClassification,
         user_id=user_id,
     )
@@ -71,7 +72,7 @@ async def verify_resolution(
     verification = await generate_structured(
         AiFeature.VERIFY_RESOLUTION,
         settings.GEMINI_FAST_MODEL,
-        [_image_part(image_bytes, mime_type), VERIFY_RESOLUTION_PROMPT],
+        [image_part(image_bytes, mime_type), VERIFY_RESOLUTION_PROMPT],
         ResolutionVerification,
         user_id=user_id,
     )

@@ -248,6 +248,8 @@ class Settings(BaseSettings):
     AI_CHAT_TURNS_PER_USER_PER_DAY: int = 30
     # Per signed-in user, shared by POST /api/v1/ai/transcriptions and /issues/transcribe.
     AI_TRANSCRIPTIONS_PER_USER_PER_DAY: int = 10
+    # Per signed-in user, for POST /api/v1/ai/report-assist.
+    AI_REPORT_ASSISTS_PER_USER_PER_DAY: int = 20
     # Ceilings on every outbound model call. Without a timeout a hung provider
     # holds a worker thread until the client gives up; without a token cap a
     # single reply can run up an unbounded bill.
@@ -257,6 +259,8 @@ class Settings(BaseSettings):
     # answer, with their numbers and no written summary.
     AI_WARD_DIGEST_ENABLED: bool = True  # a week in one ward, written up for its admins
     AI_SLA_RISK_ENABLED: bool = True  # why the issues closest to their SLA deadline are at risk
+    # Citizen AI features, each switched off on its own; without a key they answer "unavailable".
+    AI_REPORT_ASSIST_ENABLED: bool = True  # a photo, voice note or text becomes a draft report
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""

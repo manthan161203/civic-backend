@@ -22,6 +22,11 @@ def text_answer(text):
     )
 
 
+def structured_answer(answer):
+    """A model turn that answers with ``answer``, a Pydantic model, as structured output."""
+    return SimpleNamespace(parsed=answer, text=answer.model_dump_json(), usage_metadata=None)
+
+
 def tool_request(name, arguments=None):
     """A model turn that asks for one lookup."""
     call = types.FunctionCall(id=f"call-{name}", name=name, args=arguments or {})

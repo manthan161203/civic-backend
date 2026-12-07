@@ -128,6 +128,7 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day, shared by `/api/v1/chat` and `/chat` (default 30) |
 | `AI_TRANSCRIPTIONS_PER_USER_PER_DAY` | Voice notes per signed-in user per day, shared by `/api/v1/ai/transcriptions` and `/issues/transcribe` (default 10) |
 | `AI_WARD_DIGEST_ENABLED` | The written weekly ward digest for admins (`/api/v1/admin/insights/ward-digest`; default true; its numbers stay when false) |
+| `AI_REPORT_ASSIST_ENABLED`, `AI_REPORT_ASSISTS_PER_USER_PER_DAY` | Draft reports from a photo, voice note or text (`/api/v1/ai/report-assist`; default true, 20 per user per day; "unavailable" when false or without a key) |
 | `AI_SLA_RISK_ENABLED` | The written explanation of the SLA-risk list (`/api/v1/admin/insights/sla-risks`; default true; the list stays when false) |
 | `RUN_BACKGROUND_JOBS` | `false` for the API; `make run-jobs` runs the jobs process |
 | `GEOCODING_BACKEND` | `nominatim` (default; cached 30 days, one request a second across workers) or `console` offline |
@@ -147,6 +148,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #64 | `feat/v1-ai-report-assist` | Report assist: `POST /api/v1/ai/report-assist` drafts a report (category, severity, description in en, hi or gu) from a photo, voice note or text; nothing is filed; behind `AI_REPORT_ASSIST_ENABLED`, 20 per user per day |
 | #63 | `feat/sentry-setup` | Sentry for both processes and without personal data: one `init_sentry` in `app/core/sentry.py`, now also called by the jobs process (before, only the API reported); no local variables, request bodies, cookies, query strings, client addresses or non-plain headers, query strings stripped from breadcrumbs and HTTP spans, phone/code/Aadhaar/token field names scrubbed; events tagged with the process |
 | #62 | `feat/v1-sync` | Offline sync through the online services (`/api/v1/sync`); fixes: any timestamp was accepted (a report could be backdated years), anyone could set a location, a deleted task could be accepted, an older fix overwrote a newer one. P4 domain moves are complete |
 | #61 | `feat/v1-public-setup-health` | Public, setup and health on the async session (`/api/v1/public`, `/api/v1/setup`, `app/api/health_routes.py`); fixes: setup stored a bare phone the first admin could never sign in with and two parallel calls could create two admins, the integrity report always read "degraded", the public map accepted a negative radius, readiness blocked the event loop |

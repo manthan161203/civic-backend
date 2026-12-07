@@ -393,8 +393,10 @@ setup; the AI features; then P5 and P6.
         cannot be accepted, an older location fix does not overwrite a newer one, and a
         client_id over 128 characters is a 422. **P4 domain moves are complete.**
 - [ ] AI features, one PR each, each behind its own setting:
-  - [ ] report assist: photo, voice or text (en, hi, gu) becomes a suggested title, category,
-        severity and description; nothing is filed until the citizen confirms
+  - [x] report assist (`report_assist_service`, `POST /api/v1/ai/report-assist`,
+        `AI_REPORT_ASSIST_ENABLED`, 20 per user per day): photo, voice or text (en, hi, gu)
+        becomes a suggested category, severity and description (its first line sums it up:
+        issues have no title column); nothing is filed until the citizen confirms
   - [ ] resolution check comparing the before and after photos; a mismatch goes to admin review
   - [ ] moderation of comments and descriptions into the moderation queue, never a silent drop
   - [ ] translation of issue text and comments for workers and admins, keeping the original
