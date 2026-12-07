@@ -147,7 +147,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
-| #56 | `feat/v1-admin-geofences` | Geofences and geofence broadcasts on `/api/v1/admin`; fixes: an ad-hoc broadcast reached people outside the admin's area, it committed once per recipient, its title and body were unbounded, moving or resizing a zone skipped the overlap check, a scoped admin with no area created a zone they could not see. Legacy `/admin/geofences*` and `/admin/notifications/geofence` are adapters |
+| #57 | `feat/v1-admin-geofences` | Geofences and geofence broadcasts on `/api/v1/admin`; fixes: an ad-hoc broadcast reached people outside the admin's area, it committed once per recipient, its title and body were unbounded, moving or resizing a zone skipped the overlap check, a scoped admin with no area created a zone they could not see. Legacy `/admin/geofences*` and `/admin/notifications/geofence` are adapters |
 | #55 | `fix/tests-pin-otp-delivery` | The test suite pins `OTP_DELIVERY=sms`, so a developer's `.env` with `OTP_DELIVERY=email` no longer fails the phone-code tests locally |
 | #54 | `feat/v1-admin-messages-announcements` | Admin messages and announcements on `/api/v1/admin`; fixes: an admin could post to any ward, taluka or district, an announcement with no place was pushed to every citizen in the state, a district admin did not see their district's ward announcements, message type and urgency took any text |
 | #53 | `feat/v1-admin-overrides` | Override grants take effect: the scope checks allow a sub-admin's live grants (a ward, taluka or district, until expiry or revocation) beside their own area; grants and revocations on `/api/v1/admin/overrides` are validated and audited; before, grants were stored and listed but never read |
