@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 
 from app.constants.enums import UserRole
 from app.models.location_model import District, Taluka, Ward
-from app.models.reward import RewardTransaction
+from app.models.reward_model import RewardTransaction
 from app.repositories.user_repository import UserRepository
 from app.services.otp_service import OtpPurpose, issue_otp
 from tests.conftest import auth_header

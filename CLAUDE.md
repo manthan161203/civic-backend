@@ -156,7 +156,8 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   `issue_access_service`), upvotes, bookmarks and flags (`vote_service`, `bookmark_service`, `flag_service`), disputes,
   surveys and custom issue types (`dispute_service`, `survey_service`, `custom_issue_type_service`), a worker's
   tasks (`worker_task_service`), availability, location and shifts (`worker_service`; shift times in
-  `app/utils/shift_schedule.py`, also used by routing), complaints about workers (`worker_complaint_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
+  `app/utils/shift_schedule.py`, also used by routing), complaints about workers (`worker_complaint_service`), points and every leaderboard
+  (`leaderboard_service` on `RewardRepository`; paying and taking back a resolution in `rewards_service`), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
 - **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
   `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;

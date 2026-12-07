@@ -40,12 +40,22 @@ from app.services.geofence_utils import (
     validate_geofence_radius,
     validate_geofence_area,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.core.deps import apply_admin_scope, require_any_admin, require_role, user_scope_filter
+from app.constants.enums import ADMIN_ROLES
+from app.constants.issues import FINISHED_ISSUE_STATUSES, UNNAMED_WORKER_LABEL
+from app.core.database import get_async_session
+from app.core.deps import (
+    apply_admin_scope,
+    require_any_admin,
+    require_role,
+    require_role_async,
+    user_scope_filter,
+)
 from app.core.logger import get_logger
 from app.core.security import hash_password
-from app.services import insight_ai_service
+from app.services import insight_ai_service, leaderboard_service
 from app.services.email_service import send_worker_invitation
 from app.database import get_db
 from app.models.announcement import Announcement
@@ -1793,104 +1803,44 @@ def reactivate_worker(
     return UserResponse.model_validate(worker)
 
 
-@router.get("/workers/leaderboard", response_model=List[Dict])
-def worker_leaderboard(
+@router.get(
+    "/workers/leaderboard",
+    response_model=List[Dict],
+    summary="Legacy: use GET /api/v1/admin/workers/leaderboard",
+)
+async def worker_leaderboard(
     limit: int = Query(10, ge=1, le=50),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
+    days: Optional[int] = Query(None, ge=1, le=365),
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
 ):
-    """Top workers ranked by performance score. **Roles**: any admin."""
-    try:
-        # See the note in list_workers — direct role filter, no round-trip.
-        query = db.query(User).filter(User.role == "worker", User.is_active == True)  # noqa: E712
-        scope = user_scope_filter(current_user)
-        if scope:
-            query = query.filter(*scope)
-        workers = query.all()
+    """Workers in the admin's jurisdiction, ranked by ledger points.
 
-        board = []
-        # Pre-load ward names for all workers to avoid N+1
-        from app.models.location_model import Ward as WardModel
-
-        ward_ids = {w.ward_id for w in workers if w.ward_id}
-        ward_map = {}
-        if ward_ids:
-            ward_rows = db.query(WardModel).filter(WardModel.id.in_(ward_ids)).all()
-            ward_map = {str(wr.id): f"{wr.name} (Ward-{wr.ward_number})" for wr in ward_rows}
-
-        # Pre-fetch all issue stats in a single aggregated query
-        worker_ids = [w.id for w in workers]
-        stats_rows = (
-            db.query(
-                Issue.assigned_worker_id,
-                Issue.status,
-                func.count(Issue.id).label("cnt"),
-                func.avg(Issue.citizen_rating).label("avg_r"),
-            )
-            .filter(Issue.assigned_worker_id.in_(worker_ids))
-            .group_by(Issue.assigned_worker_id, Issue.status)
-            .all()
-        )
-
-        # Build a per-worker stats dict
-        from collections import defaultdict as _dd
-
-        worker_stats = _dd(
-            lambda: {
-                "resolved": 0,
-                "in_progress": 0,
-                "closed": 0,
-                "total": 0,
-                "rating_sum": 0,
-                "rating_cnt": 0,
-            }
-        )
-        for row in stats_rows:
-            ws = worker_stats[row.assigned_worker_id]
-            ws["total"] += row.cnt
-            # Count both "resolved" and "closed" as completed tasks
-            if row.status == "resolved" or row.status == "closed":
-                ws["resolved"] += row.cnt
-            elif row.status == "in_progress":
-                ws["in_progress"] += row.cnt
-
-        # Fetch avg rating per worker in one query
-        rating_rows = (
-            db.query(Issue.assigned_worker_id, func.avg(Issue.citizen_rating))
-            .filter(Issue.assigned_worker_id.in_(worker_ids), Issue.citizen_rating.isnot(None))
-            .group_by(Issue.assigned_worker_id)
-            .all()
-        )
-        rating_map = {row[0]: round(float(row[1]), 2) for row in rating_rows}
-
-        for w in workers:
-            ws = worker_stats[w.id]
-            avg_r = rating_map.get(w.id)
-            # Calculate resolution rate based on completed tasks (resolved + closed)
-            completed = ws["resolved"]  # Now includes both resolved and closed
-            resolution_rate = round((completed / ws["total"]) * 100, 1) if ws["total"] > 0 else 0.0
-            board.append(
-                {
-                    "worker_id": str(w.id),
-                    "name": w.name or w.phone,
-                    "phone": w.phone,
-                    "ward": w.ward or ward_map.get(str(w.ward_id)),
-                    "department": w.department,
-                    "is_online": w.is_online,
-                    "is_available": w.is_available,
-                    "tasks_resolved": completed,
-                    "tasks_total": ws["total"],
-                    "tasks_in_progress": ws["in_progress"],
-                    "resolution_rate": resolution_rate,
-                    "avg_rating": avg_r,
-                    "score": round(completed * (avg_r or 3.0), 1),
-                }
-            )
-        board.sort(key=lambda x: x["score"], reverse=True)
-    except Exception as e:
-        logger.error(f"Error fetching leaderboard: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch leaderboard.")
-    return board[:limit]
+    ``score`` was finished tasks x average rating and is now the worker's ledger points,
+    the same number every other board shows (B21). Deleted issues no longer count, and
+    ``name`` never falls back to the phone number. **Roles**: any admin.
+    """
+    entries, _ = await leaderboard_service.list_admin_worker_leaderboard(
+        session, current_user, offset=0, limit=limit, days=days
+    )
+    return [
+        {
+            "worker_id": str(entry.user_id),
+            "name": entry.name,
+            "phone": entry.phone,
+            "ward": entry.ward,
+            "department": entry.department,
+            "is_online": entry.is_online,
+            "is_available": entry.is_available,
+            "tasks_resolved": entry.tasks_completed,
+            "tasks_total": entry.tasks_total,
+            "tasks_in_progress": entry.tasks_in_progress,
+            "resolution_rate": entry.resolution_rate,
+            "avg_rating": entry.avg_rating,
+            "score": entry.total_points,
+        }
+        for entry in entries
+    ]
 
 
 @router.get("/workers/locations", response_model=List[Dict])
@@ -2008,18 +1958,22 @@ def get_worker_performance_report(
     since = now_utc() - timedelta(days=days)
 
     try:
+        # "Resolved" meant status resolved only here, so a closed issue (resolved, then
+        # confirmed by the citizen) dropped out of the worker's numbers; it means
+        # finished, as on every board (B21). Deleted issues are not the worker's work.
         base = db.query(Issue).filter(
             Issue.assigned_worker_id == worker.id,
             Issue.created_at >= since,
+            Issue.is_deleted.is_(False),
         )
 
         total_assigned = base.count()
-        resolved = base.filter(Issue.status == "resolved").count()
+        resolved = base.filter(Issue.status.in_(FINISHED_ISSUE_STATUSES)).count()
         in_progress = base.filter(Issue.status == "in_progress").count()
         rejected = base.filter(Issue.reassignment_count > 0).count()
 
         avg_resolution_secs = (
-            base.filter(Issue.status == "resolved", Issue.resolved_at.isnot(None))
+            base.filter(Issue.status.in_(FINISHED_ISSUE_STATUSES), Issue.resolved_at.isnot(None))
             .with_entities(
                 func.avg(extract("epoch", Issue.resolved_at) - extract("epoch", Issue.created_at))
             )
@@ -2047,7 +2001,8 @@ def get_worker_performance_report(
             )
             .filter(
                 Issue.assigned_worker_id == worker.id,
-                Issue.status == "resolved",
+                Issue.status.in_(FINISHED_ISSUE_STATUSES),
+                Issue.is_deleted.is_(False),
                 Issue.resolved_at >= since,
             )
             .group_by(func.date(Issue.resolved_at))
@@ -2058,7 +2013,7 @@ def get_worker_performance_report(
 
         # Issue breakdown by type
         type_rows = (
-            base.filter(Issue.status == "resolved")
+            base.filter(Issue.status.in_(FINISHED_ISSUE_STATUSES))
             .with_entities(Issue.issue_type, func.count(Issue.id))
             .group_by(Issue.issue_type)
             .all()
@@ -2073,7 +2028,7 @@ def get_worker_performance_report(
 
     return {
         "worker_id": str(worker.id),
-        "name": worker.name or worker.phone,
+        "name": worker.name or UNNAMED_WORKER_LABEL,
         "ward": worker.ward,
         "department": worker.department,
         "period_days": days,

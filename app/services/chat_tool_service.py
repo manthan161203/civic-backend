@@ -30,7 +30,7 @@ from app.core.deps import user_scope_filter
 from app.core.time import local_tz, now_utc
 from app.models.announcement import Announcement
 from app.models.issue_model import Issue
-from app.models.reward import RewardTransaction, UserBadge
+from app.models.reward_model import RewardTransaction, UserBadge
 from app.models.user_model import User
 from app.models.worker_shift_model import WorkerShift
 from app.services.issue_access_service import scoped_issue_query
