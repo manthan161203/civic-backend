@@ -117,7 +117,8 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
 - **AI:** Gemini is the only provider. Every call goes through `app/integrations/ai/gemini_client.py`
   (`generate_structured` and `generate`: async, timeout, retries on 429/5xx, monthly budget, token
   and cost ledger in `ai_usage_events`); prompts live in `app/integrations/ai/prompts.py`. Photo
-  classification and verification are in `app/services/issue_ai_service.py`, voice notes in
+  classification and verification (the after-photo compared with the before-photo, read back
+  with `storage.read_stored_image`) are in `app/services/issue_ai_service.py`, voice notes in
   `transcription_service.py` (format from the bytes, `app/utils/audio_type.py`), the admin insight
   summary in `insight_ai_service.py`, draft reports from a photo, voice note or text in
   `report_assist_service.py` (nothing is filed). The chat assistant (`chat_service.py`) runs a manual
