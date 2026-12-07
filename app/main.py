@@ -13,15 +13,9 @@ Sets up:
 """
 
 import asyncio
-import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-
-import sentry_sdk
-from sentry_sdk.integrations.fastapi import FastApiIntegration
-from sentry_sdk.integrations.logging import LoggingIntegration
-from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
 
 from fastapi import FastAPI, Request
 from sqlalchemy import text
@@ -128,29 +122,12 @@ from app.services.pool_monitor import PoolHealthCheckThread
 from app.api.v1.router import API_V1_PREFIX, api_v1_router
 from app.schemas.api_response_schemas import ErrorDetail, build_error
 
+from app.core.sentry import init_sentry
+
 logger = get_logger("main")
 
-# Initialize Sentry error tracking. An empty DSN disables the client entirely,
-# so this is safe when Sentry is not configured.
-sentry_sdk.init(
-    dsn=settings.SENTRY_DSN,
-    integrations=[
-        FastApiIntegration(),
-        SqlalchemyIntegration(),
-        LoggingIntegration(
-            level=logging.INFO,  # Capture info and above
-            event_level=logging.ERROR,  # Send errors to Sentry
-        ),
-    ],
-    # Performance Monitoring (sample 10% of transactions)
-    traces_sample_rate=0.1,
-    # Capture release information
-    release=settings.APP_VERSION,
-    # Environment flag
-    environment=settings.ENVIRONMENT,
-    # Custom user context
-    attach_stacktrace=True,
-)
+# Error reporting; app/core/sentry.py decides what Sentry may see. Off without SENTRY_DSN.
+init_sentry("api")
 
 
 @asynccontextmanager
