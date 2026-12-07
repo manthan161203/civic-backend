@@ -156,6 +156,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #81 | `refactor/rename-leftover-modules` | Geofence limit in `app/constants/geo.py`, the overlap test in `geo_math`; `pool_monitor` is `pool_health_service` |
 | #79 | `chore/raise-coverage-floor` | Coverage floor 45% → 75% (measured 78.6%) |
 | #78 | `chore/dev-cors-origins` | `.env.example` lists the local console origins instead of `*`, which refuses the console's sign-in cookies; RUN-LOCALLY explains it |
 | #77 | `chore/k6-load-test` | k6 load test in `scripts/loadtest/` (one seeded citizen per virtual user, targets as thresholds); `make loadtest-smoke` runs 20 users against a throwaway API and database |
