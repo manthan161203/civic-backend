@@ -7,6 +7,8 @@ Domains move here one pull request at a time (roadmap P4).
 
 from fastapi import APIRouter
 
+from app.api.v1.routes.admin import account_routes as admin_account_routes
+from app.api.v1.routes.admin import citizen_routes as admin_citizen_routes
 from app.api.v1.routes.admin import custom_issue_type_routes as admin_custom_issue_type_routes
 from app.api.v1.routes.admin import dispute_routes as admin_dispute_routes
 from app.api.v1.routes.admin import insight_routes as admin_insight_routes
@@ -84,3 +86,5 @@ api_v1_router.include_router(admin_worker_complaint_routes.router)
 api_v1_router.include_router(admin_reward_routes.router)
 # After the reward routes: /admin/workers/leaderboard must match before /admin/workers/{worker_id}.
 api_v1_router.include_router(admin_worker_routes.router)
+api_v1_router.include_router(admin_citizen_routes.router)
+api_v1_router.include_router(admin_account_routes.router)
