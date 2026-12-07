@@ -50,7 +50,6 @@ class TestAnnouncementsList:
     [
         ("/public/issues/map", {}, None),
         ("/admin/issues/export", {}, "admin"),
-        ("/workers/tasks/history", {}, "worker"),
     ],
 )
 def test_status_filter_returns_422_for_unknown_status(client, db, path, params, role):

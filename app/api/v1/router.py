@@ -22,6 +22,7 @@ from app.api.v1.routes import (
     location_routes,
     profile_routes,
     survey_routes,
+    worker_task_routes,
 )
 
 from app.schemas.api_response_schemas import ApiResponse
@@ -54,6 +55,7 @@ api_v1_router.include_router(ai_routes.router)
 api_v1_router.include_router(dispute_routes.router)
 api_v1_router.include_router(survey_routes.router)
 api_v1_router.include_router(custom_issue_type_routes.router)
+api_v1_router.include_router(worker_task_routes.router)
 api_v1_router.include_router(admin_dispute_routes.router)
 api_v1_router.include_router(admin_survey_routes.router)
 api_v1_router.include_router(admin_custom_issue_type_routes.router)

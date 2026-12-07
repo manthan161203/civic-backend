@@ -51,6 +51,7 @@ logger = get_logger(__name__)
 SOS_RADIUS_KM = 0.5
 NEARBY_DUPLICATE_WINDOW = timedelta(hours=48)
 SAME_WARD_DUPLICATE_WINDOW = timedelta(hours=24)
+FAST_RESOLUTION_WINDOW = timedelta(hours=24)
 SHORT_ID_LENGTH = 8
 REOPENED_NOTE_PREFIX = "[REOPENED] "
 
@@ -436,6 +437,133 @@ async def notify_about_issue(
     await _run_side_effect(session, description, send)
 
 
+async def alert_admins_over_issue(
+    session: AsyncSession,
+    description: str,
+    issue_id: uuid.UUID,
+    ward_id: Optional[uuid.UUID],
+    key: str,
+    **template_fields,
+) -> None:
+    """A system notification to the admins over the issue's ward and the super admins.
+
+    Worker alerts (escalation, a blocked task, a poor resolution) used to go only to the
+    super admins, so the ward, taluka and district admins who act on them never heard.
+    """
+    for admin in await UserRepository(session).list_active_admins_over_ward(ward_id):
+        await notify_about_issue(
+            session,
+            description,
+            admin.id,
+            key,
+            issue_id,
+            notification_type="system",
+            issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
+            **template_fields,
+        )
+
+
+async def _tell_reporter_and_followers(
+    session: AsyncSession,
+    issue_id: uuid.UUID,
+    reporter_id: Optional[uuid.UUID],
+    new_status: IssueStatus,
+    *,
+    key: str,
+    notification_type: str,
+    action_type: str,
+) -> None:
+    """Push to the reporter, a status SMS to the reporter, and alerts to those who bookmarked it."""
+    from app.services.notification_service import notify_bookmarkers, queue_status_sms
+
+    await notify_about_issue(
+        session,
+        key,
+        reporter_id,
+        key,
+        issue_id,
+        notification_type=notification_type,
+        action_type=action_type,
+    )
+
+    def send_sms_and_follower_alerts(sync_session: Session) -> None:
+        issue = sync_session.get(Issue, issue_id)
+        if issue is None:
+            return
+        if issue.reporter is not None:
+            queue_status_sms(
+                sync_session,
+                phone=issue.reporter.phone,
+                lang=issue.reporter.language,
+                sms_key=new_status.value,
+                issue_type=issue.issue_type,
+                issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
+            )
+        notify_bookmarkers(sync_session, issue, new_status.value)
+
+    await _run_side_effect(session, f"{key} SMS and bookmark alerts", send_sms_and_follower_alerts)
+
+
+async def announce_work_started(session: AsyncSession, issue_id: uuid.UUID) -> None:
+    """Tell the reporter and followers that a worker started; the same on every path."""
+    issue = await IssueRepository(session).find_live(issue_id)
+    if issue is None:
+        return
+    await _tell_reporter_and_followers(
+        session,
+        issue_id,
+        issue.reporter_id,
+        IssueStatus.IN_PROGRESS,
+        key="in_progress",
+        notification_type="status_update",
+        action_type="open_issue",
+    )
+
+
+async def announce_resolution(session: AsyncSession, issue_id: uuid.UUID) -> None:
+    """Points and messages for a resolution, the same on every path that resolves an issue.
+
+    The worker task route paid the worker and the reporter and told the reporter by push,
+    SMS and bookmark alerts; resolving through PATCH paid nobody and sent only the push
+    (B21). Each award is keyed on the issue, so a second call pays nothing twice.
+    """
+    issue = await IssueRepository(session).find_live(issue_id)
+    if issue is None:
+        return
+    worker_id = issue.assigned_worker_id
+    reporter_id = issue.reporter_id
+    assigned_at = issue.assigned_at
+    resolved_at = issue.resolved_at
+
+    if worker_id is not None:
+        await award_reward(session, "resolution", worker_id, "resolve_issue", issue_id)
+        # Measured from the assignment, not from updated_at, which the resolving
+        # commit itself moves to the same instant as resolved_at.
+        if assigned_at is not None and resolved_at is not None:
+            time_taken = resolved_at - assigned_at
+            if time_taken <= FAST_RESOLUTION_WINDOW:
+                hours_taken = time_taken.total_seconds() / 3600
+                await award_reward(
+                    session,
+                    "fast resolution",
+                    worker_id,
+                    "fast_resolve",
+                    issue_id,
+                    note=f"Resolved in {hours_taken:.1f}h (< 24h)",
+                )
+    if reporter_id is not None:
+        await award_reward(session, "issue resolved", reporter_id, "issue_resolved", issue_id)
+    await _tell_reporter_and_followers(
+        session,
+        issue_id,
+        reporter_id,
+        IssueStatus.RESOLVED,
+        key="resolution",
+        notification_type="resolution",
+        action_type="rate_issue",
+    )
+
+
 # ── Photos ────────────────────────────────────────────────────────────────────
 
 
@@ -658,23 +786,9 @@ async def update_issue(
         )
     if request.status is not None and (user.role == UserRole.WORKER or is_admin):
         if request.status == IssueStatus.RESOLVED:
-            await notify_about_issue(
-                session,
-                "resolution",
-                issue.reporter_id,
-                "resolution",
-                issue_id,
-                notification_type="resolution",
-            )
+            await announce_resolution(session, issue_id)
         elif request.status == IssueStatus.IN_PROGRESS:
-            await notify_about_issue(
-                session,
-                "in progress",
-                issue.reporter_id,
-                "in_progress",
-                issue_id,
-                notification_type="status_update",
-            )
+            await announce_work_started(session, issue_id)
     if user.role == UserRole.CITIZEN and request.status == IssueStatus.CLOSED:
         await notify_about_issue(
             session,
