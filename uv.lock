@@ -290,7 +290,6 @@ dependencies = [
     { name = "python-jose" },
     { name = "python-multipart" },
     { name = "redis" },
-    { name = "requests" },
     { name = "sentry-sdk" },
     { name = "slowapi" },
     { name = "sqlalchemy" },
@@ -301,8 +300,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "detect-secrets" },
-    { name = "factory-boy" },
-    { name = "faker" },
     { name = "mypy" },
     { name = "pip-audit" },
     { name = "pre-commit" },
@@ -310,7 +307,6 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "pytest-env" },
-    { name = "pytest-mock" },
     { name = "ruff" },
 ]
 
@@ -336,7 +332,6 @@ requires-dist = [
     { name = "python-jose" },
     { name = "python-multipart" },
     { name = "redis" },
-    { name = "requests" },
     { name = "sentry-sdk" },
     { name = "slowapi" },
     { name = "sqlalchemy" },
@@ -347,8 +342,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "detect-secrets" },
-    { name = "factory-boy" },
-    { name = "faker" },
     { name = "mypy" },
     { name = "pip-audit" },
     { name = "pre-commit" },
@@ -356,7 +349,6 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "pytest-env" },
-    { name = "pytest-mock" },
     { name = "ruff" },
 ]
 
@@ -552,30 +544,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/25/ca/8de7744cb3bc966c85430ca2d0fcaeea872507c6a4cf6e007f7fe269ed9d/ecdsa-0.19.2.tar.gz", hash = "sha256:62635b0ac1ca2e027f82122b5b81cb706edc38cd91c63dda28e4f3455a2bf930", size = 202432, upload-time = "2026-03-26T09:58:17.675Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/51/79/119091c98e2bf49e24ed9f3ae69f816d715d2904aefa6a2baa039a2ba0b0/ecdsa-0.19.2-py2.py3-none-any.whl", hash = "sha256:840f5dc5e375c68f36c1a7a5b9caad28f95daa65185c9253c0c08dd952bb7399", size = 150818, upload-time = "2026-03-26T09:58:15.808Z" },
-]
-
-[[package]]
-name = "factory-boy"
-version = "3.3.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "faker" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ec/02/30796763f5661ef0028e12f09b66757b2c8dd1ab783d6b7e6d834a404884/factory_boy-3.3.0.tar.gz", hash = "sha256:bc76d97d1a65bbd9842a6d722882098eb549ec8ee1081f9fb2e8ff29f0c300f1", size = 163604, upload-time = "2023-07-19T09:04:02.692Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/7d/37/69bc18ffa39ae7723b61ca0dde30130ea45f9127c129f084f5c6ca5d5dae/factory_boy-3.3.0-py2.py3-none-any.whl", hash = "sha256:a2cdbdb63228177aa4f1c52f4b6d83fab2b8623bf602c7dedd7eb83c0f69c04c", size = 36684, upload-time = "2023-07-19T09:04:00.951Z" },
-]
-
-[[package]]
-name = "faker"
-version = "21.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "python-dateutil" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/bb/7a/f5908341d75f5ce1ae1786f9ec05444f4decec977a47db1f33b0fdd4ea20/Faker-21.0.0.tar.gz", hash = "sha256:2d8a350e952225a145307d7461881c44a1c9320e90fbe8bd903d5947f133f3ec", size = 1701697, upload-time = "2023-12-13T16:59:48.701Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/dd/17/2f3d6aabb374c77771ef23f187d7de0f270b8d7963c14e6a699b13fde1b2/Faker-21.0.0-py3-none-any.whl", hash = "sha256:ff61cca42547795bee8a11319792a8fee6d0f0cd191e831f7f3050c5851fcd8a", size = 1739170, upload-time = "2023-12-13T16:59:43.712Z" },
 ]
 
 [[package]]
@@ -1455,30 +1423,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/16/8f/350f60802e2809457c792634ee45cb9b7c13810ecb7cc60addb81b7a1b7d/pytest_env-1.1.1.tar.gz", hash = "sha256:1efb8acce1f6431196150f3b30673443ff05a6fabff64539a9495cd2248adf9e", size = 8625, upload-time = "2023-10-30T19:06:08.529Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/8c/a960a575f4dc5070eaff7296eac0791087398333e5e2754b5a3f3eaf3bf1/pytest_env-1.1.1-py3-none-any.whl", hash = "sha256:2b71b37c6810f28bec790a7b373c777af87352b3a359b3de0edb9d24df5cf8b3", size = 6150, upload-time = "2023-10-30T19:06:07.03Z" },
-]
-
-[[package]]
-name = "pytest-mock"
-version = "3.12.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pytest" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b3/96/25588c55fbe330b751bd7c7d723c3544957566bc090f6d506551b514f488/pytest-mock-3.12.0.tar.gz", hash = "sha256:31a40f038c22cad32287bb43932054451ff5583ff094bca6f675df2f8bc1a6e9", size = 32139, upload-time = "2023-10-19T16:25:57.7Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/25/b29fd10dd062cf41e66787a7951b3842881a2a2d7e3a41fcbb58a8466046/pytest_mock-3.12.0-py3-none-any.whl", hash = "sha256:0972719a7263072da3a21c7f4773069bcc7486027d7e8e1f81d98a47e701bc4f", size = 9771, upload-time = "2023-10-19T16:25:55.764Z" },
-]
-
-[[package]]
-name = "python-dateutil"
-version = "2.9.0.post0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "six" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/66/c0/0c8b6ad9f17a802ee498c46e004a0eb49bc148f2fd230864601a86dcf6db/python-dateutil-2.9.0.post0.tar.gz", hash = "sha256:37dd54208da7e1cd875388217d5e00ebd4179249f90fb72437e91a35459a0ad3", size = 342432, upload-time = "2024-03-01T18:36:20.211Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl", hash = "sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427", size = 229892, upload-time = "2024-03-01T18:36:18.57Z" },
 ]
 
 [[package]]
