@@ -99,6 +99,11 @@ npm run dev            # http://localhost:3000
 
 Sign in with the admin phone above and the OTP from the backend logs.
 
+The console signs in with httpOnly cookies, so the backend's `CORS_ORIGINS` must list
+`http://localhost:3000` (`*` refuses cookies), and open the console on `localhost`, not
+`127.0.0.1`, when the API is on `localhost`. `NEXT_PUBLIC_AUTH_MODE=bearer` in `.env.local`
+goes back to tokens in localStorage.
+
 ### Optional
 
 | Variable | Without it |
