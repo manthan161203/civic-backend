@@ -277,8 +277,15 @@ setup; the AI features; then P5 and P6.
         list without the citizen's id; only the state admin approves a custom type, and a new
         label is counted with one upsert; legacy routes are adapters; the comment, vote, bookmark,
         flag, dispute, survey and custom-type models renamed to `*_model.py` (B18, B19, B20)
-- [ ] workers and worker tasks: status and availability merged, shifts, location, complaints; one
-      resolution path that always awards points; auto-assign locks worker rows
+- [ ] workers and worker tasks, in two PRs:
+  - [x] tasks on `/api/v1/workers/me` (`worker_task_service`, `WorkerTaskRepository`): list,
+        history, stats, accept, reject, block, resolve; deleted issues are never tasks; every
+        change takes the issue's row lock; one resolution path (`announce_resolution`) for PATCH
+        and the task route, so a PATCH resolution pays the worker and the reporter and sends the
+        SMS and bookmark alerts too (B21, the PATCH half); escalation, blocked-task and
+        poor-resolution alerts go to the admins over the issue's ward; auto-assign locks the
+        chosen worker's row and counts their tasks again; legacy task routes are adapters
+  - [ ] status and availability merged, location, shifts, complaints
 - [ ] notifications, announcements, rewards (one leaderboard implementation instead of three;
       one meaning of points and completed tasks, B21; clear `fcm_token` on sign-out, B23)
 - [ ] admin 1: dashboard, analytics, insights, issues; AI ward digest and an explained SLA-breach

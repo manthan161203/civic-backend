@@ -79,7 +79,7 @@ tests/                     pytest against a real Postgres, each test rolled back
   keep their old paths as thin adapters with the old response shapes, so released app builds keep
   working. They are removed in roadmap P6.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`). The full list and order is in
+Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks and day), and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`). The full list and order is in
 [docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
 
 ### Two processes
@@ -145,6 +145,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #41 | `feat/v1-worker-tasks` | A worker's tasks on `/api/v1/workers/me` (list, history, stats, accept, reject, block, resolve); one resolution path for PATCH and the task route; fixes: deleted issues listed and changed as tasks, PATCH resolutions paid no points, escalation, blocked-task and poor-resolution alerts skipped the admins over the issue, parallel auto-assignments overfilling a worker |
 | #40 | `docs/roadmap-ticks` | Roadmap: finished items ticked; the remaining domains move before the AI features |
 | #39 | `feat/v1-disputes-surveys-custom-types` | Disputes, surveys and custom issue types on `/api/v1` with the first admin routes; fixes: disputes on unresolved issues and by the super admin, duplicate disputes, state-wide alerts, rejection without a resolution time, survey race 500 and citizen ids in admin stats, any admin approving types, a new custom label failing the report |
 | #38 | `feat/v1-issue-votes-bookmarks-flags` | Upvotes, bookmarks and flags on `/api/v1`; `user_bookmarked` on issues; fixes: bookmark race 500, repeated and misattributed flags, upvotes on deleted issues, escalation alerting only the state admin, comment notifications that never sent |
