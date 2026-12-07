@@ -147,6 +147,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| — | `fix/tests-pin-otp-delivery` | The test suite pins `OTP_DELIVERY=sms`, so a developer's `.env` with `OTP_DELIVERY=email` no longer fails the phone-code tests locally |
 | #53 | `feat/v1-admin-overrides` | Override grants take effect: the scope checks allow a sub-admin's live grants (a ward, taluka or district, until expiry or revocation) beside their own area; grants and revocations on `/api/v1/admin/overrides` are validated and audited; before, grants were stored and listed but never read |
 | #52 | `feat/v1-admin-people` | Citizens, admin accounts, role changes and user deletion on `/api/v1/admin`; fixes: a new sub-admin's place was never checked (a district admin could create a taluka admin in another district), deleting a user compared the wrong place column, deactivating a citizen left them signed in, a role change left a worker's tasks assigned, a citizen's "resolved" skipped closed issues; the sync `revoke_all_user_tokens` removed |
 | #51 | `feat/v1-admin-workers` | Worker management on `/api/v1/admin/workers` (list, invite, edit, deactivate, locations, profile, report) and worker suggestions for an issue, ranked by availability, shift, distance and workload with their reasons; fixes: an edit that deactivated left the worker signed in, a duplicate phone or email in a race answered 500, finished work counted only "resolved" and included deleted issues, the map showed unnamed workers by phone |
