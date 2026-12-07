@@ -13,6 +13,7 @@ Sets up:
 """
 
 import asyncio
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -155,15 +156,22 @@ async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
     return JSONResponse(status_code=429, content={"detail": message})
 
 
+REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+
 async def log_requests(request: Request, call_next):
     """Attach a unique request ID, log method/path/status/duration, add security headers."""
-    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+    # A client's id is kept only when it is plain and short: it goes into every log line.
+    sent_id = request.headers.get("X-Request-ID", "")
+    request_id = sent_id if REQUEST_ID_PATTERN.fullmatch(sent_id) else uuid.uuid4().hex
     # Bind it for the whole request, so every logger below picks it up.
     set_request_id(request_id)
     start = time.time()
     response = await call_next(request)
     duration = round((time.time() - start) * 1000)
-    logger.info(f"{request.method} {request.url.path} → {response.status_code} ({duration}ms)")
+    logger.info(
+        "%s %s → %s (%sms)", request.method, request.url.path, response.status_code, duration
+    )
 
     # Request tracing header
     response.headers["X-Request-ID"] = request_id
@@ -360,7 +368,15 @@ def create_app() -> FastAPI:
     # response; inside CORS, so a replayed response still gets CORS headers.
     app.add_middleware(IdempotencyMiddleware)
 
-    # Add CORS middleware
+    # MEDIUM PRIORITY BUG FIX #6: Add request size limit middleware
+    app.add_middleware(RequestSizeLimitMiddleware, max_body_size=settings.MAX_BODY_SIZE)
+
+    # Without this, `default_limits` on the Limiter above was never enforced and
+    # every route outside app/routes/auth.py was unthrottled.
+    app.add_middleware(SlowAPIMiddleware)
+
+    # Outside the size limit and the rate limit, so a 413 or 429 carries CORS headers and the
+    # admin console sees the real error instead of a CORS failure.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
@@ -369,15 +385,8 @@ def create_app() -> FastAPI:
         allow_credentials=origins != ["*"],
     )
 
-    # MEDIUM PRIORITY BUG FIX #6: Add request size limit middleware
-    app.add_middleware(RequestSizeLimitMiddleware, max_body_size=settings.MAX_BODY_SIZE)
-
-    # Without this, `default_limits` on the Limiter above was never enforced and
-    # every route outside app/routes/auth.py was unthrottled.
-    app.add_middleware(SlowAPIMiddleware)
-
-    # Added after the three above, so it is the outermost layer: the request id
-    # and security headers apply to every response, including 413 and 429.
+    # Added last, so it is the outermost layer: the request id and security headers apply to
+    # every response, including 413 and 429.
     app.middleware("http")(log_requests)
 
     # Starlette types a handler's exception parameter as the base Exception, so a

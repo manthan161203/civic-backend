@@ -41,6 +41,7 @@ from typing import Any, Dict
 
 from app.core.config import settings
 from app.core.request_context import RequestIdFilter
+from app.utils.pii_redaction import redact_personal_numbers
 
 LOG_FORMAT = "%(asctime)s | %(levelname)-8s | %(name)s | %(request_id)s | %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -174,6 +175,23 @@ def _resolve_log_dir() -> Path | None:
     return _file_logging_dir
 
 
+class PersonalNumberFilter(logging.Filter):
+    """Mask phone, Aadhaar and email numbers in a record's message before anything sees it.
+
+    Log lines must never carry them (CLAUDE.md, section 7); this keeps that true when a
+    message or one of its arguments carries one anyway. It sits on the logger, not on a
+    handler, so Sentry's breadcrumbs see the masked text too.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        masked = redact_personal_numbers(message)
+        if masked != message:
+            record.msg = masked
+            record.args = None
+        return True
+
+
 def get_logger(name: str, use_json: bool = False) -> logging.Logger:
     """Return a configured logger.
 
@@ -192,6 +210,7 @@ def get_logger(name: str, use_json: bool = False) -> logging.Logger:
 
     level = _resolve_level()
     logger.setLevel(level)
+    logger.addFilter(PersonalNumberFilter())
 
     json_mode = use_json or settings.LOG_FORMAT == "json" or os.getenv("LOG_FORMAT") == "json"
     formatter = JSONFormatter() if json_mode else logging.Formatter(LOG_FORMAT, DATE_FORMAT)

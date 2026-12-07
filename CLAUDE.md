@@ -89,8 +89,9 @@ alembic/             migrations (hand-written revision ids)
 tests/               pytest on real Postgres; helpers in tests/conftest.py
 ```
 
-- **Middleware, outermost first:** `log_requests` (request id + security headers) → SlowAPI →
-  request size limit → CORS → `IdempotencyMiddleware` (`Idempotency-Key` on `/api/v1` writes,
+- **Middleware, outermost first:** `log_requests` (request id, kept only when 8-64 plain
+  characters, + security headers) → CORS (so 413 and 429 carry its headers) → SlowAPI →
+  request size limit → `IdempotencyMiddleware` (`Idempotency-Key` on `/api/v1` writes,
   `app/core/idempotency.py`) → router.
 - **Auth:** HS256 JWT access + refresh (`app/core/security.py`). Sign-in flows live in
   `app/services/auth_service.py`, tokens in `app/services/token_service.py` (refresh tokens stored
@@ -272,7 +273,9 @@ Markdown docs are named in UPPER-KEBAB-CASE (`docs/PRODUCTION-READINESS.md`, `RU
 - **No magic values in logic.** Roles, statuses and priorities are StrEnum members, never raw strings.
 - Settings come only from `app.core.config.settings`; never read `os.environ` elsewhere.
 - Log with `get_logger(__name__)` and `%`-style arguments, not f-strings. Never log phone numbers,
-  OTPs, tokens or document contents. No `print()` (ruff T20).
+  OTPs, tokens or document contents; `get_logger` masks phone, Aadhaar and email numbers as a
+  backstop (`PersonalNumberFilter`), and Sentry gets breadcrumbs only from WARNING up. No
+  `print()` (ruff T20).
 - Raise `CivicException` subclasses from `app/core/exceptions.py` instead of building errors in routes.
 - Every new route has a typed response model, a `summary`, and its error codes in `responses=`.
 - Comments explain why, in plain full sentences, on their own line. No commented-out code.

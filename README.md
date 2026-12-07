@@ -154,6 +154,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #72 | `chore/log-and-sentry-hardening` | sentry-sdk 3 (`data_collection`), breadcrumbs only from WARNING, every logger masks phone, Aadhaar and email numbers, `X-Request-ID` checked, CORS headers on 413 and 429 |
 | #71 | `refactor/pyjwt-argon2` | Tokens on PyJWT and passwords on argon2-cffi (python-jose and passlib gone); stored hashes still verify and are redone at the next password sign-in; no accepted audit findings left |
 | #70 | `chore/remove-unused-dependencies` | Removed `requests`, and the dev tools `factory-boy`, `faker` and `pytest-mock`, which nothing imported |
 | #69 | `feat/v1-ai-suggestion-explanation` | A written explanation of the worker suggestions (`?explain=true`, `AI_WORKER_SUGGESTION_EXPLANATION_ENABLED`); workers named #1, #2, never by name; the ranking stays in code. Wave 11 AI features done |

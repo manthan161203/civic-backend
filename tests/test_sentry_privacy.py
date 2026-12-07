@@ -17,15 +17,56 @@ def captured_init_options(monkeypatch) -> dict:
 def test_sentry_init_sends_no_locals_bodies_or_personal_data(monkeypatch):
     options = captured_init_options(monkeypatch)
 
-    assert options["send_default_pii"] is False
-    assert options["include_local_variables"] is False
+    collection = options["data_collection"]
+    assert collection["stack_frame_variables"] is False
+    assert collection["user_info"] is False
+    assert collection["http_bodies"] == []
+    assert collection["cookies"] == {"mode": "off"}
+    assert collection["url_query_params"] == {"mode": "off"}
+    assert collection["database_query_data"] is False
+    assert collection["gen_ai"] == {"inputs": False, "outputs": False}
+    assert set(collection["http_headers"]["request"]["terms"]) == set(sentry.KEPT_REQUEST_HEADERS)
     assert options["max_request_body_size"] == "never"
     assert options["before_send"] is sentry.scrub_event
-    assert options["before_send_transaction"] is sentry.scrub_event
+    assert options["before_send_span"] is sentry.scrub_span
     assert options["before_breadcrumb"] is sentry.scrub_breadcrumb
-    denylist = options["event_scrubber"].denylist
-    for field_name in ("phone", "otp", "aadhaar_number", "id_token", "refresh_token", "password"):
-        assert field_name in denylist
+
+
+def test_logs_become_breadcrumbs_only_at_warning_and_events_at_error(monkeypatch):
+    import logging
+
+    from sentry_sdk.integrations.logging import LoggingIntegration
+
+    options = captured_init_options(monkeypatch)
+
+    [logging_integration] = [
+        item for item in options["integrations"] if isinstance(item, LoggingIntegration)
+    ]
+    assert logging_integration._breadcrumb_handler.level == logging.WARNING
+    assert logging_integration._event_handler.level == logging.ERROR
+    assert logging_integration._logs_handler is None
+
+
+def test_scrub_event_blanks_personal_fields_in_extra_and_contexts():
+    event = {
+        "extra": {"phone": "+919876543210", "issue_id": "abc", "nested": {"otp": "123456"}},
+        "contexts": {"job": {"refresh_token": "t", "attempt": 2}},
+    }
+
+    scrubbed = sentry.scrub_event(event, {})
+
+    assert scrubbed["extra"] == {
+        "phone": "[Filtered]",
+        "issue_id": "abc",
+        "nested": {"otp": "[Filtered]"},
+    }
+    assert scrubbed["contexts"] == {"job": {"refresh_token": "[Filtered]", "attempt": 2}}
+
+
+def test_scrub_span_strips_the_query_string():
+    span = {"op": "http.client", "description": "GET https://x.example/a?phone=1", "data": {}}
+
+    assert sentry.scrub_span(span, {})["description"] == "GET https://x.example/a"
 
 
 def test_scrub_event_drops_request_body_query_cookies_and_most_headers():

@@ -430,8 +430,11 @@ setup; the AI features; then P5 and P6.
 - [x] Replace `python-jose` and `passlib` with `pyjwt` and `argon2-cffi`: the stored Argon2id hashes
       still verify and are redone with argon2-cffi's parameters at the next password sign-in;
       tokens are unchanged; the two accepted audit findings (`ecdsa`, `python-jose`) are gone.
-- [ ] Mask phone numbers in logs (31 calls), send Sentry breadcrumbs only at WARNING, validate
-      `X-Request-ID`, add CORS headers to 413 and 429 responses; move to sentry-sdk 3.
+- [x] Mask phone numbers in logs (every logger masks phone, Aadhaar and email numbers; the
+      calls were already masked), send Sentry breadcrumbs only at WARNING, validate
+      `X-Request-ID` (8-64 letters, digits, `-`, `_`), add CORS headers to 413 and 429 responses
+      (CORS is now outside the size and rate limits); move to sentry-sdk 3 (`data_collection`
+      replaces `send_default_pii`, `include_local_variables` and `EventScrubber`).
 - [ ] Indexes on `issues(latitude, longitude)` and `parent_issue_id`; SOS broadcast as a bounded
       SQL query; advisory lock on `/setup/admin`.
       The SOS part is done (bounding box in SQL, `refactor/geo-math`) and the indexes are done in P4
