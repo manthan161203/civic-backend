@@ -1,26 +1,44 @@
-"""Email Service — Worker Invitations & Password Resets
-=======================================================
+"""Email Service — Worker Invitations
+===================================
 
-Sends HTML and plaintext emails via SMTP. With ``EMAIL_BACKEND="console"`` the
-message is logged instead of sent.
+Sends the worker invitation (a temporary password) as a plaintext + HTML email over SMTP.
+With ``EMAIL_BACKEND="console"`` the message is logged instead of sent.
 
 Main function:
     send_worker_invitation(to_email, worker_name, phone, temp_password) -> bool
 
-Returns True on success, False on failure. A missing SMTP configuration is a
-failure, not a success — the caller needs to know the worker never received
-their credentials.
+Returns True on success, False on failure. A missing SMTP configuration is a failure, not a
+success: the caller needs to know the worker never received their credentials.
 
-Temporary passwords are never written to the log. Log files are retained for 30
-days and the Sentry logging integration ships INFO-level records as breadcrumbs,
-so a password logged here outlives and outruns the email it came from.
+The connection follows the port: 465 speaks TLS from the first byte, any other port upgrades
+with STARTTLS when ``SMTP_TLS`` is on (Gmail: ``smtp.gmail.com``, 587, an app password).
+
+Temporary passwords and phone numbers are never written to the log. Log files are retained for
+30 days and the Sentry logging integration ships INFO-level records as breadcrumbs, so a secret
+logged here outlives and outruns the email it came from.
 """
 
-from app.core.time import now_utc
+import html
+import ssl
+from datetime import timedelta
+from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid, parseaddr
+
+import aiosmtplib
+
 from app.core.config import settings
 from app.core.logger import get_logger
+from app.core.time import now_utc
 
 logger = get_logger("email_service")
+
+INVITATION_SUBJECT = "Your Civic Worker Account Invitation"
+INVITATION_VALID_DAYS = 7
+SENDER_DISPLAY_NAME = "Civic"
+# The SMTP port that is TLS from the first byte; every other port negotiates with STARTTLS.
+IMPLICIT_TLS_PORT = 465
+# A request waits on this send, so a mail server that hangs must not hold it for long.
+SMTP_TIMEOUT_SECONDS = 20
 
 
 async def send_worker_invitation(
@@ -29,175 +47,119 @@ async def send_worker_invitation(
     phone: str,
     temp_password: str,
 ) -> bool:
-    """Send worker invitation email with temporary password.
+    """Send the worker invitation email with the temporary password.
 
     Args:
         to_email: Recipient email address.
         worker_name: Worker's display name (optional, used in greeting).
-        phone: Worker's phone number (included in email).
-        temp_password: Temporary password (included in email).
+        phone: Worker's phone number (included in the email, never in the log).
+        temp_password: Temporary password (included in the email, never in the log).
 
     Returns:
-        True if the email was sent (or logged by the console backend), False on
-        failure — including when SMTP is not configured.
+        True if the email was sent (or logged by the console backend), False on failure,
+        including when SMTP is not configured.
 
-    With ``EMAIL_BACKEND="console"`` the message is logged and the password is
-    redacted. The caller receives the plaintext password back and is responsible
-    for surfacing it; see ``POST /admin/workers``.
+    With ``EMAIL_BACKEND="console"`` only the recipient and expiry are logged. The caller
+    receives the plaintext password back and is responsible for surfacing it; see
+    ``POST /admin/workers``.
     """
-
     if settings.EMAIL_BACKEND == "console":
         logger.info(
-            f"[console] Worker invitation email (not actually sent):\n"
-            f"  To: {to_email}\n"
-            f"  Phone: {phone}\n"
-            f"  Temp Password: ***redacted — returned in the API response***\n"
-            f"  Expires: {_format_expiry_date()}"
+            "[console] Worker invitation email (not actually sent) to %s, expires %s; "
+            "the temporary password is returned in the API response",
+            to_email,
+            _format_expiry_date(),
         )
         return True
 
-    # Previously this returned True, so POST /admin/workers answered 201 while
-    # the worker never received anything and the only copy of their password was
-    # a log line.
+    # Previously this returned True, so POST /admin/workers answered 201 while the worker
+    # never received anything and the only copy of their password was a log line.
     if not settings.SMTP_HOST:
         logger.error(
-            "SMTP_HOST is not configured — cannot send the worker invitation to %s",
+            "SMTP_HOST is not configured — cannot send the worker invitation to %s", to_email
+        )
+        return False
+
+    try:
+        message = build_invitation_message(to_email, worker_name, phone, temp_password)
+    except ValueError:
+        # EmailMessage refuses a header with a line break, which is how header injection
+        # through a crafted address would arrive.
+        logger.error("Refused to build an invitation for an invalid address: %r", to_email)
+        return False
+
+    try:
+        await aiosmtplib.send(message, **build_smtp_options())
+    except aiosmtplib.SMTPAuthenticationError:
+        logger.error(
+            "SMTP login to %s was refused; check SMTP_USER and SMTP_PASSWORD "
+            "(for Gmail, an app password rather than the account password)",
+            settings.SMTP_HOST,
+        )
+        return False
+    except (aiosmtplib.SMTPException, OSError) as error:
+        # OSError covers refused connections, DNS failures and TLS handshake errors.
+        logger.error(
+            "Could not send the worker invitation to %s through %s:%s (%s)",
             to_email,
-        )
-        return False
-
-    try:
-        import aiosmtplib
-    except ImportError:
-        logger.error(
-            "aiosmtplib is not installed. Cannot send email.",
+            settings.SMTP_HOST,
+            settings.SMTP_PORT,
+            type(error).__name__,
             exc_info=True,
         )
         return False
 
-    try:
-        import ssl
-
-        subject = "Your Civic Worker Account Invitation"
-        html_body = _build_html_email(worker_name, phone, temp_password)
-        text_body = _build_text_email(worker_name, phone, temp_password)
-
-        # Connect and send via SMTP
-        # Gmail on port 587: requires STARTTLS after bare connection
-        # Gmail on port 465: requires SSL/TLS from start
-
-        # Create SSL context for secure connection
-        context = ssl.create_default_context()
-
-        async with aiosmtplib.SMTP(
-            hostname=settings.SMTP_HOST,
-            port=settings.SMTP_PORT,
-        ) as smtp:
-            # For port 587: use STARTTLS
-            if settings.SMTP_PORT == 587:
-                try:
-                    await smtp.starttls(ssl_context=context)
-                except Exception:
-                    # If already TLS, just continue
-                    pass
-
-            await smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-            await smtp.sendmail(
-                settings.SMTP_FROM,  # sender (positional)
-                [to_email],  # recipients (positional)
-                _build_message(
-                    subject=subject,
-                    from_addr=settings.SMTP_FROM,
-                    to_addr=to_email,
-                    text_body=text_body,
-                    html_body=html_body,
-                ),  # message (positional)
-            )
-
-        logger.info(f"Worker invitation email sent to {to_email}")
-        return True
-
-    except Exception as e:
-        # Detailed error logging for production troubleshooting
-        error_type = type(e).__name__
-        error_msg = str(e)
-
-        logger.error(
-            f"Failed to send worker invitation email to {to_email}",
-            extra={
-                "error_type": error_type,
-                "error_message": error_msg,
-                "smtp_host": settings.SMTP_HOST,
-                "smtp_port": settings.SMTP_PORT,
-                "recipient_email": to_email,
-                "email_backend": settings.EMAIL_BACKEND,
-            },
-            exc_info=True,
-        )
-
-        # Log specific error types for easier debugging
-        if "Authentication" in error_type or "401" in str(e):
-            logger.error("SMTP Authentication Failed - Check SMTP_USER and SMTP_PASSWORD")
-        elif "Connection" in error_type or "refused" in error_msg.lower():
-            logger.error(
-                f"SMTP Connection Failed - Cannot reach {settings.SMTP_HOST}:{settings.SMTP_PORT}"
-            )
-        elif "timeout" in error_msg.lower():
-            logger.error(f"SMTP Timeout - Connection took too long to {settings.SMTP_HOST}")
-        elif "TLS" in error_type or "SSL" in error_type:
-            logger.error(
-                f"SMTP TLS/SSL Error - Check SMTP_TLS setting (current: {settings.SMTP_TLS})"
-            )
-
-        return False
+    logger.info("Worker invitation email sent to %s", to_email)
+    return True
 
 
-def _build_message(
-    subject: str,
-    from_addr: str,
-    to_addr: str,
-    text_body: str,
-    html_body: str,
-) -> str:
-    """Build a multipart MIME message with both plaintext and HTML versions.
+def build_smtp_options() -> dict[str, object]:
+    """Connection settings for aiosmtplib, from the SMTP_* settings."""
+    uses_implicit_tls = settings.SMTP_PORT == IMPLICIT_TLS_PORT
+    return {
+        "hostname": settings.SMTP_HOST,
+        "port": settings.SMTP_PORT,
+        "username": settings.SMTP_USER or None,
+        "password": settings.SMTP_PASSWORD or None,
+        "use_tls": uses_implicit_tls,
+        "start_tls": settings.SMTP_TLS and not uses_implicit_tls,
+        "timeout": SMTP_TIMEOUT_SECONDS,
+        "tls_context": ssl.create_default_context(),
+    }
 
-    Uses base64 encoding for UTF-8 content to avoid Unicode issues.
-    Returns a formatted email message string suitable for SMTP sendmail().
+
+def build_invitation_message(
+    to_email: str,
+    worker_name: str,
+    phone: str,
+    temp_password: str,
+) -> EmailMessage:
+    """The invitation as a multipart/alternative message, with the headers mail servers expect.
+
+    ``Date`` and ``Message-ID`` are set here because a message without them is more likely to
+    be filed as spam; EmailMessage also encodes the bodies with properly wrapped lines.
     """
-    import base64
-    import uuid
-    from email.header import Header
+    sender = _build_sender()
+    message = EmailMessage()
+    message["Subject"] = INVITATION_SUBJECT
+    message["From"] = sender
+    message["To"] = to_email
+    message["Date"] = formatdate(localtime=False)
+    message["Message-ID"] = make_msgid(domain=_sender_domain(sender))
+    message.set_content(_build_text_email(worker_name, phone, temp_password))
+    message.add_alternative(_build_html_email(worker_name, phone, temp_password), subtype="html")
+    return message
 
-    boundary = str(uuid.uuid4())
 
-    # Encode subject for UTF-8
-    subject_encoded = Header(subject, "utf-8").encode()
+def _build_sender() -> str:
+    """SMTP_FROM with a display name, unless it already carries one."""
+    display_name, address = parseaddr(settings.SMTP_FROM)
+    return formataddr((display_name or SENDER_DISPLAY_NAME, address))
 
-    # Base64 encode the text and HTML bodies
-    text_b64 = base64.b64encode(text_body.encode("utf-8")).decode("ascii")
-    html_b64 = base64.b64encode(html_body.encode("utf-8")).decode("ascii")
 
-    msg = f"""From: {from_addr}
-To: {to_addr}
-Subject: {subject_encoded}
-MIME-Version: 1.0
-Content-Type: multipart/alternative; boundary="{boundary}"
-
---{boundary}
-Content-Type: text/plain; charset="utf-8"
-Content-Transfer-Encoding: base64
-
-{text_b64}
-
---{boundary}
-Content-Type: text/html; charset="utf-8"
-Content-Transfer-Encoding: base64
-
-{html_b64}
-
---{boundary}--
-"""
-    return msg
+def _sender_domain(sender: str) -> str | None:
+    _, address = parseaddr(sender)
+    return address.rpartition("@")[2] or None
 
 
 def _build_text_email(worker_name: str, phone: str, temp_password: str) -> str:
@@ -213,7 +175,7 @@ Temporary Password: {temp_password}
 
 This password is randomly generated and only visible in this email. Please keep it secure and change it immediately after logging in.
 
-IMPORTANT: You must change your password within 7 days of receiving this email.
+IMPORTANT: You must change your password within {INVITATION_VALID_DAYS} days of receiving this email.
 Your account will be deactivated if you do not change your password by {_format_expiry_date()}.
 
 How to get started:
@@ -233,13 +195,21 @@ The Civic Team"""
 
 
 def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
-    """Build HTML version of the invitation email."""
+    """Build HTML version of the invitation email.
+
+    Every value is escaped: the name is typed by an admin, and a random password can contain
+    characters such as ``<`` or ``&`` that HTML would otherwise swallow.
+    """
     greeting = (
-        f"Hello <strong>{worker_name.title()}</strong>,"
+        f"Hello <strong>{html.escape(worker_name.title())}</strong>,"
         if worker_name and worker_name.strip()
         else "Hello,"
     )
     expiry_date = _format_expiry_date()
+    safe_phone = html.escape(phone)
+    safe_password = html.escape(temp_password)
+    download_url = html.escape(settings.APP_DOWNLOAD_URL, quote=True)
+    support_email = html.escape(settings.SUPPORT_EMAIL, quote=True)
 
     return f"""<!DOCTYPE html>
 <html>
@@ -273,17 +243,17 @@ def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
             <div class="credentials">
                 <div class="credential-row">
                     <div class="label">Phone Number:</div>
-                    <div class="value">{phone}</div>
+                    <div class="value">{safe_phone}</div>
                 </div>
                 <div class="credential-row">
                     <div class="label">Temporary Password:</div>
-                    <div class="value">{temp_password}</div>
+                    <div class="value">{safe_password}</div>
                 </div>
             </div>
 
             <div class="warning">
                 <strong style="color: #d97706;">⚠️ Important:</strong>
-                <p style="margin: 8px 0 0 0; color: #b45309;">You must change your password within <strong>7 days</strong> of receiving this email. Your account will be deactivated if you do not change your password by <strong>{expiry_date}</strong>.</p>
+                <p style="margin: 8px 0 0 0; color: #b45309;">You must change your password within <strong>{INVITATION_VALID_DAYS} days</strong> of receiving this email. Your account will be deactivated if you do not change your password by <strong>{expiry_date}</strong>.</p>
             </div>
 
             <h3 style="color: #1a56db;">Getting Started:</h3>
@@ -295,11 +265,11 @@ def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
             </ol>
 
             <div style="margin-top: 20px;">
-                <a href="{settings.APP_DOWNLOAD_URL}" class="button">Download the App</a>
+                <a href="{download_url}" class="button">Download the App</a>
             </div>
 
             <p style="margin-top: 24px; color: #374151;">This password is randomly generated and only visible in this email. Keep it secure and do not share it.</p>
-            <p style="margin-top: 18px; color: #6b7280;">Need help? Contact your administrator or email <a href="mailto:{settings.SUPPORT_EMAIL}" style="color: #1a56db; text-decoration: none;">{settings.SUPPORT_EMAIL}</a>.</p>
+            <p style="margin-top: 18px; color: #6b7280;">Need help? Contact your administrator or email <a href="mailto:{support_email}" style="color: #1a56db; text-decoration: none;">{support_email}</a>.</p>
         </div>
 
         <div class="footer">
@@ -312,8 +282,6 @@ def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
 
 
 def _format_expiry_date() -> str:
-    """Return the 7-day expiry date in a readable format."""
-    from datetime import timedelta
-
-    expiry = now_utc() + timedelta(days=7)
+    """Return the invitation's expiry date in a readable format."""
+    expiry = now_utc() + timedelta(days=INVITATION_VALID_DAYS)
     return expiry.strftime("%B %d, %Y")
