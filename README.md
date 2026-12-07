@@ -152,6 +152,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #67 | `feat/v1-ai-translation` | Translation for workers and admins (`/api/v1/ai/issues/{issue_id}/translation`, `AI_TRANSLATION_ENABLED`): the description and readable comments in en, hi or gu, cached by content; originals unchanged |
 | #66 | `feat/v1-ai-moderation` | AI moderation (`AI_MODERATION_ENABLED`, migration `n2c3d4e5f6`): the jobs process reads new comments and descriptions; abuse and spam become `source: "ai"` flags in the admins' queue; nothing is hidden |
 | #65 | `feat/v1-ai-resolution-check` | The resolution check compares the after-photo with the before-photo (`AI_RESOLUTION_CHECK_ENABLED`); another place or an unfixed problem goes to admin review and the resolution stands |
 | #64 | `feat/v1-ai-report-assist` | Report assist: `POST /api/v1/ai/report-assist` drafts a report (category, severity, description in en, hi or gu) from a photo, voice note or text; nothing is filed; behind `AI_REPORT_ASSIST_ENABLED`, 20 per user per day |
