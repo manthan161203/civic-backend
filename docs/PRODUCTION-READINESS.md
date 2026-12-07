@@ -397,7 +397,11 @@ setup; the AI features; then P5 and P6.
         `AI_REPORT_ASSIST_ENABLED`, 20 per user per day): photo, voice or text (en, hi, gu)
         becomes a suggested category, severity and description (its first line sums it up:
         issues have no title column); nothing is filed until the citizen confirms
-  - [ ] resolution check comparing the before and after photos; a mismatch goes to admin review
+  - [x] resolution check (`issue_ai_service.compare_resolution`, `AI_RESOLUTION_CHECK_ENABLED`):
+        the worker's after-photo is compared with the first before-photo on the smart model; an
+        after-photo of another place or an unfixed problem is a poor resolution, which alerts the
+        admins over the issue and lists it under the poor-resolution review, and the resolution
+        stands; stored photos are read back only from our uploads folder or Cloudinary account
   - [ ] moderation of comments and descriptions into the moderation queue, never a silent drop
   - [ ] translation of issue text and comments for workers and admins, keeping the original
   - [ ] duplicates by meaning: Gemini embeddings in a `REAL[]` column with the 50 m / 48 h rule

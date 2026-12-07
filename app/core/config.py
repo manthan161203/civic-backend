@@ -261,6 +261,9 @@ class Settings(BaseSettings):
     AI_SLA_RISK_ENABLED: bool = True  # why the issues closest to their SLA deadline are at risk
     # Citizen AI features, each switched off on its own; without a key they answer "unavailable".
     AI_REPORT_ASSIST_ENABLED: bool = True  # a photo, voice note or text becomes a draft report
+    # Compare a resolution's after-photo with the before-photo on GEMINI_SMART_MODEL; when false
+    # (or the before-photo cannot be read) only the after-photo is checked, as before.
+    AI_RESOLUTION_CHECK_ENABLED: bool = True
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""

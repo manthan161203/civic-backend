@@ -15,8 +15,17 @@ from app.constants.ai import AiFeature
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.integrations.ai.gemini_client import generate_structured
-from app.integrations.ai.prompts import CLASSIFY_ISSUE_PROMPT, VERIFY_RESOLUTION_PROMPT
-from app.schemas.ai_schemas import IssueClassification, ResolutionVerification
+from app.integrations.ai.prompts import (
+    CLASSIFY_ISSUE_PROMPT,
+    COMPARE_RESOLUTION_PROMPT,
+    VERIFY_RESOLUTION_PROMPT,
+)
+from app.services.storage import detect_image_type
+from app.schemas.ai_schemas import (
+    IssueClassification,
+    ResolutionComparison,
+    ResolutionVerification,
+)
 
 logger = get_logger("ai")
 
@@ -34,6 +43,8 @@ EMPTY_VERIFICATION: dict[str, Any] = {
     "notes": None,
 }
 DEFAULT_IMAGE_MIME_TYPE = "image/jpeg"
+NOT_SAME_PLACE_NOTE = "The after photo does not show the reported place."
+NOTES_MAX_LENGTH = 200
 
 
 def image_part(image_bytes: bytes, mime_type: str) -> types.Part:
@@ -79,3 +90,44 @@ async def verify_resolution(
     if verification is None:
         return dict(EMPTY_VERIFICATION)
     return verification.model_dump(mode="json")
+
+
+async def compare_resolution(
+    before_bytes: bytes,
+    after_bytes: bytes,
+    after_mime_type: str = DEFAULT_IMAGE_MIME_TYPE,
+    *,
+    user_id: Optional[uuid.UUID] = None,
+) -> Optional[dict]:
+    """Whether the after-photo shows the before-photo's problem fixed, at the same place.
+
+    The same keys as :func:`verify_resolution`. An after-photo of somewhere else counts as
+    not resolved and poor, so it reaches admin review; the resolution itself stands. None
+    when AI is unavailable or fails, so the caller can fall back to the after-photo alone.
+    """
+    comparison = await generate_structured(
+        AiFeature.COMPARE_RESOLUTION,
+        settings.GEMINI_SMART_MODEL,
+        [
+            image_part(before_bytes, detect_image_type(before_bytes) or DEFAULT_IMAGE_MIME_TYPE),
+            image_part(after_bytes, after_mime_type),
+            COMPARE_RESOLUTION_PROMPT,
+        ],
+        ResolutionComparison,
+        user_id=user_id,
+    )
+    if comparison is None:
+        return None
+    if not comparison.is_same_place:
+        return {
+            "is_resolved": False,
+            "confidence": comparison.confidence,
+            "resolution_quality": "poor",
+            "notes": f"{NOT_SAME_PLACE_NOTE} {comparison.notes or ''}".strip()[:NOTES_MAX_LENGTH],
+        }
+    return {
+        "is_resolved": comparison.is_resolved,
+        "confidence": comparison.confidence,
+        "resolution_quality": comparison.resolution_quality,
+        "notes": comparison.notes,
+    }

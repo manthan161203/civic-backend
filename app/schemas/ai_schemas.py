@@ -28,6 +28,16 @@ class ResolutionVerification(BaseModel):
     notes: Optional[str] = Field(default=None, max_length=200)
 
 
+class ResolutionComparison(BaseModel):
+    """Whether the after-photo shows the before-photo's problem, at the same place, fixed."""
+
+    is_same_place: bool
+    is_resolved: bool
+    confidence: float = Field(ge=0.0, le=1.0)
+    resolution_quality: Literal["good", "partial", "poor"]
+    notes: Optional[str] = Field(default=None, max_length=200)
+
+
 class TranscriptionResponse(BaseModel):
     text: str = Field(..., description="The words spoken; empty when there was no speech")
     language: Language = Field(..., description="The language the audio was transcribed as")
