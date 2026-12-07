@@ -172,7 +172,7 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   citizens for admins (`admin_citizen_service`), admin accounts, role changes and user deletion (`admin_account_service`),
   override grants (`admin_override_service`; enforced in the scope helpers),
   admin messages (`admin_message_service`), announcements admins post (`admin_announcement_service`; the place an
-  admin targets is checked by `location_service.resolve_place_in_admin_scope`), flag moderation (`admin_flag_service`), the admin map: heatmap, time machine and SOS banner
+  admin targets is checked by `location_service.resolve_place_in_admin_scope`), flag moderation (`admin_flag_service`; AI moderation adds flags with `source` "ai" from the jobs process, `moderation_service`), the admin map: heatmap, time machine and SOS banner
   (`admin_map_service`), squads (`admin_squad_service`), the
   admin CSV export (`issue_export_service`; formula-looking cells are neutralised), the admin auto-assign sweep
   (`auto_assign_waiting_issue` in `issue_command_service`, also used after a reopen), geofences and geofence broadcasts
