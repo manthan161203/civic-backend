@@ -84,11 +84,19 @@ def queue_sms(
     *,
     phone: str,
     message: str,
+    template: Optional[dict[str, Any]] = None,
     dedupe_key: Optional[str] = None,
     commit: bool = True,
 ) -> None:
-    """Queue a text message. Commits unless ``commit`` is false (the caller commits)."""
-    _queue(db, OutboxKind.SMS, {"phone": phone, "message": message}, dedupe_key, commit)
+    """Queue a text message. Commits unless ``commit`` is false (the caller commits).
+
+    ``template`` carries the language and variables of the DLT-registered template MSG91
+    sends; ``message`` is the rendered text, which the console backend logs.
+    """
+    payload: dict[str, Any] = {"phone": phone, "message": message}
+    if template is not None:
+        payload["template"] = template
+    _queue(db, OutboxKind.SMS, payload, dedupe_key, commit)
 
 
 def _deliver(message: OutboxMessage) -> bool:
@@ -100,7 +108,9 @@ def _deliver(message: OutboxMessage) -> bool:
             payload["token"], payload["title"], payload["body"], data=payload.get("data") or None
         )
     if message.kind == OutboxKind.SMS:
-        return notification_service.deliver_sms(payload["phone"], payload["message"])
+        return notification_service.deliver_sms(
+            payload["phone"], payload["message"], payload.get("template")
+        )
     logger.error("Outbox message %s has an unknown kind %r", message.id, message.kind)
     return False
 
