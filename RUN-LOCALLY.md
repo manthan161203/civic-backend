@@ -71,6 +71,12 @@ PY
 `SMS_BACKEND=console` means OTPs are **printed to the logs**, not sent. (Status SMS and push
 notifications are queued and printed by the jobs process instead: run `make run-jobs`.)
 
+Until MSG91's DLT registration is approved, codes can go by email instead: `OTP_DELIVERY=email`
+sends sign-in and password-reset codes to the email address on the account, through
+`EMAIL_BACKEND` (with `console`, the code is in the log; with `smtp`, it is a real email). A number
+with no account email gets a clear 400 asking the user to create an account with their email
+first, and phone-number changes answer 503 until SMS works. `OTP_DELIVERY=both` sends both.
+
 ```bash
 curl -s -X POST localhost:8000/auth/send-otp \
   -H 'Content-Type: application/json' -d '{"phone":"+919900000001"}'

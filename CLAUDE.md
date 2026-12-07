@@ -186,8 +186,9 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   runner cannot double-process a cycle and double-award rewards.
 - Requests never call Firebase, MSG91 or another push or SMS provider. They queue the message with
   `outbox_service.queue_push` / `queue_sms` (or `notify`, `queue_status_sms`) in their own
-  transaction, and the jobs process delivers it (`drain_outbox`). Sign-in OTP SMS is the one
-  exception: the user is waiting for it.
+  transaction, and the jobs process delivers it (`drain_outbox`). One-time codes are the one
+  exception (sign-in and password reset, by SMS or by email under `OTP_DELIVERY`): the user is
+  waiting for them. Where a code goes is decided only in `app/services/otp_delivery_service.py`.
 - Router order matters: static paths (`/issues/search`, `/issues/nearby`, `/issues/sla/dashboard`)
   must be registered before `/issues/{issue_id}`. Today that means `features` and
   `citizen_features` are included before `issues` in `app/main.py`.
