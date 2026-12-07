@@ -267,6 +267,8 @@ class Settings(BaseSettings):
     # The jobs process reads new public comments and issue descriptions and puts anything
     # abusive or spam in the moderation queue (GET /api/v1/admin/flags); nothing is hidden.
     AI_MODERATION_ENABLED: bool = True
+    # Translate an issue's description and comments for a worker or admin; the original stays.
+    AI_TRANSLATION_ENABLED: bool = True
 
     # ── SMS — MSG91 ───────────────────────────────────────────────────────────
     MSG91_API_KEY: str = ""

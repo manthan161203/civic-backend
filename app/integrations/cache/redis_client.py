@@ -42,7 +42,11 @@ def _get_async_client() -> Optional[redis_asyncio.Redis]:
 
 
 async def get_or_compute(name: str, ttl_seconds: int, compute: Callable[[], Awaitable[Any]]) -> Any:
-    """The cached JSON value for ``name``, or ``await compute()`` stored for ``ttl_seconds``."""
+    """The cached JSON value for ``name``, or ``await compute()`` stored for ``ttl_seconds``.
+
+    A None from ``compute`` (an answer that could not be had) is returned but not stored,
+    so the next call tries again.
+    """
     client = _get_async_client()
     if client is None:
         return await compute()
@@ -55,6 +59,8 @@ async def get_or_compute(name: str, ttl_seconds: int, compute: Callable[[], Awai
         logger.warning("Cache read failed for %s: %s", name, error)
         return await compute()
     value = await compute()
+    if value is None:
+        return None
     try:
         await client.set(key, json.dumps(value), ex=ttl_seconds)
     except redis.RedisError as error:

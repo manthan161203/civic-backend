@@ -1,6 +1,7 @@
 """What the models answer with (Gemini fills the first two as structured output), and the
 transcription reply."""
 
+import uuid
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -47,6 +48,31 @@ class ModerationVerdict(BaseModel):
     is_acceptable: bool
     category: ModerationCategory
     reason: Optional[str] = Field(default=None, max_length=200)
+
+
+class TranslatedText(BaseModel):
+    key: str = Field(max_length=64)
+    text: str = Field(max_length=6000)
+
+
+class TranslationBatch(BaseModel):
+    """The model's answer: each text it was sent, translated, under the same key."""
+
+    items: list[TranslatedText] = Field(max_length=210)
+
+
+class TranslatedComment(BaseModel):
+    comment_id: uuid.UUID
+    body: str
+
+
+class IssueTranslationResponse(BaseModel):
+    """The issue's words in ``language``; the originals are unchanged and still served."""
+
+    language: Language
+    is_available: bool = Field(description="False when AI is off, has no key or failed")
+    description: Optional[str] = None
+    comments: list[TranslatedComment] = Field(default_factory=list)
 
 
 class TranscriptionResponse(BaseModel):
