@@ -20,7 +20,7 @@ Frontend Integration Notes:
 """
 
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Dict, List, Optional
 
 
@@ -50,6 +50,8 @@ from app.core.deps import (
 from app.core.logger import get_logger
 from app.services import (
     admin_account_service,
+    admin_announcement_service,
+    admin_message_service,
     admin_override_service,
     admin_citizen_service,
     admin_insight_service,
@@ -58,6 +60,11 @@ from app.services import (
     leaderboard_service,
 )
 from app.repositories.admin_worker_repository import WorkerFilters
+from app.schemas.admin_announcement_schemas import (
+    AnnouncementCreateRequest,
+    AnnouncementUpdateRequest,
+)
+from app.schemas.admin_message_schemas import AdminMessageResponse, AdminMessageSendRequest
 from app.schemas.admin_override_schemas import OverrideGrantRequest
 from app.schemas.admin_account_schemas import (
     SubAdminCreateRequest,
@@ -74,7 +81,6 @@ from app.repositories.admin_issue_repository import AdminIssueFilters
 from app.schemas.admin_issue_schemas import AdminScopeResponse, BlockResponseRequest
 from app.core.pagination import PageParams
 from app.database import get_db
-from app.models.announcement_model import Announcement
 from app.models.geofence import Geofence
 from app.models.geofence_alert import GeofenceAlert
 from app.models.issue_model import Issue
@@ -1100,478 +1106,176 @@ async def get_override_audit_log(
 # Messaging system for inter-admin coordination across hierarchy
 
 
-class SendMessageRequest(BaseModel):
-    """Request to send a message between admins."""
-
-    receiver_id: uuid.UUID = Field(..., description="ID of receiving admin")
-    subject: str = Field(..., min_length=1, max_length=255)
-    body: str = Field(..., min_length=1, max_length=5000)
-    message_type: str = Field(
-        "general", description="general | issue | worker | incident | escalation"
-    )
-    is_urgent: str = Field("normal", description="normal | urgent | critical")
-    related_resource_type: Optional[str] = Field(None, description="issue | worker | incident")
-    related_resource_id: Optional[uuid.UUID] = Field(None, description="ID of related resource")
-
-
-@router.post("/messages")
-def send_message(
-    body: SendMessageRequest,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Send a message to another admin.
-
-    **Roles**: any admin.
-    """
-    try:
-        from app.services.admin_messaging import send_admin_message
-
-        # Verify receiver exists and is an admin
-        receiver = (
-            db.query(User)
-            .filter(
-                User.id == body.receiver_id,
-                User.role.in_(["ward_admin", "taluka_admin", "district_admin", "admin"]),
-            )
-            .first()
-        )
-        if not receiver:
-            raise HTTPException(status_code=404, detail="Recipient not found or is not an admin")
-
-        if body.receiver_id == current_user.id:
-            raise HTTPException(status_code=400, detail="Cannot send message to yourself")
-
-        # Send message
-        message = send_admin_message(
-            sender=current_user,
-            receiver_id=body.receiver_id,
-            subject=body.subject,
-            body=body.body,
-            message_type=body.message_type,
-            related_resource_type=body.related_resource_type,
-            related_resource_id=body.related_resource_id,
-            is_urgent=body.is_urgent,
-            db=db,
-        )
-
-        return {
-            "status": "success",
-            "message_id": str(message.id),
-            "receiver": receiver.name,
-            "sent_at": message.created_at.isoformat(),
-            "subject": body.subject,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error sending admin message: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to send message")
+def _legacy_message(message: AdminMessageResponse, *, received: bool) -> dict:
+    """The old list item shape: the other party by name and role, and the time under its old key."""
+    other = message.sender if received else message.receiver
+    return {
+        "id": str(message.id),
+        "from" if received else "to": other.name,
+        "sender_role" if received else "receiver_role": other.role,
+        "subject": message.subject,
+        "preview": message.preview,
+        "message_type": message.message_type,
+        "is_urgent": message.is_urgent,
+        "is_read": message.is_read,
+        "received_at" if received else "sent_at": message.created_at.isoformat(),
+        "related_resource": (
+            message.related_resource.model_dump(mode="json") if message.related_resource else None
+        ),
+    }
 
 
-@router.get("/messages/inbox")
-def get_inbox_messages(
+@router.post("/messages", summary="Legacy: use POST /api/v1/admin/messages")
+async def send_message(
+    body: AdminMessageSendRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    message = await admin_message_service.send_message(session, current_user, body)
+    return {
+        "status": "success",
+        "message_id": str(message.id),
+        "receiver": message.receiver.name,
+        "sent_at": message.created_at.isoformat(),
+        "subject": message.subject,
+    }
+
+
+@router.get("/messages/inbox", summary="Legacy: use GET /api/v1/admin/messages/inbox")
+async def get_inbox_messages(
     unread_only: bool = Query(False, description="Show unread messages only"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get inbox messages for current admin.
-
-    **Roles**: any admin.
-    """
-    try:
-        from app.services.admin_messaging import count_inbox, get_inbox
-
-        # Count and page in SQL. This used to fetch every message the admin had
-        # ever received and slice the list in Python — then touch m.sender.name
-        # on each row, one query per message.
-        total = count_inbox(current_user.id, db, unread_only=unread_only)
-        messages = get_inbox(
-            current_user.id,
-            unread_only=unread_only,
-            db=db,
-            limit=size,
-            offset=(page - 1) * size,
-        )
-
-        return {
-            "status": "success",
-            "total": total,
-            "page": page,
-            "size": size,
-            "messages": [
-                {
-                    "id": str(m.id),
-                    "from": m.sender.name if m.sender else None,
-                    "sender_role": m.sender.role if m.sender else None,
-                    "subject": m.subject,
-                    "preview": m.body[:100] + "..." if len(m.body) > 100 else m.body,
-                    "message_type": m.message_type,
-                    "is_urgent": m.is_urgent,
-                    "is_read": m.is_read is not None,
-                    "received_at": m.created_at.isoformat(),
-                    "related_resource": {
-                        "type": m.related_resource_type,
-                        "id": str(m.related_resource_id) if m.related_resource_id else None,
-                    }
-                    if m.related_resource_type
-                    else None,
-                }
-                for m in messages
-            ],
-        }
-    except Exception as e:
-        logger.error(f"Error fetching inbox: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch messages")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    inbox = await admin_message_service.list_inbox(
+        session, current_user, PageParams(page=page, size=size), unread_only=unread_only
+    )
+    return {
+        "status": "success",
+        "total": inbox.total,
+        "page": page,
+        "size": size,
+        "messages": [_legacy_message(message, received=True) for message in inbox.items],
+    }
 
 
-@router.get("/messages/unread/count")
-def get_unread_count(
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get unread message count.
-
-    **Roles**: any admin.
-    """
-    try:
-        from app.services.admin_messaging import get_unread_count
-
-        count = get_unread_count(current_user.id, db)
-
-        return {"status": "success", "unread_count": count}
-    except Exception as e:
-        logger.error(f"Error getting unread count: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to get unread count")
+@router.get("/messages/unread/count", summary="Legacy: use GET /api/v1/admin/messages/unread-count")
+async def get_unread_count(
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    unread = await admin_message_service.count_unread(session, current_user)
+    return {"status": "success", "unread_count": unread}
 
 
-@router.get("/messages/sent")
-def get_sent_messages(
+@router.get("/messages/sent", summary="Legacy: use GET /api/v1/admin/messages/sent")
+async def get_sent_messages(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get sent messages for current admin.
-
-    **Roles**: any admin.
-    """
-    try:
-        from app.services.admin_messaging import count_sent, get_sent_messages
-
-        # Count and page in SQL — see the note in get_inbox.
-        total = count_sent(current_user.id, db)
-        messages = get_sent_messages(current_user.id, db=db, limit=size, offset=(page - 1) * size)
-
-        return {
-            "status": "success",
-            "total": total,
-            "page": page,
-            "size": size,
-            "messages": [
-                {
-                    "id": str(m.id),
-                    "to": m.receiver.name if m.receiver else None,
-                    "receiver_role": m.receiver.role if m.receiver else None,
-                    "subject": m.subject,
-                    "preview": m.body[:100] + "..." if len(m.body) > 100 else m.body,
-                    "message_type": m.message_type,
-                    "is_urgent": m.is_urgent,
-                    "is_read": m.is_read is not None,
-                    "sent_at": m.created_at.isoformat(),
-                    "related_resource": {
-                        "type": m.related_resource_type,
-                        "id": str(m.related_resource_id) if m.related_resource_id else None,
-                    }
-                    if m.related_resource_type
-                    else None,
-                }
-                for m in messages
-            ],
-        }
-    except Exception as e:
-        logger.error(f"Error fetching sent messages: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch messages")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    sent = await admin_message_service.list_sent(
+        session, current_user, PageParams(page=page, size=size)
+    )
+    return {
+        "status": "success",
+        "total": sent.total,
+        "page": page,
+        "size": size,
+        "messages": [_legacy_message(message, received=False) for message in sent.items],
+    }
 
 
-@router.get("/messages/{message_id}")
-def get_message(
+@router.get("/messages/{message_id}", summary="Legacy: use GET /api/v1/admin/messages/{message_id}")
+async def get_message(
     message_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Get full message details.
-
-    **Roles**: any admin.
-    """
-    try:
-        from app.services.admin_messaging import mark_read, AdminMessage
-
-        message = db.query(AdminMessage).filter(AdminMessage.id == message_id).first()
-
-        if not message:
-            raise HTTPException(status_code=404, detail="Message not found")
-
-        if message.receiver_id != current_user.id and message.sender_id != current_user.id:
-            raise HTTPException(status_code=403, detail="Permission denied")
-
-        if message.receiver_id == current_user.id and not message.is_read:
-            mark_read(message_id, db)
-            message.is_read = now_utc()
-
-        return {
-            "status": "success",
-            "id": str(message.id),
-            "from": {
-                "id": str(message.sender_id),
-                "name": message.sender.name if message.sender else None,
-                "role": message.sender.role if message.sender else None,
-            },
-            "to": {
-                "id": str(message.receiver_id),
-                "name": message.receiver.name if message.receiver else None,
-                "role": message.receiver.role if message.receiver else None,
-            },
-            "subject": message.subject,
-            "body": message.body,
-            "message_type": message.message_type,
-            "is_urgent": message.is_urgent,
-            "is_read": message.is_read is not None,
-            "created_at": message.created_at.isoformat(),
-            "related_resource": {
-                "type": message.related_resource_type,
-                "id": str(message.related_resource_id) if message.related_resource_id else None,
-            }
-            if message.related_resource_type
-            else None,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching message {message_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch message")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    message = await admin_message_service.read_message(session, current_user, message_id)
+    return {
+        "status": "success",
+        "id": str(message.id),
+        "from": message.sender.model_dump(mode="json"),
+        "to": message.receiver.model_dump(mode="json"),
+        "subject": message.subject,
+        "body": message.body,
+        "message_type": message.message_type,
+        "is_urgent": message.is_urgent,
+        "is_read": message.is_read,
+        "created_at": message.created_at.isoformat(),
+        "related_resource": (
+            message.related_resource.model_dump(mode="json") if message.related_resource else None
+        ),
+    }
 
 
 # ── Announcements ─────────────────────────────────────────────────────────────
 
 
-class CreateAnnouncementRequest(BaseModel):
-    """Request body for creating an announcement."""
-
-    title: str = Field(..., min_length=1, max_length=200)
-    body: str = Field(..., min_length=1, max_length=5000)
-    scope: str = Field(..., description="ward | taluka | district | state")
-    ward_id: Optional[uuid.UUID] = Field(None, description="Required for scope=ward")
-    taluka_id: Optional[uuid.UUID] = Field(None, description="Required for scope=taluka")
-    district_id: Optional[uuid.UUID] = Field(None, description="Required for scope=district")
-    expires_at: Optional[datetime] = Field(None, description="Optional expiry datetime (UTC)")
-    location_lat: Optional[float] = Field(
-        None, description="Latitude of a location citizens can view on map"
-    )
-    location_lng: Optional[float] = Field(
-        None, description="Longitude of a location citizens can view on map"
-    )
+@router.post(
+    "/announcements",
+    status_code=status.HTTP_201_CREATED,
+    summary="Legacy: use POST /api/v1/admin/announcements",
+)
+async def create_announcement(
+    body: AnnouncementCreateRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    announcement = await admin_announcement_service.create_announcement(session, current_user, body)
+    return announcement.model_dump(mode="json")
 
 
-@router.post("/announcements", status_code=status.HTTP_201_CREATED)
-def create_announcement(
-    body: CreateAnnouncementRequest,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Broadcast an announcement to citizens.
-
-    Scope rules:
-    - ``ward``     → citizens in a specific ward
-    - ``taluka``   → all citizens in a taluka
-    - ``district`` → all citizens in a district
-    - ``state``    → everyone (super-admin only)
-
-    Push notifications are queued, not sent inline: the `jobs` service picks
-    the announcement up on its next cycle and fans out to matching citizens.
-    Sending here meant one commit and one blocking FCM call per recipient
-    inside this handler, and a delivery failure was swallowed behind a 201.
-
-    **Roles**: any admin.
-    """
-    valid_scopes = {"ward", "taluka", "district", "state"}
-    if body.scope not in valid_scopes:
-        raise HTTPException(
-            status_code=400, detail=f"scope must be one of: {', '.join(valid_scopes)}"
-        )
-    if body.scope == "state" and current_user.role != "admin":
-        raise HTTPException(
-            status_code=403, detail="Only super-admin can broadcast state-wide announcements"
-        )
-
-    try:
-        ann = Announcement(
-            id=uuid.uuid4(),
-            title=body.title,
-            body=body.body,
-            author_id=current_user.id,
-            scope=body.scope,
-            ward_id=body.ward_id,
-            taluka_id=body.taluka_id,
-            district_id=body.district_id,
-            expires_at=body.expires_at,
-            location_lat=body.location_lat,
-            location_lng=body.location_lng,
-        )
-        db.add(ann)
-        db.commit()
-        db.refresh(ann)
-
-        # Push notifications to matching citizens
-        _queue_announcement_push(ann)
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error creating announcement: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to create announcement.")
-
-    logger.info(f"Admin {current_user.id} created announcement '{body.title}' scope={body.scope}")
-    return _announcement_out(ann)
-
-
-@router.get("/announcements")
-def list_announcements(
+@router.get("/announcements", summary="Legacy: use GET /api/v1/admin/announcements")
+async def list_announcements(
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=200),
     active_only: bool = Query(True, description="Exclude expired announcements"),
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """List announcements in the admin's scope. **Roles**: any admin."""
-    try:
-        query = db.query(Announcement)
-        if current_user.role == "ward_admin" and current_user.ward_id:
-            query = query.filter(
-                (Announcement.ward_id == current_user.ward_id)
-                | (Announcement.taluka_id == current_user.taluka_id)
-                | (Announcement.district_id == current_user.district_id)
-                | (Announcement.scope == "state")
-            )
-        elif current_user.role == "taluka_admin" and current_user.taluka_id:
-            query = query.filter(
-                (Announcement.taluka_id == current_user.taluka_id)
-                | (Announcement.district_id == current_user.district_id)
-                | (Announcement.scope == "state")
-            )
-        elif current_user.role == "district_admin" and current_user.district_id:
-            query = query.filter(
-                (Announcement.district_id == current_user.district_id)
-                | (Announcement.scope == "state")
-            )
-
-        if active_only:
-            query = query.filter(
-                (Announcement.expires_at.is_(None)) | (Announcement.expires_at > now_utc())
-            )
-
-        total = query.count()
-        items = (
-            query.order_by(Announcement.created_at.desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
-    except Exception as e:
-        logger.error(f"Error listing announcements: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch announcements.")
-
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    announcements = await admin_announcement_service.list_for_admin(
+        session, current_user, PageParams(page=page, size=size), active_only=active_only
+    )
     return {
-        "items": [_announcement_out(a) for a in items],
-        "total": total,
+        "items": [item.model_dump(mode="json") for item in announcements.items],
+        "total": announcements.total,
         "page": page,
         "size": size,
     }
 
 
-class UpdateAnnouncementRequest(BaseModel):
-    """Request body for editing an announcement. All fields optional.
-
-    ``scope`` and its three target ids are deliberately absent. Re-scoping a
-    delivered announcement is not an edit — the citizens who received it are not
-    the citizens who would receive it now — so that is a delete plus a new post,
-    which is also what keeps the push audit honest.
-    """
-
-    title: Optional[str] = Field(None, min_length=1, max_length=200)
-    body: Optional[str] = Field(None, min_length=1, max_length=5000)
-    expires_at: Optional[datetime] = Field(None, description="New expiry datetime (UTC)")
-    location_lat: Optional[float] = Field(None, description="Latitude citizens can view on map")
-    location_lng: Optional[float] = Field(None, description="Longitude citizens can view on map")
-
-
-@router.patch("/announcements/{announcement_id}")
-def update_announcement(
+@router.patch(
+    "/announcements/{announcement_id}",
+    summary="Legacy: use PATCH /api/v1/admin/announcements/{announcement_id}",
+)
+async def update_announcement(
     announcement_id: uuid.UUID,
-    body: UpdateAnnouncementRequest,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Edit an announcement's text, expiry or map pin.
-
-    Authorization matches ``DELETE``: author, or super-admin.
-
-    **Editing never re-notifies.** ``push_dispatched_at`` is the latch the
-    ``jobs`` service reads to decide who still needs a push; clearing it here
-    would re-deliver the announcement to every matching citizen, so a typo fix
-    would buzz an entire district a second time. It is therefore left untouched,
-    and returned in the response so the console can say plainly that the edit
-    will not reach anyone who already received the original.
-
-    Re-scoping is not offered — see ``UpdateAnnouncementRequest``.
-
-    **Roles**: any admin (must be author or super-admin).
-    """
-    ann = db.query(Announcement).filter(Announcement.id == announcement_id).first()
-    if not ann:
-        raise HTTPException(status_code=404, detail="Announcement not found")
-    if str(ann.author_id) != str(current_user.id) and current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="You can only edit your own announcements")
-
-    # `exclude_unset` rather than `exclude_none`: an explicit null is how a
-    # caller clears an expiry or removes a map pin, and treating that the same
-    # as "field omitted" would make those two fields impossible to unset.
-    changes = body.model_dump(exclude_unset=True)
-    if not changes:
-        raise HTTPException(status_code=400, detail="No fields to update")
-
-    try:
-        for field, value in changes.items():
-            setattr(ann, field, value)
-        db.commit()
-        db.refresh(ann)
-    except Exception as e:
-        logger.error(f"Error updating announcement {announcement_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to update announcement.")
-
-    logger.info(
-        f"Admin {current_user.id} edited announcement {announcement_id} "
-        f"fields={sorted(changes)} already_dispatched={ann.push_dispatched_at is not None}"
+    body: AnnouncementUpdateRequest,
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    announcement = await admin_announcement_service.update_announcement(
+        session, current_user, announcement_id, body
     )
-    return _announcement_out(ann)
+    return announcement.model_dump(mode="json")
 
 
-@router.delete("/announcements/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_announcement(
+@router.delete(
+    "/announcements/{announcement_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Legacy: use DELETE /api/v1/admin/announcements/{announcement_id}",
+)
+async def delete_announcement(
     announcement_id: uuid.UUID,
-    current_user: User = Depends(require_any_admin),
-    db: Session = Depends(get_db),
-):
-    """Delete an announcement. **Roles**: any admin (must be author or super-admin)."""
-    ann = db.query(Announcement).filter(Announcement.id == announcement_id).first()
-    if not ann:
-        raise HTTPException(status_code=404, detail="Announcement not found")
-    if str(ann.author_id) != str(current_user.id) and current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="You can only delete your own announcements")
-    db.delete(ann)
-    db.commit()
-    logger.info(f"Admin {current_user.id} deleted announcement {announcement_id}")
+    current_user: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> None:
+    await admin_announcement_service.delete_announcement(session, current_user, announcement_id)
 
 
 # ── Flags / moderation ────────────────────────────────────────────────────────
@@ -2758,30 +2462,6 @@ def scoped_issue_ids(current_user: User, db: Session):
     return apply_admin_scope(db.query(Issue.id), current_user, Issue).scalar_subquery()
 
 
-def _announcement_out(ann: Announcement) -> dict:
-    return {
-        "id": str(ann.id),
-        "title": ann.title,
-        "body": ann.body,
-        "scope": ann.scope,
-        "ward_id": str(ann.ward_id) if ann.ward_id else None,
-        "taluka_id": str(ann.taluka_id) if ann.taluka_id else None,
-        "district_id": str(ann.district_id) if ann.district_id else None,
-        "expires_at": ann.expires_at.isoformat() if ann.expires_at else None,
-        "created_at": ann.created_at.isoformat() if ann.created_at else None,
-        "updated_at": ann.updated_at.isoformat() if ann.updated_at else None,
-        # Non-null means the push fan-out has already run. The console needs
-        # this to tell an editor that their change will not reach anyone who
-        # received the original — editing deliberately does not re-notify.
-        "push_dispatched_at": (
-            ann.push_dispatched_at.isoformat() if ann.push_dispatched_at else None
-        ),
-        "author_id": str(ann.author_id),
-        "location_lat": ann.location_lat,
-        "location_lng": ann.location_lng,
-    }
-
-
 def _flag_out(f: IssueFlag) -> dict:
     return {
         "id": str(f.id),
@@ -2793,13 +2473,3 @@ def _flag_out(f: IssueFlag) -> dict:
         "status": f.status,
         "created_at": f.created_at.isoformat() if f.created_at else None,
     }
-
-
-def _queue_announcement_push(ann: Announcement) -> None:
-    """Mark an announcement for fan-out by the ``jobs`` service.
-
-    Deliberately does nothing but leave ``push_dispatched_at`` NULL — the actual
-    delivery happens in ``run_announcement_push_pass`` in app/main.py. See the
-    note on ``Announcement.push_dispatched_at`` for why this is not done inline.
-    """
-    ann.push_dispatched_at = None

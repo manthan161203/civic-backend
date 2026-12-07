@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import false, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.logger import get_logger
@@ -58,7 +58,10 @@ def run_announcement_push_pass(db, batch_size: int = 500) -> int:
             recipients = recipients.where(user_in_area(taluka_id=ann.taluka_id))
         elif ann.scope == "district" and ann.district_id:
             recipients = recipients.where(user_in_area(district_id=ann.district_id))
-        # scope == "state" → every citizen
+        elif ann.scope != "state":
+            # A ward, taluka or district announcement with no place reaches nobody. It fell
+            # through to "state" and was pushed to every citizen.
+            recipients = recipients.where(false())
 
         sent = 0
         last_user_id = None

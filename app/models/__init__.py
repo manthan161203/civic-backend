@@ -1,4 +1,4 @@
-from app.models.admin_message import AdminMessage
+from app.models.admin_message_model import AdminMessage
 from app.models.admin_override_model import AdminOverride
 from app.models.admin_override_log_model import AdminOverrideLog
 from app.models.ai_usage_event_model import AiUsageEvent
