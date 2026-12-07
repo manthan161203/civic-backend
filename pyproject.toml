@@ -20,6 +20,9 @@ dependencies = [
     "firebase-admin",
     "google-auth",
     "google-genai",
+    # SQLAlchemy's async layer needs greenlet, but SQLAlchemy only pulls it in on x86_64 and
+    # aarch64; on Apple Silicon (arm64) the /api/v1 routes and async tests failed without it.
+    "greenlet",
     "httpx",
     # Sentry's Starlette integration imports starlette.templating at startup, which needs jinja2.
     "jinja2",

@@ -145,6 +145,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #42 | `build/greenlet-on-apple-silicon` | `greenlet` is a direct dependency, so `/api/v1` and the async tests work on Apple Silicon; heavy `make` targets skip `ionice` where it does not exist |
 | #41 | `feat/v1-worker-tasks` | A worker's tasks on `/api/v1/workers/me` (list, history, stats, accept, reject, block, resolve); one resolution path for PATCH and the task route; fixes: deleted issues listed and changed as tasks, PATCH resolutions paid no points, escalation, blocked-task and poor-resolution alerts skipped the admins over the issue, parallel auto-assignments overfilling a worker |
 | #40 | `docs/roadmap-ticks` | Roadmap: finished items ticked; the remaining domains move before the AI features |
 | #39 | `feat/v1-disputes-surveys-custom-types` | Disputes, surveys and custom issue types on `/api/v1` with the first admin routes; fixes: disputes on unresolved issues and by the super admin, duplicate disputes, state-wide alerts, rejection without a resolution time, survey race 500 and citizen ids in admin stats, any admin approving types, a new custom label failing the report |
