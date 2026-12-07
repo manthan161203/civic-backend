@@ -20,7 +20,7 @@ from typing import Optional
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import ColumnElement, false as sql_false, or_, select
+from sqlalchemy import ColumnElement, false as sql_false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from app.core.logger import get_logger
 from app.core.security import decode_access_token
 from app.database import get_db
 from app.models.user_model import User
+from app.models.admin_override_model import AdminOverride
 from app.models.location_model import Ward, Taluka
 from app.services.utils import user_has_role
 
@@ -214,6 +215,66 @@ DENY_ALL = "__deny_all__"
 SCOPED_ADMIN_ROLES = ("district_admin", "taluka_admin", "ward_admin")
 
 
+# ── Override grants ──────────────────────────────────────────────────────────
+#
+# A super admin may grant a sub-admin access to another ward, taluka or district
+# (/api/v1/admin/overrides). The grants were stored and listed but no scope check
+# read them, so they changed nothing. Each scope helper below now allows the admin's
+# own area OR any place covered by a live grant: not revoked and not expired, by the
+# database clock. A taluka grant covers its wards; a district grant its talukas and
+# their wards.
+
+
+def _granted_place_ids(admin_id: uuid.UUID, scope_level: str):
+    return select(AdminOverride.target_scope_id).where(
+        AdminOverride.granted_to_admin_id == admin_id,
+        AdminOverride.scope_level == scope_level,
+        AdminOverride.revoked_at.is_(None),
+        or_(AdminOverride.override_until.is_(None), AdminOverride.override_until > func.now()),
+    )
+
+
+def _granted_district_ids(admin_id: uuid.UUID):
+    return _granted_place_ids(admin_id, "district").scalar_subquery()
+
+
+def _granted_taluka_ids(admin_id: uuid.UUID):
+    return (
+        select(Taluka.id)
+        .where(
+            or_(
+                Taluka.id.in_(_granted_place_ids(admin_id, "taluka").scalar_subquery()),
+                Taluka.district_id.in_(_granted_district_ids(admin_id)),
+            )
+        )
+        .scalar_subquery()
+    )
+
+
+def granted_ward_ids(admin_id: uuid.UUID):
+    """The wards inside the admin's live override grants, as a subquery."""
+    return (
+        select(Ward.id)
+        .where(
+            or_(
+                Ward.id.in_(_granted_place_ids(admin_id, "ward").scalar_subquery()),
+                Ward.taluka_id.in_(_granted_taluka_ids(admin_id)),
+            )
+        )
+        .scalar_subquery()
+    )
+
+
+def _granted_area(admin_id: uuid.UUID, model) -> ColumnElement[bool]:
+    """Rows of ``model`` inside the admin's live grants, through whichever place columns it has."""
+    conditions = [model.ward_id.in_(granted_ward_ids(admin_id))]
+    if hasattr(model, "taluka_id"):
+        conditions.append(model.taluka_id.in_(_granted_taluka_ids(admin_id)))
+    if hasattr(model, "district_id"):
+        conditions.append(model.district_id.in_(_granted_district_ids(admin_id)))
+    return or_(*conditions)
+
+
 def get_admin_scope_filter(admin_user: User) -> dict:
     """Return a dict of Issue field filters matching the admin's geographic scope.
 
@@ -247,49 +308,50 @@ def get_admin_scope_filter(admin_user: User) -> dict:
     return {}
 
 
-def apply_admin_scope(query, admin_user: User, model):
-    """Apply the admin's geographic scope as a WHERE clause on a SQLAlchemy query.
+def _own_area(admin_user: User, model) -> Optional[ColumnElement[bool]]:
+    """The admin's own area on ``model``; None means unrestricted (the super admin)."""
+    scope = get_admin_scope_filter(admin_user)
+    if not scope:
+        return None
+    if scope.get(DENY_ALL):
+        return sql_false()
+    if "ward_id" in scope:
+        return model.ward_id == scope["ward_id"]
+    if "taluka_id" in scope:
+        if hasattr(model, "taluka_id"):
+            return model.taluka_id == scope["taluka_id"]
+        # The model only has ward_id: resolve through the Ward table.
+        ward_ids = select(Ward.id).where(Ward.taluka_id == scope["taluka_id"]).scalar_subquery()
+        return model.ward_id.in_(ward_ids)
+    if hasattr(model, "district_id"):
+        return model.district_id == scope["district_id"]
+    # The model only has ward_id: resolve through Ward and Taluka.
+    taluka_ids = (
+        select(Taluka.id).where(Taluka.district_id == scope["district_id"]).scalar_subquery()
+    )
+    ward_ids = select(Ward.id).where(Ward.taluka_id.in_(taluka_ids)).scalar_subquery()
+    return model.ward_id.in_(ward_ids)
 
-    Handles models that store all three FK levels (district_id, taluka_id, ward_id)
-    as well as models that only have ward_id (e.g. Issue), where taluka/district
-    scoping is resolved via a subquery through the Ward → Taluka hierarchy.
+
+def apply_admin_scope(query, admin_user: User, model):
+    """Limit a query to the admin's geographic scope, and to the places they were granted.
+
+    Handles models that store all three place columns (district_id, taluka_id, ward_id)
+    as well as models that only have ward_id (e.g. Issue), where taluka and district scope
+    is resolved through the Ward → Taluka hierarchy.
 
     Args:
-        query:      Active SQLAlchemy query.
+        query:      Active SQLAlchemy query or select().
         admin_user: The authenticated admin user.
         model:      The ORM model being queried.
 
     Returns:
         The filtered query.
     """
-    scope = get_admin_scope_filter(admin_user)
-    if not scope:
+    own_area = _own_area(admin_user, model)
+    if own_area is None:
         return query
-    if scope.get(DENY_ALL):
-        return query.filter(sql_false())
-
-    if "ward_id" in scope:
-        query = query.filter(model.ward_id == scope["ward_id"])
-    elif "taluka_id" in scope:
-        if hasattr(model, "taluka_id"):
-            query = query.filter(model.taluka_id == scope["taluka_id"])
-        else:
-            # Model only has ward_id — resolve via Ward subquery
-            ward_ids = select(Ward.id).where(Ward.taluka_id == scope["taluka_id"]).scalar_subquery()
-            query = query.filter(model.ward_id.in_(ward_ids))
-    elif "district_id" in scope:
-        if hasattr(model, "district_id"):
-            query = query.filter(model.district_id == scope["district_id"])
-        else:
-            # Model only has ward_id — resolve via Ward → Taluka subquery
-            taluka_ids = (
-                select(Taluka.id)
-                .where(Taluka.district_id == scope["district_id"])
-                .scalar_subquery()
-            )
-            ward_ids = select(Ward.id).where(Ward.taluka_id.in_(taluka_ids)).scalar_subquery()
-            query = query.filter(model.ward_id.in_(ward_ids))
-    return query
+    return query.filter(or_(own_area, _granted_area(admin_user.id, model)))
 
 
 def user_in_area(
@@ -337,17 +399,25 @@ def user_scope_filter(admin_user: User) -> list:
     """
     if admin_user.role == "admin":
         return []
+    if admin_user.role not in SCOPED_ADMIN_ROLES:
+        return []
+    own_area: ColumnElement[bool]
     if admin_user.role == "district_admin" and admin_user.district_id:
-        return [user_in_area(district_id=admin_user.district_id)]
-    if admin_user.role == "taluka_admin" and admin_user.taluka_id:
-        return [user_in_area(taluka_id=admin_user.taluka_id)]
-    if admin_user.role == "ward_admin" and admin_user.ward_id:
-        return [user_in_area(ward_id=admin_user.ward_id)]
-    if admin_user.role in ("district_admin", "taluka_admin", "ward_admin"):
+        own_area = user_in_area(district_id=admin_user.district_id)
+    elif admin_user.role == "taluka_admin" and admin_user.taluka_id:
+        own_area = user_in_area(taluka_id=admin_user.taluka_id)
+    elif admin_user.role == "ward_admin" and admin_user.ward_id:
+        own_area = user_in_area(ward_id=admin_user.ward_id)
+    else:
         logger.error(
             "Admin %s has role %s but no scope assigned — denying all scoped access",
             admin_user.id,
             admin_user.role,
         )
-        return [sql_false()]
-    return []
+        own_area = sql_false()
+    granted_area = or_(
+        User.ward_id.in_(granted_ward_ids(admin_user.id)),
+        User.taluka_id.in_(_granted_taluka_ids(admin_user.id)),
+        User.district_id.in_(_granted_district_ids(admin_user.id)),
+    )
+    return [or_(own_area, granted_area)]

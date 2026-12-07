@@ -50,6 +50,7 @@ from app.core.deps import (
 from app.core.logger import get_logger
 from app.services import (
     admin_account_service,
+    admin_override_service,
     admin_citizen_service,
     admin_insight_service,
     admin_issue_service,
@@ -57,6 +58,7 @@ from app.services import (
     leaderboard_service,
 )
 from app.repositories.admin_worker_repository import WorkerFilters
+from app.schemas.admin_override_schemas import OverrideGrantRequest
 from app.schemas.admin_account_schemas import (
     SubAdminCreateRequest,
     SubAdminUpdateRequest,
@@ -97,9 +99,6 @@ from app.services.utils import (
     apply_not_deleted_filter,
     apply_active_filter,
     validate_issue_status_filter,
-)
-from app.services.admin_override import (
-    log_override_access,
 )
 from app.services.issue_access_service import get_readable_issue_or_404
 from app.core.exceptions import ValidationError
@@ -1009,276 +1008,91 @@ async def change_user_role(
 # Allows super-admins to grant temporary access to data outside normal scope with audit logging
 
 
-class GrantOverrideRequest(BaseModel):
-    """Request to grant override access to another admin."""
-
-    target_admin_id: uuid.UUID = Field(..., description="Admin to grant override to")
-    scope_level: str = Field(..., description="Scope level: 'ward', 'taluka', 'district'")
-    target_scope_id: uuid.UUID = Field(..., description="UUID of the location/scope")
-    reason: str = Field(..., description="Reason for override (incident ID, emergency, etc.)")
-    duration_minutes: Optional[int] = Field(
-        None, description="How long override lasts (None = permanent)"
-    )
-
-
-@router.post("/overrides/grant")
-def grant_override_access(
-    body: GrantOverrideRequest,
-    current_user: User = Depends(require_role("admin")),
-    db: Session = Depends(get_db),
-):
-    """Grant an admin temporary access to data outside their normal geographic scope.
-
-    Incident Response Use Case:
-    - Ward 1 admin needs to coordinate with Ward 2 during emergency
-    - Super-admin grants temporary override to access Ward 2 data
-    - All access is logged for compliance/audit trail
-
-    **Roles**: super-admin only.
-    """
-    from app.models import AdminOverride
-
-    # Verify target admin exists
-    target_admin = (
-        db.query(User)
-        .filter(
-            User.id == body.target_admin_id,
-            User.role.in_(["ward_admin", "taluka_admin", "district_admin"]),
-        )
-        .first()
-    )
-    if not target_admin:
-        raise HTTPException(status_code=404, detail="Target admin not found")
-
-    # Validate scope level
-    if body.scope_level not in ["ward", "taluka", "district"]:
-        raise HTTPException(
-            status_code=400, detail="Invalid scope_level. Must be 'ward', 'taluka', or 'district'"
-        )
-
-    try:
-        # Calculate override expiry time
-        override_until = None
-        if body.duration_minutes:
-            override_until = now_utc() + timedelta(minutes=body.duration_minutes)
-
-        # Create the AdminOverride entry
-        override = AdminOverride(
-            id=uuid.uuid4(),
-            granted_by_admin_id=current_user.id,
-            granted_to_admin_id=body.target_admin_id,
-            scope_level=body.scope_level,
-            target_scope_id=body.target_scope_id,
-            reason=body.reason,
-            override_until=override_until,
-        )
-
-        db.add(override)
-        db.commit()
-        db.refresh(override)
-
-        # Also log to audit trail
-        log_override_access(
-            admin=target_admin,
-            target_scope=f"{body.scope_level}:{body.target_scope_id}",
-            reason=body.reason,
-            resource_type="override_grant",
-            duration_minutes=body.duration_minutes,
-            db=db,
-        )
-
-        logger.info(
-            f"Super-admin {current_user.id} granted override to {target_admin.id} "
-            f"for {body.scope_level}:{body.target_scope_id}. Reason: {body.reason}",
-            extra={"audit": True},
-        )
-
-        return {
-            "status": "success",
-            "override_id": str(override.id),
-            "message": f"Override granted until {override.override_until or 'manually revoked'}",
-            "target_admin": target_admin.name,
-            "scope_level": body.scope_level,
-            "target_scope_id": str(body.target_scope_id),
-            "expires_at": override.override_until.isoformat() if override.override_until else None,
-        }
-    except Exception as e:
-        logger.error(f"Error granting override: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to grant override access")
+@router.post("/overrides/grant", summary="Legacy: use POST /api/v1/admin/overrides")
+async def grant_override_access(
+    body: OverrideGrantRequest,
+    current_user: User = Depends(require_role_async(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    override = await admin_override_service.grant_override(session, current_user, body)
+    return {
+        "status": "success",
+        "override_id": str(override.id),
+        "message": f"Override granted until {override.override_until or 'manually revoked'}",
+        "target_admin": override.admin_name,
+        "scope_level": override.scope_level,
+        "target_scope_id": str(override.target_scope_id),
+        "expires_at": override.override_until.isoformat() if override.override_until else None,
+    }
 
 
-@router.get("/overrides/active")
-def list_active_overrides(
+@router.get("/overrides/active", summary="Legacy: use GET /api/v1/admin/overrides")
+async def list_active_overrides(
     admin_id: Optional[uuid.UUID] = Query(None, description="Filter by admin"),
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(20, ge=1, le=100, description="Page size"),
-    current_user: User = Depends(require_role("admin")),
-    db: Session = Depends(get_db),
-):
-    """List all active override access grants.
-
-    **Roles**: super-admin only.
-    """
-    from app.models import AdminOverride, User as UserModel
-
-    try:
-        # Build query for active overrides
-        query = db.query(AdminOverride).filter(
-            AdminOverride.revoked_at.is_(None),  # Not revoked
-            (AdminOverride.override_until.is_(None))  # Permanent or
-            | (AdminOverride.override_until > now_utc()),  # Not expired
-        )
-
-        if admin_id:
-            query = query.filter(AdminOverride.granted_to_admin_id == admin_id)
-
-        # Count total
-        total = query.count()
-
-        # Apply pagination
-        overrides = (
-            query.order_by(AdminOverride.created_at.desc())
-            .offset((page - 1) * size)
-            .limit(size)
-            .all()
-        )
-
-        # One query for every name on the page, not one per row.
-        #
-        # This loop used to issue a `SELECT ... WHERE id = ?` per override, so a
-        # full page of twenty cost twenty-one round trips to render a column of
-        # names. Grants also cluster on a handful of admins, so most of those
-        # queries were fetching a row already fetched.
-        admin_ids = {o.granted_to_admin_id for o in overrides}
-        names = (
-            dict(db.query(UserModel.id, UserModel.name).filter(UserModel.id.in_(admin_ids)).all())
-            if admin_ids
-            else {}
-        )
-
-        override_list = [
+    current_user: User = Depends(require_role_async(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    overrides = await admin_override_service.list_live_overrides(
+        session, PageParams(page=page, size=size), admin_id=admin_id
+    )
+    return {
+        "status": "success",
+        "count": len(overrides.items),
+        "total": overrides.total,
+        "page": page,
+        "size": size,
+        "items": [
             {
-                "id": str(o.id),
-                # "Unknown" rather than omitting the row: a grant whose grantee
-                # has been deleted is exactly the thing a super-admin auditing
-                # this screen needs to see.
-                "admin_name": names.get(o.granted_to_admin_id, "Unknown"),
-                "target_scope": f"{o.scope_level}:{o.target_scope_id}",
-                "reason": o.reason,
-                "override_until": o.override_until.isoformat() if o.override_until else None,
+                "id": str(item.id),
+                "admin_name": item.admin_name,
+                "target_scope": f"{item.scope_level}:{item.target_scope_id}",
+                "reason": item.reason,
+                "override_until": item.override_until.isoformat() if item.override_until else None,
             }
-            for o in overrides
-        ]
-
-        return {
-            "status": "success",
-            "count": len(override_list),
-            "total": total,
-            "page": page,
-            "size": size,
-            "items": override_list,
-        }
-    except Exception as e:
-        logger.error(f"Error listing active overrides: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch active overrides")
+            for item in overrides.items
+        ],
+    }
 
 
-@router.post("/overrides/{override_id}/revoke")
-def revoke_admin_override(
+@router.post(
+    "/overrides/{override_id}/revoke",
+    summary="Legacy: use POST /api/v1/admin/overrides/{override_id}/revoke",
+)
+async def revoke_admin_override(
     override_id: uuid.UUID,
-    current_user: User = Depends(require_role("admin")),
-    db: Session = Depends(get_db),
-):
-    """Revoke an active override access grant.
-
-    **Roles**: super-admin only.
-    """
-    from app.models import AdminOverride
-
-    try:
-        override = db.query(AdminOverride).filter(AdminOverride.id == override_id).first()
-        if not override:
-            raise HTTPException(status_code=404, detail="Override not found")
-
-        if override.revoked_at:
-            raise HTTPException(status_code=400, detail="Override is already revoked")
-
-        # Update revocation fields
-        override.revoked_at = now_utc()
-        override.revoked_by = current_user.id
-        db.commit()
-        db.refresh(override)
-
-        logger.info(
-            f"Super-admin {current_user.id} revoked override {override_id} "
-            f"for admin {override.granted_to_admin_id}",
-            extra={"audit": True},
-        )
-
-        return {
-            "status": "success",
-            "message": "Override successfully revoked",
-            "override_id": str(override_id),
-            "revoked_at": override.revoked_at.isoformat(),
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error revoking override: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to revoke override")
+    current_user: User = Depends(require_role_async(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    override = await admin_override_service.revoke_override(session, current_user, override_id)
+    return {
+        "status": "success",
+        "message": "Override successfully revoked",
+        "override_id": str(override_id),
+        "revoked_at": override.revoked_at.isoformat() if override.revoked_at else None,
+    }
 
 
-@router.get("/overrides/audit-log")
-def get_override_audit_log(
+@router.get("/overrides/audit-log", summary="Legacy: use GET /api/v1/admin/overrides/audit-log")
+async def get_override_audit_log(
     admin_id: Optional[uuid.UUID] = Query(None, description="Filter by admin"),
     page: int = Query(1, ge=1, description="Page number"),
     size: int = Query(50, ge=1, le=100, description="Page size"),
-    current_user: User = Depends(require_role("admin")),
-    db: Session = Depends(get_db),
-):
-    """Get audit log of all override access (active and revoked).
-
-    **Roles**: super-admin only.
-    """
-    from app.services.admin_override import AdminOverrideLog
-
-    try:
-        # Build query for audit logs
-        query = db.query(AdminOverrideLog).order_by(AdminOverrideLog.created_at.desc())
-
-        if admin_id:
-            query = query.filter(AdminOverrideLog.admin_id == admin_id)
-
-        # Count total
-        total = query.count()
-
-        # Apply pagination
-        logs = query.offset((page - 1) * size).limit(size).all()
-
-        return {
-            "status": "success",
-            "count": len(logs),
-            "total": total,
-            "page": page,
-            "size": size,
-            "items": [
-                {
-                    "id": str(o.id),
-                    "admin_id": str(o.admin_id),
-                    "admin_role": o.admin_role,
-                    "target_scope": o.target_scope,
-                    "accessed_resource_type": o.accessed_resource_type,
-                    "reason": o.reason,
-                    "created_at": o.created_at.isoformat(),
-                    "expires_at": o.override_until.isoformat() if o.override_until else None,
-                    "is_active": o.override_until is None or o.override_until > now_utc(),
-                }
-                for o in logs
-            ],
-        }
-    except Exception as e:
-        logger.error(f"Error fetching override audit log: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Failed to fetch audit log")
+    current_user: User = Depends(require_role_async(UserRole.ADMIN)),
+    session: AsyncSession = Depends(get_async_session),
+) -> dict:
+    log = await admin_override_service.list_audit_log(
+        session, PageParams(page=page, size=size), admin_id=admin_id
+    )
+    return {
+        "status": "success",
+        "count": len(log.items),
+        "total": log.total,
+        "page": page,
+        "size": size,
+        "items": [entry.model_dump(mode="json") for entry in log.items],
+    }
 
 
 # ── Admin Messaging ────────────────────────────────────────────────────────────

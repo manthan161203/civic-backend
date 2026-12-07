@@ -13,6 +13,7 @@ from app.api.v1.routes.admin import custom_issue_type_routes as admin_custom_iss
 from app.api.v1.routes.admin import dispute_routes as admin_dispute_routes
 from app.api.v1.routes.admin import insight_routes as admin_insight_routes
 from app.api.v1.routes.admin import issue_routes as admin_issue_routes
+from app.api.v1.routes.admin import override_routes as admin_override_routes
 from app.api.v1.routes.admin import reward_routes as admin_reward_routes
 from app.api.v1.routes.admin import scope_routes as admin_scope_routes
 from app.api.v1.routes.admin import survey_routes as admin_survey_routes
@@ -88,3 +89,4 @@ api_v1_router.include_router(admin_reward_routes.router)
 api_v1_router.include_router(admin_worker_routes.router)
 api_v1_router.include_router(admin_citizen_routes.router)
 api_v1_router.include_router(admin_account_routes.router)
+api_v1_router.include_router(admin_override_routes.router)
