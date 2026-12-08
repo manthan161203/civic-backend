@@ -14,7 +14,7 @@ from starlette.routing import Mount
 from app.core.time import now_utc
 from app.main import SignedStaticFiles
 from app.utils import signed_uploads
-from app.utils.signed_uploads import is_valid_upload_link, sign_upload_url
+from app.utils.signed_uploads import is_same_photo, is_valid_upload_link, sign_upload_url
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
 
@@ -22,7 +22,9 @@ pytest_plugins = ["tests.support.async_db"]
 
 pytestmark = pytest.mark.asyncio
 
-PHOTO = "http://127.0.0.1:8000/uploads/u1/i1/before.png"
+PHOTO = "/uploads/u1/i1/before.png"
+# How rows written before 2026-12-09 hold a photo: with the API's address in front.
+LEGACY_PHOTO = "http://127.0.0.1:8000/uploads/u1/i1/before.png"
 
 
 def _query(url):
@@ -47,6 +49,26 @@ async def test_a_link_expires_after_the_next_day(monkeypatch):
     later = now_utc() + timedelta(days=3)
     monkeypatch.setattr(signed_uploads, "now_utc", lambda: later)
     assert not is_valid_upload_link(path, query)
+
+
+@pytest.mark.parametrize("stored", [PHOTO, LEGACY_PHOTO])
+async def test_a_signed_link_carries_no_address_so_every_client_can_use_its_own(stored):
+    link = sign_upload_url(stored)
+
+    parts = urlsplit(link)
+    assert (parts.scheme, parts.netloc, parts.path) == ("", "", "/uploads/u1/i1/before.png")
+    assert is_valid_upload_link(parts.path, parts.query)
+
+
+async def test_a_link_sent_back_names_the_stored_photo_with_or_without_an_address():
+    link = sign_upload_url(LEGACY_PHOTO)
+
+    assert is_same_photo(LEGACY_PHOTO, link)
+    assert is_same_photo(PHOTO, "http://192.168.0.10:8000" + link)
+    assert not is_same_photo(PHOTO, "/uploads/u1/i1/other.png")
+    cloud = "https://res.cloudinary.com/civic/image/upload/x.png"
+    assert is_same_photo(cloud, cloud)
+    assert not is_same_photo(cloud, "https://res.cloudinary.com/civic/image/upload/y.png")
 
 
 async def test_links_elsewhere_are_left_as_they_are():
@@ -75,12 +97,12 @@ async def test_the_uploads_mount_serves_only_signed_links(tmp_path):
 
 async def test_an_issue_response_carries_signed_photo_links(async_client, async_session):
     reporter = await make_async_user(async_session)
-    issue = await make_async_issue(async_session, reporter, before_photos=[PHOTO])
+    issue = await make_async_issue(async_session, reporter, before_photos=[LEGACY_PHOTO])
 
     response = await async_client.get(f"/api/v1/issues/{issue.id}", headers=auth_header(reporter))
 
     [link] = response.json()["data"]["before_photos"]
     path, query = _query(link)
-    assert path == "/uploads/u1/i1/before.png"
+    assert link.startswith("/uploads/u1/i1/before.png?"), "the old address is dropped"
     assert is_valid_upload_link(path, query)
-    assert issue.before_photos == [PHOTO], "the stored URL stays plain"
+    assert issue.before_photos == [LEGACY_PHOTO], "the stored URL stays as it was"

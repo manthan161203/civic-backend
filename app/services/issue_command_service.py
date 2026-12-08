@@ -47,6 +47,7 @@ from app.services.issue_query_service import to_issue_responses
 from app.services.manual_assignment_service import ensure_assignable
 from app.utils.photo_validation import validate_photo_file
 from app.utils.geo_math import bounding_box, haversine_km
+from app.utils.signed_uploads import is_same_photo
 
 logger = get_logger(__name__)
 
@@ -767,9 +768,9 @@ async def remove_photo(
         raise ResourceNotFoundError("Issue", issue_id)
     _ensure_may_change_photos(issue, user, kind)
     current = list((issue.before_photos if kind == PhotoKind.BEFORE else issue.after_photos) or [])
-    if url not in current:
+    remaining = [photo for photo in current if not is_same_photo(photo, url)]
+    if len(remaining) == len(current):
         raise ResourceNotFoundError("Photo", url)
-    remaining = [photo for photo in current if photo != url]
     if kind == PhotoKind.BEFORE:
         issue.before_photos = remaining
     else:

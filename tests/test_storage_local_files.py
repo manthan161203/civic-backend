@@ -4,7 +4,6 @@ import mimetypes
 
 import pytest
 
-from app.core.config import settings
 from app.integrations.storage import storage_client as storage
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
@@ -15,9 +14,8 @@ GIF = b"GIF89a" + b"\x00" * 64
 
 @pytest.fixture
 def uploads_dir(tmp_path, monkeypatch):
-    """A throwaway uploads folder, and URLs built from a known origin."""
+    """A throwaway uploads folder."""
     monkeypatch.setattr(storage, "UPLOADS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "http://api.test")
     return tmp_path
 
 
@@ -64,7 +62,7 @@ def test_local_photo_name_from_a_client_stays_inside_the_uploads_folder(
     [stored] = list(folder.iterdir())
     assert stored.parent == folder
     assert "/" not in stored.name and "\\" not in stored.name and " " not in stored.name
-    assert url == f"http://api.test/uploads/user-1/unknown/{stored.name}"
+    assert url == f"/uploads/user-1/unknown/{stored.name}", "a path, with no address in front"
     assert [path for path in uploads_dir.rglob("*") if path.is_file()] == [stored]
 
 
