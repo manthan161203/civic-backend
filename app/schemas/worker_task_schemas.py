@@ -31,3 +31,5 @@ class WorkerTaskStatsResponse(BaseModel):
     avg_rating: Optional[float] = Field(
         None, description="Average citizen rating (1-5) over every rated task; null if none"
     )
+    is_online: bool = Field(..., description="The app is open and connected")
+    is_available: bool = Field(..., description="Taking new tasks; false for a break")

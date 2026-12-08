@@ -58,33 +58,17 @@ async def test_worker_availability_returns_422_without_a_flag(async_client, asyn
     assert response.status_code == 422
 
 
-async def test_legacy_status_and_availability_keep_their_shapes(async_client, async_session):
-    worker = await _worker(async_session, is_online=False, is_available=True)
-
-    status = await async_client.put(
-        "/workers/status", headers=auth_header(worker), json={"is_online": True}
-    )
-    availability = await async_client.put(
-        "/workers/availability", headers=auth_header(worker), json={"is_available": False}
-    )
-
-    assert status.json() == {"is_online": True}
-    assert availability.json() == {
-        "worker_id": str(worker.id),
-        "is_available": False,
-        "is_online": True,
-    }
-
-
 async def test_worker_location_is_stored_with_its_time(async_client, async_session):
     worker = await _worker(async_session)
 
     response = await async_client.put(
-        "/workers/location", headers=auth_header(worker), json={"latitude": 22.3, "longitude": 71.2}
+        "/api/v1/workers/me/location",
+        headers=auth_header(worker),
+        json={"latitude": 22.3, "longitude": 71.2},
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["latitude"] == 22.3
+    assert response.json()["data"]["latitude"] == 22.3
     row = await _user_row(async_session, worker.id)
     assert (row.latitude, row.longitude) == (22.3, 71.2)
     assert row.location_updated_at is not None
@@ -118,19 +102,6 @@ async def test_worker_shift_may_cross_midnight(async_client, async_session):
     shift = response.json()["data"]
     assert shift["day_name"] == "Monday"
     assert shift["crosses_midnight"] is True
-
-
-async def test_legacy_shift_save_accepts_a_night_shift(async_client, async_session):
-    worker = await _worker(async_session)
-
-    response = await async_client.post(
-        "/workers/shifts",
-        headers=auth_header(worker),
-        json={"day_of_week": 4, "start_time": "20:00", "end_time": "04:00"},
-    )
-
-    assert response.status_code == 201, response.text
-    assert response.json()["end_time"] == "04:00"
 
 
 @pytest.mark.parametrize(
@@ -167,14 +138,12 @@ async def test_saving_a_day_twice_keeps_one_shift_with_the_latest_times(
         headers=headers,
         json={"start_time": "10:00", "end_time": "18:00"},
     )
-    listed = await async_client.get("/workers/shifts", headers=headers)
+    listed = await async_client.get("/api/v1/workers/me/shifts", headers=headers)
 
     assert second.status_code == 200, second.text
-    assert [(shift["day_of_week"], shift["start_time"]) for shift in listed.json()] == [
+    assert [(shift["day_of_week"], shift["start_time"]) for shift in listed.json()["data"]] == [
         (1, "10:00")
     ]
-    count = await async_client.get("/api/v1/workers/me/shifts", headers=headers)
-    assert len(count.json()["data"]) == 1
 
 
 async def test_deleting_a_shift_removes_it_and_a_missing_one_is_404(async_client, async_session):
@@ -185,7 +154,7 @@ async def test_deleting_a_shift_removes_it_and_a_missing_one_is_404(async_client
     await async_session.flush()
 
     deleted = await async_client.delete("/api/v1/workers/me/shifts/3", headers=auth_header(worker))
-    missing = await async_client.delete("/workers/shifts/3", headers=auth_header(worker))
+    missing = await async_client.delete("/api/v1/workers/me/shifts/3", headers=auth_header(worker))
 
     assert deleted.status_code == 204
     assert missing.status_code == 404

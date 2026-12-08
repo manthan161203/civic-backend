@@ -16,10 +16,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import delete, func, select, text, update
-from sqlalchemy.orm import Session
 
 from app.constants.enums import UserRole
-from app.core.constants import DAILY_ISSUE_LIMIT_CITIZEN
+from app.constants.issues import DAILY_ISSUE_LIMIT_CITIZEN
 from app.core.exceptions import ConflictError, ValidationError
 from app.core.time import now_utc
 from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
@@ -127,7 +126,8 @@ async def test_worker_resolution_is_not_lost_under_an_admin_reassignment(
     then put the resolved issue back to "assigned" with another worker. With a row lock the
     worker's update has to wait until the admin's change is saved."""
     reporter, admin = _user(), _user(UserRole.ADMIN)
-    first_worker, second_worker = _user(UserRole.WORKER), _user(UserRole.WORKER)
+    first_worker = _user(UserRole.WORKER)
+    second_worker = _user(UserRole.WORKER, is_online=True, is_available=True)
     issue = _issue(reporter, status="in_progress", assigned_worker_id=first_worker.id)
     worker_had_to_wait = False
     get_issue_for_admin = issue_command_service._get_issue_for_admin
@@ -166,17 +166,18 @@ async def test_worker_resolution_is_not_lost_under_an_admin_reassignment(
 
 
 async def test_reclaim_job_skips_an_issue_another_request_is_changing(
-    committing_session_factory, engine
+    committing_session_factory,
 ):
     reporter, worker = _user(), _user(UserRole.WORKER)
     issue = _issue(reporter, status="assigned", assigned_worker_id=worker.id)
     async with committed(committing_session_factory, reporter, worker, issue):
         async with committing_session_factory() as holder:
             await holder.execute(select(Issue.id).where(Issue.id == issue.id).with_for_update())
-            with Session(engine) as job_session:
-                job_session.execute(text("SET lock_timeout = '300ms'"))
-                reclaimed = await asyncio.to_thread(
-                    run_assignment_reclaim_pass, job_session, 60, now_utc() + timedelta(hours=2)
+            async with committing_session_factory() as job_session:
+                await job_session.execute(text("SET lock_timeout = '300ms'"))
+                # The jobs process runs this sync pass the same way: run_sync on asyncpg.
+                reclaimed = await job_session.run_sync(
+                    run_assignment_reclaim_pass, 60, now_utc() + timedelta(hours=2)
                 )
             await holder.rollback()
 
@@ -191,7 +192,8 @@ async def test_parallel_photo_uploads_keep_every_photo(committing_session_factor
     issue = _issue(reporter)
     stored = iter(f"https://photos.test/{index}.png" for index in range(10))
     monkeypatch.setattr(
-        "app.services.storage.upload_image_or_raise", lambda *args, **kwargs: next(stored)
+        "app.integrations.storage.storage_client.upload_image_or_raise",
+        lambda *args, **kwargs: next(stored),
     )
 
     async def no_classification(*args, **kwargs):

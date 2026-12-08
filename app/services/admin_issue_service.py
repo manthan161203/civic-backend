@@ -24,7 +24,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants.enums import IssueStatus
 from app.constants.issues import FINISHED_ISSUE_STATUSES
 from app.core.exceptions import (
-    AuthorizationError,
     InvalidRequestError,
     ResourceNotFoundError,
 )
@@ -35,7 +34,6 @@ from app.models.issue_model import Issue
 from app.models.user_model import User
 from app.repositories.admin_issue_repository import AdminIssueFilters, AdminIssueRepository
 from app.repositories.issue_repository import IssueRepository
-from app.repositories.user_repository import UserRepository
 from app.schemas.admin_issue_schemas import (
     AdminScopeResponse,
     AutoAssignOpenResponse,
@@ -46,6 +44,12 @@ from app.schemas.admin_issue_schemas import (
 )
 from app.schemas.api_response_schemas import PageResponse
 from app.schemas.issue_schemas import IssueAdminResponse
+from app.services.manual_assignment_service import (
+    ADMIN_ASSIGNMENT_TASK_LIMIT,
+    ensure_assignable,
+    get_assignable_worker,
+    was_refused_by,
+)
 from app.services.issue_command_service import (
     auto_assign_waiting_issue,
     lock_live_issue,
@@ -57,7 +61,6 @@ logger = get_logger(__name__)
 
 # Above this many open tasks a worker cannot be given another by hand. Auto-assignment
 # stops at geo_service.MAX_ACTIVE_TASKS; an admin may go further on purpose.
-ADMIN_ASSIGNMENT_TASK_LIMIT = 100
 SECONDS_PER_HOUR = 3600
 NOTIFICATION_TEXT_LENGTH = 150
 SINGLE_UNBLOCK = "unblock"
@@ -136,40 +139,12 @@ async def get_scope(session: AsyncSession, admin: User) -> AdminScopeResponse:
 # ── Changes ───────────────────────────────────────────────────────────────────
 
 
-async def _get_assignable_worker(session: AsyncSession, admin: User, worker_id: uuid.UUID) -> User:
-    """An active worker inside the admin's area who is online and taking work."""
-    users = UserRepository(session)
-    worker = await users.find_active_worker(worker_id)
-    if worker is None:
-        raise ResourceNotFoundError("Worker", worker_id)
-    if not await users.is_inside_scope_of(worker_id, admin):
-        raise AuthorizationError("assign", "a worker outside your area")
-    if not worker.is_online:
-        raise InvalidRequestError("Worker is offline (not connected)")
-    if not worker.is_available:
-        raise InvalidRequestError("Worker is not accepting new assignments")
-    return worker
-
-
-def _was_refused_by(issue: Issue, worker_id: uuid.UUID) -> bool:
-    return str(worker_id) in {str(refused_by) for refused_by in issue.rejected_by_ids or []}
-
-
 async def assign_worker(
     session: AsyncSession, admin: User, issue_id: uuid.UUID, worker_id: uuid.UUID
 ) -> IssueAdminResponse:
     """Give the issue to a worker by hand: a first assignment or a reassignment."""
     issue = await lock_issue_in_scope(session, issue_id, admin)
-    if issue.status in FINISHED_ISSUE_STATUSES:
-        raise InvalidRequestError("A resolved or closed issue cannot be assigned; reopen it first")
-    await _get_assignable_worker(session, admin, worker_id)
-    if _was_refused_by(issue, worker_id):
-        raise InvalidRequestError("This worker previously rejected this issue")
-    active_tasks = await AdminIssueRepository(session).count_active_tasks(worker_id)
-    if active_tasks >= ADMIN_ASSIGNMENT_TASK_LIMIT and issue.assigned_worker_id != worker_id:
-        raise InvalidRequestError(
-            f"Worker has {active_tasks} active tasks (limit: {ADMIN_ASSIGNMENT_TASK_LIMIT})"
-        )
+    await ensure_assignable(session, admin, issue, worker_id)
 
     previous_worker_id = issue.assigned_worker_id
     issue.assigned_worker_id = worker_id
@@ -202,7 +177,7 @@ async def act_on_many(
     if request.action == "assign":
         if worker_id is None:
             raise InvalidRequestError("worker_id is required for the assign action")
-        await _get_assignable_worker(session, admin, worker_id)
+        await get_assignable_worker(session, admin, worker_id)
         active_tasks = await repository.count_active_tasks(worker_id)
     newly_assigned: list[uuid.UUID] = []
     processed = 0
@@ -225,7 +200,7 @@ async def act_on_many(
                 worker_id is None
                 or issue.status in FINISHED_ISSUE_STATUSES
                 or issue.assigned_worker_id == worker_id
-                or _was_refused_by(issue, worker_id)
+                or was_refused_by(issue, worker_id)
                 or active_tasks >= ADMIN_ASSIGNMENT_TASK_LIMIT
             ):
                 continue

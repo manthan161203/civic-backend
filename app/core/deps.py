@@ -1,17 +1,13 @@
 """
-FastAPI Dependencies
-====================
-Reusable dependency functions for authentication and role-based access control.
+FastAPI dependencies: authentication, role guards and the admin scope helpers.
 
-Admin Role Hierarchy (ascending privilege):
+Admin role hierarchy (ascending privilege):
     citizen < worker < ward_admin < taluka_admin < district_admin < admin
 
 Usage in route functions:
-    current_user: User = Depends(get_current_user)               # any authenticated user
-    current_user: User = Depends(require_role("admin"))          # super-admin only
-    current_user: User = Depends(require_role("worker", "admin"))# worker or admin
-    current_user: User = Depends(require_any_admin)              # any admin role
-    current_user: User = Depends(require_min_role("ward_admin")) # ward_admin or above
+    current_user: User = Depends(get_current_user_async)                   # any signed-in user
+    admin: User = Depends(require_role_async(UserRole.ADMIN))              # the state admin
+    admin: User = Depends(require_role_async(*ADMIN_ROLES))                # any admin role
 """
 
 import hmac
@@ -23,27 +19,21 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import ColumnElement, false as sql_false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session
 
 from app.constants.auth import ACCESS_COOKIE, CSRF_COOKIE, CSRF_HEADER
 from app.constants.enums import UserRole
 from app.core.database import get_async_session
 from app.core.logger import get_logger
 from app.core.security import decode_access_token
-from app.database import get_db
 from app.models.user_model import User
 from app.models.admin_override_model import AdminOverride
 from app.models.location_model import Ward, Taluka
-from app.services.utils import user_has_role
 
 logger = get_logger("deps")
 
 # auto_error off: a browser signed in with cookies sends no Authorization header.
 bearer_scheme = HTTPBearer(auto_error=False)
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-
-# Ordered from least to most privileged
-ROLE_HIERARCHY = ["citizen", "worker", "ward_admin", "taluka_admin", "district_admin", "admin"]
 
 # All roles that have some admin authority
 ADMIN_ROLES = {"ward_admin", "taluka_admin", "district_admin", "admin"}
@@ -120,30 +110,20 @@ def _ensure_token_is_current(user: Optional[User], user_id: str, payload: dict) 
     return user
 
 
-def get_current_user(
-    request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
-    db: Session = Depends(get_db),
-) -> User:
-    """Validate the bearer token (or the console's access cookie) and return the user."""
-    user_id, payload = _read_token_claims(_access_token(request, credentials))
-    user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
-    return _ensure_token_is_current(user, user_id, payload)
-
-
 async def get_current_user_async(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     session: AsyncSession = Depends(get_async_session),
 ) -> User:
-    """``get_current_user`` for ``/api/v1`` routes, which run on the async session."""
+    """The signed-in user: a valid access token (bearer or cookie) of an active account that
+    is newer than the account's ``tokens_valid_from``; 401 otherwise."""
     user_id, payload = _read_token_claims(_access_token(request, credentials))
     user = await session.scalar(select(User).where(User.id == user_id, User.is_active.is_(True)))
     return _ensure_token_is_current(user, user_id, payload)
 
 
 def require_role_async(*roles: UserRole):
-    """``require_role`` for ``/api/v1`` routes: 403 unless the user has one of ``roles``."""
+    """403 unless the signed-in user has one of ``roles``."""
 
     async def _check(current_user: User = Depends(get_current_user_async)) -> User:
         if current_user.role not in roles:
@@ -156,80 +136,6 @@ def require_role_async(*roles: UserRole):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Access denied. Required roles: {', '.join(roles)}",
-            )
-        return current_user
-
-    return _check
-
-
-def require_role(*roles: str):
-    """Dependency factory that enforces exact role-based access control.
-
-    Args:
-        *roles: One or more allowed role strings.
-
-    Raises:
-        HTTPException 401: Not authenticated.
-        HTTPException 403: Role not in allowed list.
-    """
-
-    def _check(current_user: User = Depends(get_current_user)) -> User:
-        if not user_has_role(current_user, list(roles)):
-            logger.warning(
-                f"Access denied for user {current_user.id} "
-                f"(role={current_user.role}, required={roles})"
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Access denied. Required roles: {', '.join(roles)}",
-            )
-        return current_user
-
-    return _check
-
-
-def require_any_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Allow any admin role (ward_admin, taluka_admin, district_admin, admin).
-
-    Raises:
-        HTTPException 403: If the user is not an admin of any level.
-    """
-    if not user_has_role(current_user, list(ADMIN_ROLES)):
-        logger.warning(f"Admin access denied for user {current_user.id} (role={current_user.role})")
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access denied. Admin role required.",
-        )
-    return current_user
-
-
-def require_min_role(min_role: str):
-    """Dependency factory: allow the given role and all higher-privilege roles.
-
-    E.g. require_min_role("ward_admin") allows ward_admin, taluka_admin, district_admin, admin.
-
-    Args:
-        min_role: Minimum required role string.
-    """
-    try:
-        min_level = ROLE_HIERARCHY.index(min_role)
-    except ValueError:
-        raise ValueError(f"Unknown role: {min_role}")
-
-    def _check(current_user: User = Depends(get_current_user)) -> User:
-        try:
-            user_level = ROLE_HIERARCHY.index(current_user.role)
-        except ValueError:
-            user_level = -1
-
-        if user_level < min_level:
-            logger.warning(
-                f"Insufficient privilege for user {current_user.id} "
-                f"(role={current_user.role}, required>={min_role})"
-            )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Access denied. Minimum role required: {min_role}",
             )
         return current_user
 

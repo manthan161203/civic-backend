@@ -21,7 +21,7 @@ from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database import Base
+from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.admin_message_model import AdminMessage

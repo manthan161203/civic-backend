@@ -14,7 +14,8 @@ from app.constants.enums import IssueStatus, UserRole
 from app.core.config import settings
 from app.models.issue_model import Issue
 from app.schemas.ai_schemas import ResolutionComparison, ResolutionVerification
-from app.services import issue_command_service, storage, worker_task_service
+from app.integrations.storage import storage_client as storage
+from app.services import issue_command_service, worker_task_service
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
 from tests.support.fake_gemini import structured_answer
@@ -44,7 +45,8 @@ AFTER_ONLY = ResolutionVerification(
 def resolving(monkeypatch):
     """Storage keeps the after-photo; notifications and side effects are captured."""
     monkeypatch.setattr(
-        "app.services.storage.upload_image_or_raise", lambda *args, **kwargs: "https://x/a.png"
+        "app.integrations.storage.storage_client.upload_image_or_raise",
+        lambda *args, **kwargs: "https://x/a.png",
     )
     notify = AsyncMock()
     monkeypatch.setattr(issue_command_service, "notify_about_issue", notify)

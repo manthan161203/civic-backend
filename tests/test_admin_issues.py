@@ -66,7 +66,7 @@ async def _row(async_session, issue_id):
     )
 
 
-async def _list(async_client, admin, path="/admin/issues", **params):
+async def _list(async_client, admin, path="/api/v1/admin/issues", **params):
     response = await async_client.get(path, params=params, headers=auth_header(admin))
     assert response.status_code == 200, response.text
     body = response.json()
@@ -83,11 +83,10 @@ def _descriptions(page):
 @pytest.mark.parametrize("bad_status", ["escalated", "blocked"])
 async def test_admin_list_returns_422_for_a_flag_sent_as_a_status(async_client, area, bad_status):
     response = await async_client.get(
-        "/admin/issues", params={"status": bad_status}, headers=auth_header(area["admin"])
+        "/api/v1/admin/issues", params={"status": bad_status}, headers=auth_header(area["admin"])
     )
 
     assert response.status_code == 422
-    assert "is_escalated" in response.json()["detail"]
 
 
 async def test_admin_list_filters_compose_and_stay_inside_the_area(
@@ -123,7 +122,7 @@ async def test_admin_list_search_and_ai_flags(async_client, async_session, area)
         async_client, area["admin"], "/api/v1/admin/issues", ai_flag="poor_resolution"
     )
     nonsense = await async_client.get(
-        "/admin/issues", params={"ai_flag": "nonsense"}, headers=auth_header(area["admin"])
+        "/api/v1/admin/issues", params={"ai_flag": "nonsense"}, headers=auth_header(area["admin"])
     )
 
     assert _descriptions(searched) == {"Pothole near the school"}
@@ -139,12 +138,12 @@ async def test_admin_list_carries_the_reporter_phone_and_pages(async_client, asy
     page = await _list(async_client, area["admin"], page=2, size=2)
 
     assert REPORTER_PHONE in str(page["items"])
-    assert (page["page"], page["size"], page["offset"], page["total"]) == (2, 2, 2, 3)
+    assert (page["page"], page["size"], page["total"]) == (2, 2, 3)
 
 
 async def test_admin_list_returns_422_for_an_unknown_priority(async_client, area):
     response = await async_client.get(
-        "/admin/issues", params={"priority": "whenever"}, headers=auth_header(area["admin"])
+        "/api/v1/admin/issues", params={"priority": "whenever"}, headers=auth_header(area["admin"])
     )
 
     assert response.status_code == 422
@@ -180,7 +179,7 @@ async def test_assigning_a_resolved_issue_returns_400(async_client, async_sessio
     issue = await _issue(async_session, area, status="resolved", resolved_at=now_utc())
 
     response = await async_client.post(
-        f"/admin/issues/{issue.id}/reassign",
+        f"/api/v1/admin/issues/{issue.id}/assign",
         headers=auth_header(area["admin"]),
         json={"worker_id": str(area["worker"].id)},
     )
@@ -195,7 +194,7 @@ async def test_assigning_a_worker_who_turned_the_issue_down_returns_400(
     issue = await _issue(async_session, area, rejected_by_ids=[str(area["worker"].id)])
 
     response = await async_client.post(
-        f"/admin/issues/{issue.id}/assign",
+        f"/api/v1/admin/issues/{issue.id}/assign",
         headers=auth_header(area["admin"]),
         json={"worker_id": str(area["worker"].id)},
     )
@@ -245,11 +244,13 @@ async def test_escalating_and_deleting_an_issue(async_client, async_session, are
     issue = await _issue(async_session, area)
     headers = auth_header(area["admin"])
 
-    escalated = await async_client.post(f"/admin/issues/{issue.id}/escalate", headers=headers)
+    escalated = await async_client.post(
+        f"/api/v1/admin/issues/{issue.id}/escalate", headers=headers
+    )
     again = await async_client.post(f"/api/v1/admin/issues/{issue.id}/escalate", headers=headers)
     deleted = await async_client.delete(f"/api/v1/admin/issues/{issue.id}", headers=headers)
 
-    assert escalated.json()["is_escalated"] is True
+    assert escalated.json()["data"]["is_escalated"] is True
     assert again.status_code == 400
     assert deleted.status_code == 204
     assert (await _row(async_session, issue.id)).is_deleted is True
@@ -271,13 +272,13 @@ async def test_unblocking_a_task_clears_it_and_tells_the_worker(
     )
 
     response = await async_client.post(
-        f"/admin/issues/{issue.id}/unblock",
-        params={"admin_notes": "Crane is on site"},
+        f"/api/v1/admin/issues/{issue.id}/unblock",
+        json={"admin_notes": "Crane is on site"},
         headers=auth_header(area["admin"]),
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["is_blocked"] is False
+    assert response.json()["data"]["is_blocked"] is False
     assert notify.await_args.args[2:4] == (area["worker"].id, "unblocked")
 
 
@@ -323,17 +324,17 @@ async def test_bulk_unblock_stays_in_the_area_and_tells_each_worker(
     not_blocked = await _issue(async_session, area)
 
     response = await async_client.post(
-        "/admin/blocked-tasks/bulk-unblock",
-        params={
-            "issue_ids": [str(mine.id), str(elsewhere.id), str(not_blocked.id), "nope"],
+        "/api/v1/admin/issues/bulk-unblock",
+        json={
+            "issue_ids": [str(mine.id), str(elsewhere.id), str(not_blocked.id)],
             "admin_notes": "Equipment available",
         },
         headers=auth_header(area["admin"]),
     )
 
-    body = response.json()
     assert response.status_code == 200, response.text
-    assert (body["unblocked_count"], body["total_requested"], len(body["errors"])) == (1, 4, 3)
+    body = response.json()["data"]
+    assert (body["unblocked_count"], body["total_requested"], len(body["errors"])) == (1, 3, 2)
     assert (await _row(async_session, elsewhere.id)).is_blocked is True
     assert [call.args[2] for call in notify.await_args_list] == [area["worker"].id]
 
@@ -358,9 +359,9 @@ async def test_blocked_list_is_longest_first_with_hours(async_client, async_sess
 
 
 async def test_scope_names_the_admins_ward_taluka_and_district(async_client, area, async_hierarchy):
-    response = await async_client.get("/admin/me/scope", headers=auth_header(area["admin"]))
+    response = await async_client.get("/api/v1/admin/me/scope", headers=auth_header(area["admin"]))
 
-    scope = response.json()
+    scope = response.json()["data"]
     assert (scope["ward_name"], scope["taluka_name"], scope["district_name"]) == (
         "Test Ward",
         "Test Taluka",

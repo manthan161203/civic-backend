@@ -1,4 +1,4 @@
-"""`/api/v1` answers in one envelope, success and failure alike; legacy paths do not change.
+"""`/api/v1` answers in one envelope, success and failure alike.
 
 {"success", "data", "message", "errors", "request_id"}
 """
@@ -32,8 +32,11 @@ def probe_routes():
     ]
 
 
-def test_meta_answers_in_the_success_envelope(client):
-    response = client.get(f"{API_V1_PREFIX}/meta", headers={"X-Request-ID": "trace-123"})
+@pytest.mark.asyncio
+async def test_meta_answers_in_the_success_envelope(async_client):
+    response = await async_client.get(
+        f"{API_V1_PREFIX}/meta", headers={"X-Request-ID": "trace-123"}
+    )
 
     body = response.json()
     assert response.status_code == 200
@@ -43,8 +46,9 @@ def test_meta_answers_in_the_success_envelope(client):
     assert body["request_id"] == "trace-123"
 
 
-def test_unknown_v1_path_answers_404_in_the_error_envelope(client):
-    response = client.get(f"{API_V1_PREFIX}/no-such-thing")
+@pytest.mark.asyncio
+async def test_unknown_v1_path_answers_404_in_the_error_envelope(async_client):
+    response = await async_client.get(f"{API_V1_PREFIX}/no-such-thing")
 
     body = response.json()
     assert response.status_code == 404
@@ -52,8 +56,11 @@ def test_unknown_v1_path_answers_404_in_the_error_envelope(client):
     assert body["data"] is None
 
 
-def test_v1_validation_error_lists_each_field(client, probe_routes):
-    response = client.get(f"{API_V1_PREFIX}/_probe/paged", params={"page": 0, "size": 500})
+@pytest.mark.asyncio
+async def test_v1_validation_error_lists_each_field(async_client, probe_routes):
+    response = await async_client.get(
+        f"{API_V1_PREFIX}/_probe/paged", params={"page": 0, "size": 500}
+    )
 
     body = response.json()
     assert response.status_code == 422
@@ -61,19 +68,13 @@ def test_v1_validation_error_lists_each_field(client, probe_routes):
     assert {error["field"] for error in body["errors"]} == {"page", "size"}
 
 
-def test_v1_civic_exception_names_the_field(client, probe_routes):
-    response = client.get(f"{API_V1_PREFIX}/_probe/raises")
+@pytest.mark.asyncio
+async def test_v1_civic_exception_names_the_field(async_client, probe_routes):
+    response = await async_client.get(f"{API_V1_PREFIX}/_probe/raises")
 
     body = response.json()
     assert response.status_code == 422
     assert body["errors"][0]["field"] == "ward_id"
-
-
-def test_legacy_paths_keep_their_old_error_shape(client):
-    response = client.get("/no-such-legacy-path")
-
-    assert response.status_code == 404
-    assert response.json() == {"detail": "Not Found"}
 
 
 def test_build_page_carries_the_page_parameters():

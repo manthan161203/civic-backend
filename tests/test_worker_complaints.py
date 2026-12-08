@@ -111,40 +111,12 @@ async def test_complaining_about_someone_elses_issue_returns_403(
     stranger = await make_async_user(async_session)
 
     response = await async_client.post(
-        "/workers/complaints",
+        "/api/v1/worker-complaints",
         headers=auth_header(stranger),
         json={**_body(setting), "worker_id": str(setting["worker"].id)},
     )
 
     assert response.status_code == 403
-
-
-async def test_legacy_complaint_without_an_issue_returns_422(async_client, setting, notify):
-    response = await async_client.post(
-        "/workers/complaints",
-        headers=auth_header(setting["reporter"]),
-        json={
-            "worker_id": str(setting["worker"].id),
-            "reason": "poor_work",
-            "description": DESCRIPTION,
-        },
-    )
-
-    assert response.status_code == 422
-
-
-async def test_legacy_complaint_naming_another_worker_returns_422(
-    async_client, async_session, setting, notify
-):
-    other_worker = await make_async_user(async_session, UserRole.WORKER)
-
-    response = await async_client.post(
-        "/workers/complaints",
-        headers=auth_header(setting["reporter"]),
-        json={**_body(setting), "worker_id": str(other_worker.id)},
-    )
-
-    assert response.status_code == 422
 
 
 async def test_a_second_open_complaint_on_the_issue_returns_409(
@@ -163,7 +135,7 @@ async def test_complaint_photos_are_appended_up_to_the_limit(
     async_client, async_session, setting, monkeypatch
 ):
     monkeypatch.setattr(
-        "app.services.storage.upload_image_or_raise",
+        "app.integrations.storage.storage_client.upload_image_or_raise",
         lambda *args, **kwargs: "https://img.example/evidence.png",
     )
     monkeypatch.setattr("app.core.config.settings.MAX_PHOTOS_PER_ISSUE", 2)
@@ -175,7 +147,7 @@ async def test_complaint_photos_are_appended_up_to_the_limit(
         path, headers=headers, files=[("photos", ("one.png", PNG, "image/png"))]
     )
     too_many = await async_client.post(
-        f"/workers/complaints/{complaint.id}/photos",
+        f"/api/v1/worker-complaints/{complaint.id}/photos",
         headers=headers,
         files=[("photos", ("a.png", PNG, "image/png")), ("photos", ("b.png", PNG, "image/png"))],
     )
@@ -190,9 +162,11 @@ async def test_my_complaints_lists_only_what_i_filed(async_client, async_session
     other_citizen = await make_async_user(async_session)
     await _complaint(async_session, setting, citizen_id=other_citizen.id)
 
-    response = await async_client.get("/me/complaints", headers=auth_header(setting["reporter"]))
+    response = await async_client.get(
+        "/api/v1/worker-complaints", headers=auth_header(setting["reporter"])
+    )
 
-    assert [complaint["id"] for complaint in response.json()] == [str(mine.id)]
+    assert [complaint["id"] for complaint in response.json()["data"]["items"]] == [str(mine.id)]
 
 
 # ── Admin ─────────────────────────────────────────────────────────────────────
@@ -206,23 +180,13 @@ async def test_admin_complaint_list_is_scoped_and_names_the_worker(
     here = await async_client.get(
         "/api/v1/admin/worker-complaints", headers=auth_header(setting["admin_here"])
     )
-    legacy = await async_client.get("/admin/complaints", headers=auth_header(setting["admin_here"]))
     away = await async_client.get(
         "/api/v1/admin/worker-complaints", headers=auth_header(setting["admin_away"])
     )
 
     assert here.status_code == 200, here.text
     assert [item["worker_name"] for item in here.json()["data"]["items"]] == ["Ravi"]
-    assert [item["worker_name"] for item in legacy.json()] == ["Ravi"]
     assert away.json()["data"]["total"] == 0
-
-
-async def test_legacy_admin_complaint_list_returns_422_for_unknown_status(async_client, setting):
-    response = await async_client.get(
-        "/admin/complaints", params={"status": "closed"}, headers=auth_header(setting["admin_here"])
-    )
-
-    assert response.status_code == 422
 
 
 async def test_a_decided_complaint_cannot_be_decided_again(async_client, async_session, setting):
@@ -242,8 +206,8 @@ async def test_an_out_of_scope_admin_cannot_review_a_complaint(
 ):
     complaint = await _complaint(async_session, setting)
 
-    response = await async_client.post(
-        f"/admin/complaints/{complaint.id}/resolve",
+    response = await async_client.patch(
+        f"/api/v1/admin/worker-complaints/{complaint.id}",
         headers=auth_header(setting["admin_away"]),
         json={"status": "resolved"},
     )
@@ -256,12 +220,12 @@ async def test_worker_complaint_summary_is_scoped_and_counts_each_status(
 ):
     await _complaint(async_session, setting, status="investigating")
     await _complaint(async_session, setting, status="dismissed")
-    path = f"/admin/workers/{setting['worker'].id}/complaints"
+    path = f"/api/v1/admin/workers/{setting['worker'].id}/complaint-summary"
 
     here = await async_client.get(path, headers=auth_header(setting["admin_here"]))
     away = await async_client.get(path, headers=auth_header(setting["admin_away"]))
 
     assert here.status_code == 200, here.text
-    assert here.json()["total_complaints"] == 2
-    assert here.json()["dismissed"] == 1
+    assert here.json()["data"]["total_complaints"] == 2
+    assert here.json()["data"]["dismissed"] == 1
     assert away.status_code == 404

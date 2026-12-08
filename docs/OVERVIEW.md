@@ -55,9 +55,8 @@ false`, and field errors in `errors`. The interactive reference is `/docs` (deve
 | Public | `/api/v1/public/*` (leaderboard, issue map), `/health/live`, `/health/ready` |
 | Offline | `/api/v1/sync` replays actions the mobile app queued offline |
 
-The old unversioned paths (`/issues`, `/admin/...`) are thin adapters over the same services,
-kept for app releases that still call them. Both apps now call only `/api/v1`; the adapters go
-once that release is out (P6 in the roadmap).
+The original unversioned paths (`/issues`, `/admin/...`) are gone: both apps call only
+`/api/v1`.
 
 ## How the code is layered
 

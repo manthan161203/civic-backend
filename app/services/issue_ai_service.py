@@ -20,7 +20,7 @@ from app.integrations.ai.prompts import (
     COMPARE_RESOLUTION_PROMPT,
     VERIFY_RESOLUTION_PROMPT,
 )
-from app.services.storage import detect_image_type
+from app.integrations.storage.storage_client import detect_image_type
 from app.schemas.ai_schemas import (
     IssueClassification,
     ResolutionComparison,

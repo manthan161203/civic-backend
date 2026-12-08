@@ -68,6 +68,5 @@ A failure has `success: false`, a `message`, and per-field `errors` for validati
 
 ## The old paths
 
-Unversioned paths such as `/issues` and `/admin/workers` still answer, for app releases that
-call them, and their summaries in `/docs` start with "Legacy: use …". Do not build anything new
-on them; they are removed in P6 of [PRODUCTION-READINESS.md](PRODUCTION-READINESS.md).
+The original unversioned paths (`/issues`, `/admin/workers`, ...) were removed; everything is
+under `/api/v1` except `/health`.

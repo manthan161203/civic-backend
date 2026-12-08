@@ -24,6 +24,8 @@ from datetime import timedelta
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid, parseaddr
 
+from typing import Any
+
 import aiosmtplib
 
 from app.core.config import settings
@@ -182,7 +184,7 @@ async def send_one_time_code(to_email: str, code: str, purpose: OtpPurpose) -> b
     return await _deliver(message, mask_email(to_email), f"{purpose.value} code email")
 
 
-def build_smtp_options() -> dict[str, object]:
+def build_smtp_options() -> dict[str, Any]:
     """Connection settings for aiosmtplib, from the SMTP_* settings."""
     uses_implicit_tls = settings.SMTP_PORT == IMPLICIT_TLS_PORT
     return {

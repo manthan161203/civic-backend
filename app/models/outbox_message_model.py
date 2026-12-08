@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.constants.outbox import OutboxStatus
-from app.database import Base
+from app.core.database import Base
 
 
 class OutboxMessage(Base):

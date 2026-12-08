@@ -3,7 +3,6 @@
 from app.core.logger import get_logger
 from app.core.time import now_utc
 from app.constants.sla import DEFAULT_SLA_HOURS, SLA_HOURS_BY_PRIORITY
-from app.services.utils import get_users_with_roles
 
 logger = get_logger("jobs")
 
@@ -23,6 +22,8 @@ def run_escalation_pass(db, now=None) -> int:
     """
     from app.models.issue_model import Issue
     from app.models.location_model import Taluka, Ward
+    from app.models.user_model import User
+    from app.constants.enums import ADMIN_ROLES
     from app.services.notification_service import notify_localized
 
     now = now or now_utc()
@@ -38,7 +39,7 @@ def run_escalation_pass(db, now=None) -> int:
     # issue's own ward, taluka or district, plus the super admins; it used to alert every
     # district admin in the state at level 3, and every ward admin when the issue had no
     # ward at level 1.
-    admins = get_users_with_roles(["ward_admin", "taluka_admin", "district_admin", "admin"], db)
+    admins = db.query(User).filter(User.role.in_(list(ADMIN_ROLES)), User.is_active.is_(True)).all()
     super_admins = [admin for admin in admins if admin.role == "admin"]
     taluka_of_ward = dict(db.query(Ward.id, Ward.taluka_id).all())
     district_of_taluka = dict(db.query(Taluka.id, Taluka.district_id).all())

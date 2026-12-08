@@ -45,7 +45,7 @@ from app.services.issue_command_service import (
     set_issue_status,
 )
 from app.services.issue_query_service import to_issue_responses
-from app.services.utils import validate_photo_file
+from app.utils.photo_validation import validate_photo_file
 
 logger = get_logger(__name__)
 
@@ -99,6 +99,8 @@ async def get_today_stats(session: AsyncSession, worker: User) -> WorkerTaskStat
         tasks_completed_today=completed,
         tasks_pending=pending,
         avg_rating=round(average, 2) if average is not None else None,
+        is_online=bool(worker.is_online),
+        is_available=bool(worker.is_available),
     )
 
 
@@ -189,7 +191,7 @@ async def _check_resolution(
     before_photo_urls: list[str], after_bytes: bytes, after_mime_type: str, worker_id: uuid.UUID
 ) -> dict:
     from app.services.issue_ai_service import compare_resolution, verify_resolution
-    from app.services.storage import read_stored_image
+    from app.integrations.storage.storage_client import read_stored_image
 
     if settings.AI_RESOLUTION_CHECK_ENABLED and before_photo_urls:
         before_bytes = await asyncio.to_thread(read_stored_image, before_photo_urls[0])
@@ -217,7 +219,7 @@ async def resolve_task(
     AI check run with no transaction open; the issue is then locked and checked again,
     because a reassignment may have happened meanwhile.
     """
-    from app.services.storage import upload_image_or_raise
+    from app.integrations.storage.storage_client import upload_image_or_raise
 
     issue = await IssueRepository(session).find_live(issue_id)
     if issue is None or issue.assigned_worker_id != worker.id:

@@ -44,7 +44,7 @@ async def test_the_reporter_answers_once_and_a_repeat_is_a_conflict(async_client
         f"/api/v1/issues/{issue.id}/survey", headers=auth_header(reporter), json=ANSWERS
     )
     repeat = await async_client.post(
-        f"/issues/{issue.id}/survey", headers=auth_header(reporter), json=ANSWERS
+        f"/api/v1/issues/{issue.id}/survey", headers=auth_header(reporter), json=ANSWERS
     )
 
     assert first.status_code == 201, first.text
@@ -82,7 +82,7 @@ async def test_another_citizen_cannot_read_a_survey(async_client, async_session)
     await _survey(async_session, issue, reporter, feedback="the worker was rude")
 
     as_neighbour = await async_client.get(
-        f"/issues/{issue.id}/survey", headers=auth_header(neighbour)
+        f"/api/v1/issues/{issue.id}/survey", headers=auth_header(neighbour)
     )
     as_reporter = await async_client.get(
         f"/api/v1/issues/{issue.id}/survey", headers=auth_header(reporter)
@@ -113,15 +113,11 @@ async def test_admin_survey_stats_are_scoped_and_never_name_the_citizen(
     listed = await async_client.get(
         "/api/v1/admin/surveys", headers=auth_header(ward_admin), params={"size": 10}
     )
-    legacy = await async_client.get("/admin/surveys/stats", headers=auth_header(ward_admin))
 
     assert stats.json()["data"]["total_responses"] == 1
     assert stats.json()["data"]["speed_breakdown"] == {"1": 0, "2": 0, "3": 1}
     assert listed.json()["data"]["total"] == 1
     assert str(reporter.id) not in listed.text
-    assert legacy.status_code == 200, legacy.text
-    assert len(legacy.json()["all_surveys"]) == 1
-    assert str(reporter.id) not in legacy.text
 
 
 async def test_admin_survey_list_filters_on_the_server(async_client, async_session):

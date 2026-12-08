@@ -44,14 +44,10 @@ async def test_ward_admin_cannot_reassign_own_ward(async_client, async_session, 
     ward admin take over another ward with one request."""
     ward_admin = await make_async_user(async_session, UserRole.WARD_ADMIN, ward_id=wards["home"].id)
 
-    legacy = await async_client.put(
-        "/auth/profile", headers=auth_header(ward_admin), json={"ward_id": str(wards["other"].id)}
-    )
     versioned = await async_client.patch(
         "/api/v1/me", headers=auth_header(ward_admin), json={"ward_id": str(wards["other"].id)}
     )
 
-    assert legacy.status_code == 403
     assert versioned.status_code == 403
     assert ward_admin.ward_id == wards["home"].id
 
@@ -59,16 +55,16 @@ async def test_ward_admin_cannot_reassign_own_ward(async_client, async_session, 
 async def test_taluka_and_district_are_not_accepted_from_profile(async_client, async_session):
     citizen = await make_async_user(async_session)
 
-    response = await async_client.put(
-        "/auth/profile",
+    response = await async_client.patch(
+        "/api/v1/me",
         headers=auth_header(citizen),
         json={"taluka_id": str(uuid.uuid4()), "district_id": str(uuid.uuid4())},
     )
 
     # Unknown fields are ignored; what matters is that nothing was written.
     assert response.status_code == 200
-    assert response.json().get("taluka_id") is None
-    assert response.json().get("district_id") is None
+    assert response.json()["data"].get("taluka_id") is None
+    assert response.json()["data"].get("district_id") is None
 
 
 async def test_citizen_can_set_home_ward_and_unknown_ward_returns_404(
@@ -106,7 +102,7 @@ async def test_account_deletion_deactivates_and_retires_the_session(async_client
     user = await make_async_user(async_session)
     header = auth_header(user)
 
-    response = await async_client.delete("/auth/account", headers=header)
+    response = await async_client.delete("/api/v1/me", headers=header)
 
     assert response.status_code == 200, response.text
     assert user.is_active is False
@@ -143,13 +139,13 @@ async def test_export_has_a_parseable_timestamp(async_client, async_session):
     """`exported_at` was built as isoformat() + "Z", giving "+00:00Z", which no parser accepts."""
     user = await make_async_user(async_session)
 
-    response = await async_client.get("/auth/me/export", headers=auth_header(user))
+    response = await async_client.get("/api/v1/me/export", headers=auth_header(user))
 
     assert response.status_code == 200, response.text
-    exported_at = response.json()["exported_at"]
+    exported_at = response.json()["data"]["exported_at"]
     assert not exported_at.endswith("+00:00Z")
     assert datetime.fromisoformat(exported_at.replace("Z", "+00:00"))
-    assert response.json()["profile"]["id"] == str(user.id)
+    assert response.json()["data"]["profile"]["id"] == str(user.id)
 
 
 async def test_providers_report_what_is_linked(async_client, async_session):
@@ -178,12 +174,8 @@ async def test_profile_edit_refuses_a_new_phone_number(async_client, async_sessi
     versioned = await async_client.patch(
         "/api/v1/me", headers=auth_header(user), json={"phone": "+919777766666"}
     )
-    legacy = await async_client.put(
-        "/auth/profile", headers=auth_header(user), json={"phone": "+919777766666"}
-    )
 
     assert versioned.status_code == 400
-    assert legacy.status_code == 400
     assert "code" in versioned.json()["message"]
     assert user.phone == original_phone
 

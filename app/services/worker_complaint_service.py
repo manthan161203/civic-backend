@@ -49,7 +49,7 @@ from app.services.issue_command_service import (
     alert_admins_over_issue,
     lock_live_issue,
 )
-from app.services.utils import validate_photo_file
+from app.utils.photo_validation import validate_photo_file
 
 logger = get_logger(__name__)
 
@@ -60,13 +60,8 @@ async def create_complaint(
     session: AsyncSession,
     citizen: User,
     request: WorkerComplaintCreateRequest,
-    *,
-    expected_worker_id: Optional[uuid.UUID] = None,
 ) -> WorkerComplaintResponse:
-    """File a complaint about the worker on an issue the caller reported.
-
-    ``expected_worker_id`` is the worker the legacy body names; it must be the issue's.
-    """
+    """File a complaint about the worker on an issue the caller reported."""
     issue = await lock_live_issue(session, request.issue_id)
     if issue is None:
         raise ResourceNotFoundError("Issue", request.issue_id)
@@ -75,8 +70,6 @@ async def create_complaint(
     worker_id = issue.assigned_worker_id
     if worker_id is None:
         raise InvalidRequestError("No worker has been assigned to this issue")
-    if expected_worker_id is not None and expected_worker_id != worker_id:
-        raise ValidationError("worker_id", "is not the worker assigned to this issue")
     repository = WorkerComplaintRepository(session)
     if await repository.has_active_on_issue(citizen.id, issue.id):
         raise ConflictError("You already have an open complaint about this issue's worker")
@@ -112,7 +105,7 @@ async def create_complaint(
 async def add_photos(
     session: AsyncSession, complaint_id: uuid.UUID, citizen: User, photos: list[UploadedPhoto]
 ) -> WorkerComplaintResponse:
-    from app.services.storage import upload_image_or_raise
+    from app.integrations.storage.storage_client import upload_image_or_raise
 
     repository = WorkerComplaintRepository(session)
     complaint = await repository.find_filed_by(complaint_id, citizen.id)

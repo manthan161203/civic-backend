@@ -74,15 +74,15 @@ async def test_inbox_lists_only_your_own_newest_first_with_a_total(async_client,
 
     everything = await async_client.get("/api/v1/me/notifications", headers=auth_header(me))
     unread = await async_client.get(
-        "/me/notifications", params={"unread_only": True}, headers=auth_header(me)
+        "/api/v1/me/notifications", params={"unread_only": True}, headers=auth_header(me)
     )
-    count = await async_client.get("/me/notifications/count", headers=auth_header(me))
+    count = await async_client.get("/api/v1/me/notifications/count", headers=auth_header(me))
 
     page = everything.json()["data"]
     assert page["total"] == 2
     assert {item["title"] for item in page["items"]} == {"first", "second"}
-    assert [item["title"] for item in unread.json()] == ["first"]
-    assert count.json() == {"unread": 1, "total": 2}
+    assert [item["title"] for item in unread.json()["data"]["items"]] == ["first"]
+    assert count.json()["data"] == {"unread": 1, "total": 2}
 
 
 async def test_inbox_cannot_read_or_delete_someone_elses_notification(async_client, async_session):
@@ -92,7 +92,9 @@ async def test_inbox_cannot_read_or_delete_someone_elses_notification(async_clie
     marked = await async_client.post(
         f"/api/v1/me/notifications/{theirs.id}/read", headers=auth_header(me)
     )
-    deleted = await async_client.delete(f"/me/notifications/{theirs.id}", headers=auth_header(me))
+    deleted = await async_client.delete(
+        f"/api/v1/me/notifications/{theirs.id}", headers=auth_header(me)
+    )
 
     assert marked.status_code == 404
     assert deleted.status_code == 404
@@ -110,10 +112,10 @@ async def test_inbox_bulk_actions_touch_only_your_own(async_client, async_sessio
     await _notify(async_session, me, "mine")
     await _notify(async_session, other, "theirs")
 
-    marked = await async_client.post("/me/notifications/read-all", headers=auth_header(me))
+    marked = await async_client.post("/api/v1/me/notifications/read-all", headers=auth_header(me))
     deleted = await async_client.delete("/api/v1/me/notifications", headers=auth_header(me))
 
-    assert marked.json() == {"marked_read": 1}
+    assert marked.json()["data"] == {"count": 1}
     assert deleted.json()["data"] == {"count": 1}
     remaining = await async_client.get("/api/v1/me/notifications/count", headers=auth_header(other))
     assert remaining.json()["data"] == {"unread": 1, "total": 1}
@@ -134,14 +136,10 @@ async def test_following_a_ward_twice_is_one_subscription(
     second = await async_client.put(
         f"/api/v1/me/ward-subscriptions/{ward_id}", headers=auth_header(citizen)
     )
-    legacy = await async_client.post(
-        "/me/subscriptions", headers=auth_header(citizen), json={"ward_id": str(ward_id)}
-    )
-    listed = await async_client.get("/me/subscriptions", headers=auth_header(citizen))
+    listed = await async_client.get("/api/v1/me/ward-subscriptions", headers=auth_header(citizen))
 
     assert first.status_code == second.status_code == 200
-    assert legacy.status_code == 409
-    assert [item["ward_name"] for item in listed.json()] == ["Test Ward"]
+    assert [item["ward_name"] for item in listed.json()["data"]] == ["Test Ward"]
 
 
 async def test_following_more_than_the_limit_returns_400(
@@ -217,12 +215,12 @@ async def test_a_citizen_sees_their_own_places_and_followed_wards_by_default(
     await async_session.flush()
 
     current = await async_client.get("/api/v1/announcements", headers=auth_header(citizen))
-    legacy = await async_client.get("/announcements", headers=auth_header(citizen))
 
     expected = {"state", "home ward", "home taluka", "home district", "followed ward"}
     assert {item["title"] for item in current.json()["data"]["items"]} == expected
-    assert {item["title"] for item in legacy.json()["items"]} == expected
-    home_item = next(item for item in legacy.json()["items"] if item["title"] == "home ward")
+    home_item = next(
+        item for item in current.json()["data"]["items"] if item["title"] == "home ward"
+    )
     assert home_item["ward_name"] == "Test Ward"
 
 
@@ -238,7 +236,9 @@ async def test_a_citizen_naming_a_taluka_or_an_unfollowed_ward_gets_403(
         headers=headers,
     )
     by_ward = await async_client.get(
-        "/announcements", params={"ward_id": str(async_hierarchy["other_ward"].id)}, headers=headers
+        "/api/v1/announcements",
+        params={"ward_id": str(async_hierarchy["other_ward"].id)},
+        headers=headers,
     )
 
     assert by_taluka.status_code == 403

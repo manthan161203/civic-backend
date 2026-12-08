@@ -87,7 +87,9 @@ async def test_only_the_reporter_disputes_not_even_the_super_admin(
     issue = await _resolved_issue(async_session, reporter)
 
     response = await async_client.post(
-        f"/issues/{issue.id}/dispute", headers=auth_header(super_admin), json={"reason": REASON}
+        f"/api/v1/issues/{issue.id}/disputes",
+        headers=auth_header(super_admin),
+        json={"reason": REASON},
     )
 
     assert response.status_code == 403
@@ -178,10 +180,10 @@ async def test_accepting_frees_the_issue_for_a_new_worker(
         json={"reason": REASON},
     )
 
-    accepted = await async_client.post(
-        f"/admin/disputes/{filed.json()['data']['id']}/resolve",
+    accepted = await async_client.patch(
+        f"/api/v1/admin/disputes/{filed.json()['data']['id']}",
         headers=auth_header(super_admin),
-        json={"outcome": "accepted"},
+        json={"status": "accepted"},
     )
 
     assert accepted.status_code == 200, accepted.text
@@ -212,7 +214,9 @@ async def test_an_out_of_scope_admin_cannot_see_or_decide_a_dispute(
         headers=auth_header(elsewhere),
         json={"status": "rejected"},
     )
-    read = await async_client.get(f"/issues/{issue.id}/disputes", headers=auth_header(elsewhere))
+    read = await async_client.get(
+        f"/api/v1/issues/{issue.id}/disputes", headers=auth_header(elsewhere)
+    )
 
     assert listed.json()["data"]["total"] == 0
     assert decided.status_code == 404
@@ -243,7 +247,8 @@ async def test_evidence_photos_are_added_to_the_open_dispute(
 ):
     stored = iter(["https://img.example/one.png", "https://img.example/two.png"])
     monkeypatch.setattr(
-        "app.services.storage.upload_image_or_raise", lambda *args, **kwargs: next(stored)
+        "app.integrations.storage.storage_client.upload_image_or_raise",
+        lambda *args, **kwargs: next(stored),
     )
     reporter = await make_async_user(async_session)
     issue = await _resolved_issue(async_session, reporter)
@@ -259,10 +264,13 @@ async def test_evidence_photos_are_added_to_the_open_dispute(
         files=[("photos", ("one.png", PNG, "image/png"))],
     )
     second = await async_client.post(
-        f"/issues/{issue.id}/dispute/photos",
+        f"/api/v1/issues/{issue.id}/disputes/photos",
         headers=auth_header(reporter),
         files=[("photos", ("two.png", PNG, "image/png"))],
     )
 
     assert first.status_code == 200, first.text
-    assert second.json()["photos"] == ["https://img.example/one.png", "https://img.example/two.png"]
+    assert second.json()["data"]["photos"] == [
+        "https://img.example/one.png",
+        "https://img.example/two.png",
+    ]

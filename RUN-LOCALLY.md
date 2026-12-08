@@ -51,20 +51,16 @@ Idempotent — safe to re-run. Gujarat data ships in
 
 ### A first admin
 
-There is no bootstrap script, so mint one directly:
+While the database has no admin, the API creates the first one (afterwards this answers 403):
 
 ```bash
-docker compose exec -T api python - <<'PY'
-from app.database import SessionLocal
-from app.models.user_model import User
-import uuid
-db = SessionLocal()
-u = User(id=uuid.uuid4(), phone="+919900000001", name="Local Admin",
-         role="admin", is_active=True, language="en")
-db.add(u); db.commit()
-print("admin:", u.phone)
-PY
+curl -s -X POST http://127.0.0.1:8000/api/v1/setup/admin \
+  -H 'Content-Type: application/json' \
+  -d '{"phone": "+919900000001", "name": "Local Admin"}'
 ```
+
+`GET /api/v1/setup/status` says whether setup is still needed. Then sign in with that phone (see
+below).
 
 ### Signing in without SMS
 

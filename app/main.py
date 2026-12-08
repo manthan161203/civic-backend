@@ -102,23 +102,10 @@ from app.core.logger import get_logger
 from app.core.rate_limit import limiter
 from app.core.request_context import set_request_id
 from app.utils.signed_uploads import is_valid_upload_link
-from app.core.database import LOCK_NOT_AVAILABLE_SQLSTATE, async_engine
-from app.database import check_db_connection, dispose_pool
-from app.routes import (
-    admin,
-    auth,
-    chat,
-    citizen_features,
-    complaints,
-    features,
-    issues,
-    locations,
-    notifications,
-    public,
-    rewards,
-    setup,
-    sync,
-    workers,
+from app.core.database import (
+    LOCK_NOT_AVAILABLE_SQLSTATE,
+    async_engine,
+    check_database_connection,
 )
 from app.services.pool_health_service import PoolHealthCheckThread
 from app.api import health_routes
@@ -314,7 +301,7 @@ async def _startup(app: FastAPI) -> None:
         )
 
     # Check database connection with retries
-    if not check_db_connection():
+    if not await check_database_connection():
         logger.critical("DATABASE IS UNREACHABLE — the API will return 503 on DB-dependent routes")
 
     # Serve locally stored photos. Gated on the storage backend, not on the
@@ -359,8 +346,7 @@ async def _shutdown() -> None:
         _pool_monitor_thread.join(timeout=5)
         logger.info("Connection pool monitoring stopped")
 
-    # Close all pooled DB connections, sync (legacy routes) and async (/api/v1).
-    dispose_pool()
+    # Close all pooled database connections.
     await async_engine.dispose()
     logger.info("Civic API shutdown complete")
 
@@ -422,30 +408,8 @@ def create_app() -> FastAPI:
 
     # Routers
     app.include_router(health_routes.router)  # Health probes (should be first)
-    app.include_router(setup.router)
-    app.include_router(auth.router)
-    app.include_router(
-        features.router
-    )  # must be before issues — /issues/search must not be shadowed by /issues/{issue_id}
-    app.include_router(citizen_features.router)  # disputes, surveys, bookmarks, custom types
-    app.include_router(issues.router)
-    app.include_router(workers.router)
-    app.include_router(admin.router)
-    app.include_router(complaints.router)  # worker complaints
-    app.include_router(notifications.router)
-    app.include_router(chat.router)
-    app.include_router(locations.router)
-    app.include_router(rewards.router)
-    app.include_router(sync.router)  # offline sync
-    # NOTE: app/routes/optimization.py was removed. Its six endpoints were registered
-    # with no prefix and no role check, so `POST /tasks/cleanup-resolved` (a hard
-    # DELETE of resolved issues) and `POST /bulk/mark-resolved` were reachable by any
-    # authenticated citizen. Three of the six also referenced columns that do not
-    # exist (`Issue.title`, `Issue.assigned_to`, `assigned_to_id`) and had never run.
-    # The working functionality is duplicated by scoped equivalents in admin.py.
-    app.include_router(public.router)
-    # The versioned API. Its routes answer in the ApiResponse envelope, and so do its
-    # errors (see the handlers above); the unversioned routes keep their old shapes.
+    # Every route is under /api/v1 except the health probes. Its routes answer in the
+    # ApiResponse envelope, and so do its errors (see the handlers above).
     app.include_router(api_v1_router)
     return app
 

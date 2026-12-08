@@ -5,7 +5,7 @@
 
 Lists put ``{"items", "total", "page", "size"}`` in ``data``. Errors are rendered
 by the handlers in ``app/main.py``, so a route only ever returns the success
-case. The unversioned legacy routes keep their old shapes until roadmap P6.
+case.
 """
 
 from typing import Any, Generic, Optional, TypeVar

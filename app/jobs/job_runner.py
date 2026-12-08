@@ -19,7 +19,12 @@ from app.core.config import settings, validate_settings
 from app.core.logger import get_logger
 from app.core.sentry import init_sentry
 from app.core.time import now_utc
-from app.database import SessionLocal, check_db_connection, dispose_pool, engine
+from app.core.database import (
+    AsyncSessionLocal,
+    async_engine,
+    check_database_connection,
+    run_in_sync_session,
+)
 from app.jobs.announcement_push_job import run_announcement_push_pass
 from app.jobs.assignment_reclaim_job import run_assignment_reclaim_pass
 from app.jobs.cleanup_job import run_cleanup_pass
@@ -84,16 +89,15 @@ async def run_jobs_loop() -> None:
     next_cycle_at = time.monotonic()
     while True:
         if time.monotonic() >= next_cycle_at:
-            last_streak_date = await asyncio.to_thread(run_locked_cycle, last_streak_date)
+            last_streak_date = await run_locked_cycle(last_streak_date)
             next_cycle_at = time.monotonic() + JOBS_INTERVAL_SECONDS
-        await asyncio.to_thread(run_outbox_pass)
+        await run_outbox_pass()
         await run_moderation()
         await asyncio.sleep(settings.OUTBOX_POLL_SECONDS)
 
 
 async def run_moderation() -> int:
     """One batch of AI moderation (``moderation_service``); a failure is logged, never raised."""
-    from app.core.database import AsyncSessionLocal
     from app.services.moderation_service import is_enabled, run_moderation_pass
 
     if not is_enabled():
@@ -107,22 +111,18 @@ async def run_moderation() -> int:
             return 0
 
 
-def run_outbox_pass() -> int:
+async def run_outbox_pass() -> int:
     """Deliver the push notifications and SMS that are due (``outbox_service``)."""
     from app.services.outbox_service import drain_outbox
 
-    db = SessionLocal()
     try:
-        return drain_outbox(db)
+        return await run_in_sync_session(drain_outbox)
     except Exception as e:
-        logger.error(f"Outbox delivery pass failed: {e}", exc_info=True)
-        db.rollback()
+        logger.error("Outbox delivery pass failed: %s", e, exc_info=True)
         return 0
-    finally:
-        db.close()
 
 
-def run_locked_cycle(last_streak_date):
+async def run_locked_cycle(last_streak_date):
     """One :func:`run_maintenance_cycle`, only if no other process is running one.
 
     Belt and braces on top of RUN_BACKGROUND_JOBS: a session-level advisory lock
@@ -131,43 +131,39 @@ def run_locked_cycle(last_streak_date):
     notifications and grants the weekly streak bonus twice.
 
     The lock lives on its own connection for the whole cycle. It used to be taken on
-    the cycle's Session, which commits along the way and hands its connection back to
+    the cycle's session, which commits along the way and hands its connection back to
     the pool, so the unlock could run on another connection and leave the lock held.
     """
-    with engine.connect() as lock_connection:
+    async with async_engine.connect() as lock_connection:
         holds_lock = bool(
-            lock_connection.execute(
-                text("SELECT pg_try_advisory_lock(:key)"), {"key": JOBS_ADVISORY_LOCK_KEY}
+            (
+                await lock_connection.execute(
+                    text("SELECT pg_try_advisory_lock(:key)"), {"key": JOBS_ADVISORY_LOCK_KEY}
+                )
             ).scalar()
         )
         # End the transaction at once: the lock is session-level, and an idle open
         # transaction would be ended by idle_in_transaction_session_timeout.
-        lock_connection.commit()
+        await lock_connection.commit()
         if not holds_lock:
             logger.info("Auto-escalation skipped - another process holds the job lock")
             return last_streak_date
-        db = SessionLocal()
         try:
-            return run_maintenance_cycle(db, last_streak_date)
+            return await run_in_sync_session(run_maintenance_cycle, last_streak_date)
         except Exception as e:
-            # exc_info is not optional here. Without it this handler printed a
-            # single line - "can't subtract offset-naive and offset-aware
-            # datetimes" - with no traceback and no indication that it had
-            # aborted the entire cycle, so escalation, streak rewards, OTP
-            # purging and token purging silently did nothing for as long as
-            # the service ran.
-            logger.error(f"Auto-escalation cycle failed: {e}", exc_info=True)
-            db.rollback()
+            # exc_info is not optional here. Without it this handler printed a single
+            # line with no traceback and no sign that the whole cycle had aborted, so
+            # escalation, streak rewards and the purges silently did nothing.
+            logger.error("Auto-escalation cycle failed: %s", e, exc_info=True)
             return last_streak_date
         finally:
-            db.close()
             try:
-                lock_connection.execute(
+                await lock_connection.execute(
                     text("SELECT pg_advisory_unlock(:key)"), {"key": JOBS_ADVISORY_LOCK_KEY}
                 )
-                lock_connection.commit()
+                await lock_connection.commit()
             except Exception as unlock_err:
-                logger.warning(f"Could not release the jobs lock: {unlock_err}")
+                logger.warning("Could not release the jobs lock: %s", unlock_err)
 
 
 async def main() -> None:
@@ -185,7 +181,7 @@ async def main() -> None:
         )
         raise SystemExit(1)
 
-    if not check_db_connection():
+    if not await check_database_connection():
         logger.critical("DATABASE IS UNREACHABLE — jobs will retry on the next cycle")
 
     logger.info("Background jobs runner started (environment=%s)", settings.ENVIRONMENT)
@@ -216,5 +212,5 @@ async def main() -> None:
 
     pool_monitor.stop()
     pool_monitor.join(timeout=5)
-    dispose_pool()
+    await async_engine.dispose()
     logger.info("Background jobs runner stopped")

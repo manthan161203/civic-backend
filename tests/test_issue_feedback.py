@@ -57,7 +57,6 @@ async def test_upvote_counts_once_when_sent_twice(async_client, async_session, s
 
     first = await async_client.put(f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter))
     second = await async_client.put(f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter))
-    legacy = await async_client.post(f"/issues/{issue_id}/upvote", headers=auth_header(voter))
 
     assert first.status_code == 200, first.text
     assert second.json()["data"] == {
@@ -65,7 +64,6 @@ async def test_upvote_counts_once_when_sent_twice(async_client, async_session, s
         "upvote_count": 1,
         "user_upvoted": True,
     }
-    assert legacy.status_code == 409
     _, award = side_effects
     assert award.await_count == 1
 
@@ -78,10 +76,8 @@ async def test_upvote_returns_404_for_a_deleted_issue(async_client, async_sessio
     versioned = await async_client.put(
         f"/api/v1/issues/{issue.id}/upvote", headers=auth_header(voter)
     )
-    legacy = await async_client.post(f"/issues/{issue.id}/upvote", headers=auth_header(voter))
 
     assert versioned.status_code == 404
-    assert legacy.status_code == 404
 
 
 async def test_removing_an_upvote_decrements_once(async_client, async_session, side_effects):
@@ -99,7 +95,6 @@ async def test_removing_an_upvote_decrements_once(async_client, async_session, s
     again = await async_client.delete(
         f"/api/v1/issues/{issue_id}/upvote", headers=auth_header(voter)
     )
-    legacy = await async_client.delete(f"/issues/{issue_id}/upvote", headers=auth_header(voter))
 
     assert removed.json()["data"]["upvote_count"] == 0
     assert again.status_code == 200
@@ -108,7 +103,6 @@ async def test_removing_an_upvote_decrements_once(async_client, async_session, s
         "upvote_count": 0,
         "user_upvoted": False,
     }
-    assert legacy.status_code == 404
 
 
 async def test_upvote_escalation_alerts_the_admins_over_the_issues_ward_once(
@@ -162,12 +156,10 @@ async def test_bookmark_is_idempotent_and_shows_on_the_issue(async_client, async
     second = await async_client.put(
         f"/api/v1/issues/{issue.id}/bookmark", headers=auth_header(reader)
     )
-    legacy = await async_client.post(f"/issues/{issue.id}/bookmark", headers=auth_header(reader))
     shown = await async_client.get(f"/api/v1/issues/{issue.id}", headers=auth_header(reader))
 
     assert first.status_code == 200, first.text
     assert second.json()["data"] == {"issue_id": str(issue.id), "user_bookmarked": True}
-    assert legacy.status_code == 409
     assert shown.json()["data"]["user_bookmarked"] is True
     assert await _count(async_session, IssueBookmark, IssueBookmark.issue_id == issue.id) == 1
 
@@ -232,7 +224,7 @@ async def test_flagging_an_issue_twice_is_a_conflict(async_client, async_session
         f"/api/v1/issues/{issue.id}/flags", headers=auth_header(reader), json={"reason": "spam"}
     )
     second = await async_client.post(
-        f"/issues/{issue.id}/flag", headers=auth_header(reader), json={"reason": "other"}
+        f"/api/v1/issues/{issue.id}/flags", headers=auth_header(reader), json={"reason": "other"}
     )
 
     assert first.status_code == 201, first.text
@@ -252,7 +244,7 @@ async def test_a_comment_flag_keeps_its_issue_so_scoped_admins_see_it(async_clie
     await async_session.flush()
 
     response = await async_client.post(
-        f"/issues/{issue.id}/flag",
+        f"/api/v1/issues/{issue.id}/flags",
         headers=auth_header(reader),
         json={"reason": "inappropriate", "comment_id": str(comment.id)},
     )
@@ -308,9 +300,5 @@ async def test_an_unknown_flag_reason_is_rejected(async_client, async_session):
         headers=auth_header(reporter),
         json={"reason": "boring"},
     )
-    legacy = await async_client.post(
-        f"/issues/{issue.id}/flag", headers=auth_header(reporter), json={"reason": "boring"}
-    )
 
     assert versioned.status_code == 422
-    assert legacy.status_code == 400

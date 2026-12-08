@@ -46,7 +46,7 @@ Run heavy commands one at a time, under `nice -n 19`.
 | Distance, bounding box | `haversine_km`, `bounding_box` (`app/utils/geo_math.py`) |
 | SLA hours | `sla_hours_for` (`app/constants/sla.py`) |
 | Current time | `now_utc()` (`app/core/time.py`) |
-| Store a photo | `upload_image_or_raise` (`app/services/storage.py`) |
+| Store a photo | `upload_image_or_raise` (`app/integrations/storage/storage_client.py`) |
 | Call Gemini | `gemini_client.generate` / `generate_structured` / `embed`; prompts in `prompts.py` |
 | A paged list | `PageParams` / `get_page_params`, `build_page`, `ApiResponse[PageResponse[T]]` |
 | An error | a `CivicException` subclass from `app/core/exceptions.py` |

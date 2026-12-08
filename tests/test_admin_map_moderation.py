@@ -90,7 +90,7 @@ async def test_flag_list_filters_by_status(async_client, async_session, people):
     assert [item["id"] for item in response.json()["data"]["items"]] == [str(reviewed.id)]
 
 
-@pytest.mark.parametrize("path", [f"{ADMIN}/flags", "/admin/flags"])
+@pytest.mark.parametrize("path", [f"{ADMIN}/flags", "/api/v1/admin/flags"])
 async def test_flag_list_returns_422_for_an_unknown_status(async_client, people, path):
     response = await async_client.get(
         path, headers=auth_header(people["ward_admin"]), params={"status": "spam"}
@@ -132,24 +132,6 @@ async def test_flag_review_returns_404_outside_the_area(async_client, async_sess
     assert response.status_code == 404, response.text
 
 
-async def test_legacy_flag_paths_keep_their_old_shapes(async_client, async_session, people):
-    flag = await _flag(async_session, people, await _issue(async_session, people))
-    headers = auth_header(people["ward_admin"])
-
-    listed = await async_client.get("/admin/flags", headers=headers)
-    reviewed = await async_client.patch(
-        f"/admin/flags/{flag.id}", headers=headers, params={"status": "reviewed"}
-    )
-    refused = await async_client.patch(
-        f"/admin/flags/{flag.id}", headers=headers, params={"status": "pending"}
-    )
-
-    assert listed.json()["items"][0]["id"] == str(flag.id)
-    assert listed.json()["total"] == 1
-    assert reviewed.json()["status"] == "reviewed"
-    assert refused.status_code == 400, refused.text
-
-
 # ── Heatmap ───────────────────────────────────────────────────────────────────
 
 
@@ -176,12 +158,9 @@ async def test_heatmap_is_capped_and_says_so(async_client, async_session, people
         await _issue(async_session, people)
 
     response = await async_client.get(f"{ADMIN}/heatmap", headers=auth_header(people["ward_admin"]))
-    legacy = await async_client.get("/admin/heatmap", headers=auth_header(people["ward_admin"]))
 
     assert len(response.json()["data"]["points"]) == 1
     assert response.json()["data"]["is_truncated"] is True
-    assert len(legacy.json()) == 1
-    assert {"lat", "lng", "weight", "ward_name"} <= legacy.json()[0].keys()
 
 
 # ── Time machine ──────────────────────────────────────────────────────────────
@@ -237,7 +216,9 @@ async def test_time_machine_shows_issues_open_at_the_end_of_each_day(
         ({"start_date": "2026-02-01", "end_date": "2026-01-01"}, 400),
     ],
 )
-@pytest.mark.parametrize("path", [f"{ADMIN}/heatmap/time-machine", "/admin/heatmap/timemachine"])
+@pytest.mark.parametrize(
+    "path", [f"{ADMIN}/heatmap/time-machine", "/api/v1/admin/heatmap/time-machine"]
+)
 async def test_time_machine_rejects_bad_ranges(async_client, people, path, params, status_code):
     response = await async_client.get(
         path, headers=auth_header(people["super_admin"]), params=params
@@ -246,24 +227,10 @@ async def test_time_machine_rejects_bad_ranges(async_client, people, path, param
     assert response.status_code == status_code, response.text
 
 
-async def test_legacy_time_machine_returns_the_bare_snapshots(async_client, async_session, people):
-    await _issue(async_session, people)
-    today = date.today().isoformat()
-
-    response = await async_client.get(
-        "/admin/heatmap/timemachine",
-        headers=auth_header(people["ward_admin"]),
-        params={"start_date": today, "end_date": today},
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()[0]["active_count"] == 1
-
-
 # ── SOS ───────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("path", [f"{ADMIN}/sos", "/admin/sos/active"])
+@pytest.mark.parametrize("path", [f"{ADMIN}/sos", "/api/v1/admin/sos"])
 async def test_sos_lists_active_sos_issues_in_the_area(async_client, async_session, people, path):
     sos = await _issue(
         async_session, people, is_sos=True, created_at=datetime.now(UTC) - timedelta(minutes=12)

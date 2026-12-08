@@ -107,7 +107,9 @@ async def test_offline_report_replay_returns_the_same_issue_and_pays_once(
     action = _report_action(client_id="rep-replay")
 
     [first] = await _sync(async_session, async_client, people["citizen"], action)
-    [second] = await _sync(async_session, async_client, people["citizen"], action, path="/sync")
+    [second] = await _sync(
+        async_session, async_client, people["citizen"], action, path="/api/v1/sync"
+    )
 
     assert (second["duplicate"], second["resource_id"]) == (True, first["resource_id"])
     citizen_id = people["citizen"].id

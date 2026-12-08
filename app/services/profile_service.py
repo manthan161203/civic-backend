@@ -33,7 +33,7 @@ from app.schemas.profile_schemas import (
 )
 from app.services.auth_service import INVALID_CODE_MESSAGE, SentCode, send_phone_code
 from app.services.otp_service import OtpPurpose, consume_otp
-from app.services.storage import upload_image_or_raise
+from app.integrations.storage.storage_client import upload_image_or_raise
 from app.services.token_service import end_all_sessions
 
 logger = get_logger(__name__)

@@ -6,12 +6,10 @@ Session that commits during the cycle and hands its connection back to the pool,
 the unlock could run on another connection and leave the lock held.
 """
 
-import asyncio
-
 import pytest
 from sqlalchemy import text
 
-from app.database import engine
+from app.core.database import async_engine
 from app.jobs import job_runner
 
 
@@ -56,19 +54,21 @@ async def test_jobs_lock_is_released_after_a_cycle_that_commits(monkeypatch):
     monkeypatch.setattr(job_runner, "run_maintenance_cycle", cycle_that_commits)
     monkeypatch.setattr(job_runner.asyncio, "sleep", _sleep_then_stop(after_calls=2))
     # Idle connections in the pool are what let a commit hand back a different one.
-    warm = [engine.connect() for _ in range(2)]
+    warm = [await async_engine.connect() for _ in range(2)]
     for connection in warm:
-        connection.close()
+        await connection.close()
 
     try:
         with pytest.raises(_StopLoop):
             await job_runner.run_jobs_loop()
-        with engine.connect() as connection:
-            held = connection.execute(
-                text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+        async with async_engine.connect() as connection:
+            held = (
+                await connection.execute(
+                    text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'")
+                )
             ).scalar()
     finally:
-        # Drops any connection still holding a leaked lock.
-        await asyncio.to_thread(engine.dispose)
+        # Drops any connection still holding a leaked lock, and any bound to this test's loop.
+        await async_engine.dispose()
 
     assert held == 0

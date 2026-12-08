@@ -51,40 +51,42 @@ make run-jobs                # background jobs, in a second terminal
 
 ## How the code is organised
 
-The code is moving, one domain per pull request, from the original layout to the target one.
-[CLAUDE.md](CLAUDE.md) sections 4 and 5 describe both in detail.
+[CLAUDE.md](CLAUDE.md) sections 4 and 5 describe the layout and the rules in detail.
 
 ```
 app/main.py                create_app(): middleware, exception handlers, routers
-app/api/v1/router.py       the versioned API; app/api/v1/routes/<domain>_routes.py, admin in routes/admin/
-app/routes/                the original unversioned routers (legacy paths, removed in P6)
+app/api/v1/router.py       the API; app/api/v1/routes/<domain>_routes.py, admin in routes/admin/
+app/api/health_routes.py   /health/live, /health/ready, /health/integrity (outside /api/v1)
 app/services/              business logic; <domain>_service.py owns the transaction
 app/repositories/          async select() queries per domain; never commit
-app/integrations/          third-party clients (geocoding, Google sign-in; SMS, email and the rest follow)
+app/integrations/          third-party clients: Gemini, Redis, geocoding, Google sign-in, photo storage
 app/schemas/               Pydantic request and response models
 app/models/                SQLAlchemy models
-app/core/                  config, auth and scope dependencies, security, exceptions, logging
-app/constants/             StrEnums (roles, statuses, priorities), SLA hours
+app/core/                  config, the database engine, auth and scope dependencies, security, logging
+app/constants/             StrEnums (roles, statuses, priorities), SLA hours, limits by topic
 app/jobs/                  escalation, assignment reclaim, announcement push, cleanup
 app/utils/geo_math.py      the only distance and bounding-box math
 alembic/                   migrations
 tests/                     pytest against a real Postgres, each test rolled back
 ```
 
-### Two API styles, side by side
+### The API
 
-- **`/api/v1/...`** is the new API. Every response uses one envelope:
-  `{"success", "data", "message", "errors", "request_id"}`; lists put
-  `{items, total, page, size}` in `data`. Routes are async and go route → service → repository.
-  A signed-in write that sends `Idempotency-Key` is done once: a retry with the same key gets the
-  first response back (`Idempotent-Replayed: true`), the same key with a different request gets
-  422, and a key whose first request is still running gets 409.
-- **Unversioned paths** (`/issues`, `/admin/...`) are the original API. Domains that have moved
-  keep their old paths as thin adapters with the old response shapes, so released app builds keep
-  working. They are removed in roadmap P6.
+Every route is under `/api/v1` except the health probes, and every response uses one envelope:
+`{"success", "data", "message", "errors", "request_id"}`; lists put `{items, total, page, size}`
+in `data`. Routes are async and go route → service → repository. A signed-in write that sends
+`Idempotency-Key` is done once: a retry with the same key gets the first response back
+(`Idempotent-Replayed: true`), the same key with a different request gets 422, and a key whose
+first request is still running gets 409. The original unversioned paths (`/issues`,
+`/admin/...`) were removed once both apps called only `/api/v1`.
 
-Domains on `/api/v1` so far: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day, availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard, badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, and the first admin routes (`admin/disputes`, `admin/surveys`, `admin/custom-issue-types`, `admin/worker-complaints`, `admin/workers/leaderboard`, `admin/issues`, `admin/me/scope`, `admin/dashboard`, `admin/analytics`, `admin/insights` with the ward digest and SLA risks, `admin/workers` and `admin/issues/{id}/worker-suggestions`, `admin/citizens`, `admin/admins`, `admin/users/{id}`, `admin/overrides`, `admin/messages`, `admin/announcements`, `admin/geofences`, `admin/geofence-alerts`, `admin/flags`, `admin/heatmap`, `admin/sos`, `public` (leaderboard, issue map), `setup`, `sync`). The full list and order is in
-[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md) (P4).
+Domains: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes
+and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day,
+availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard,
+badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, `public` (leaderboard,
+issue map), `setup`, `sync`, and `admin/...` (dashboard, analytics, insights, issues, workers,
+citizens, admins, users, overrides, messages, announcements, geofences, geofence alerts, flags,
+disputes, surveys, custom issue types, worker complaints, heatmap, SOS, scope).
 
 ### Two processes
 
@@ -101,10 +103,11 @@ codes are the exception and are still sent by the API.
 
 ### Database connections and timeouts
 
-Each process keeps two pools (sync for legacy routes, async for `/api/v1`) of `DB_POOL_SIZE` +
-`DB_MAX_OVERFLOW` connections. Keep `api workers × 2 × (size + overflow)` plus the jobs process
-(`2 × (size + overflow)`) under Postgres `max_connections` minus about 10. With the defaults
-(5 + 2), two API workers and the jobs process use at most 42 connections.
+Each process keeps one pool (asyncpg) of `DB_POOL_SIZE` + `DB_MAX_OVERFLOW` connections; the
+jobs process takes one more for its advisory lock. Keep `(api workers + 1) × (size + overflow) + 1`
+under Postgres `max_connections` minus about 10. With the defaults (5 + 2), two API workers and the
+jobs process use at most 22 connections. There is no sync engine: code written for a sync session
+(the outbox, notifications, rewards, the jobs) runs through `AsyncSession.run_sync`.
 
 Every connection carries `statement_timeout` (15 s; 120 s for the jobs process),
 `lock_timeout` (5 s) and `idle_in_transaction_session_timeout` (30 s). A cancelled statement
@@ -131,8 +134,8 @@ Every setting is in [.env.example](.env.example) with a comment. The ones that m
 | `STORAGE_BACKEND` | `local` (writes to `uploads/`, served at `/uploads` only on signed links valid to the end of the next day) or `cloudinary` |
 | `GEMINI_API_KEY` | Only the AI features need it; without it they answer empty or "unavailable" |
 | `GEMINI_*_MODEL`, `AI_MONTHLY_BUDGET_USD` | Which Gemini model each task uses, and the monthly spending cap (calls stop when it is reached) |
-| `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day, shared by `/api/v1/chat` and `/chat` (default 30) |
-| `AI_TRANSCRIPTIONS_PER_USER_PER_DAY` | Voice notes per signed-in user per day, shared by `/api/v1/ai/transcriptions` and `/issues/transcribe` (default 10) |
+| `AI_CHAT_TURNS_PER_USER_PER_DAY` | Chat turns per signed-in user per day on `/api/v1/chat` (default 30) |
+| `AI_TRANSCRIPTIONS_PER_USER_PER_DAY` | Voice notes per signed-in user per day on `/api/v1/ai/transcriptions` (default 10) |
 | `AI_WARD_DIGEST_ENABLED` | The written weekly ward digest for admins (`/api/v1/admin/insights/ward-digest`; default true; its numbers stay when false) |
 | `AI_REPORT_ASSIST_ENABLED`, `AI_REPORT_ASSISTS_PER_USER_PER_DAY` | Draft reports from a photo, voice note or text (`/api/v1/ai/report-assist`; default true, 20 per user per day; "unavailable" when false or without a key) |
 | `AI_RESOLUTION_CHECK_ENABLED` | Compare a resolution's after-photo with the before-photo on `GEMINI_SMART_MODEL` (default true); a mismatch goes to admin review; when false the after-photo is checked alone |
@@ -159,6 +162,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #82 | `chore/final-cleanup` | Legacy routes, the sync engine and `psycopg2` removed (one asyncpg engine; sync code runs through `run_sync`); PATCH assignment follows the assign rule; worker stats say online/available; mypy legacy list empty |
 | #81 | `refactor/rename-leftover-modules` | Geofence limit in `app/constants/geo.py`, the overlap test in `geo_math`; `pool_monitor` is `pool_health_service` |
 | #80 | `docs/rewrite-stale-docs` | docs/OVERVIEW, QUICK-REFERENCE, POSTMAN-SETUP and SECURITY rewritten from the code |
 | #79 | `chore/raise-coverage-floor` | Coverage floor 45% → 75% (measured 78.6%) |

@@ -20,15 +20,18 @@ import pytest
 from tests.conftest import auth_header, make_user
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("path", "params", "role"),
     [
-        ("/public/issues/map", {}, None),
+        ("/api/v1/public/issues/map", {}, None),
     ],
 )
-def test_status_filter_returns_422_for_unknown_status(client, db, path, params, role):
-    headers = auth_header(make_user(db, role)) if role else {}
+async def test_status_filter_returns_422_for_unknown_status(async_client, db, path, params, role):
+    headers = auth_header(await db.run(make_user, role)) if role else {}
 
-    response = client.get(path, params={**params, "status": "escalated"}, headers=headers)
+    response = await async_client.get(
+        path, params={**params, "status": "escalated"}, headers=headers
+    )
 
     assert response.status_code == 422

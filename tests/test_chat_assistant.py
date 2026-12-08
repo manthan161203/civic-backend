@@ -53,18 +53,6 @@ async def test_chat_reply_comes_back_in_the_envelope_after_one_model_call(
     assert fake_gemini.call_args.kwargs["model"] == settings.GEMINI_FAST_MODEL
 
 
-async def test_legacy_chat_keeps_its_reply_shape(async_client, async_session, fake_gemini):
-    citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = [text_answer("Hello")]
-
-    response = await async_client.post(
-        "/chat", headers=auth_header(citizen), json={"message": "Hi"}
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {"reply": "Hello"}
-
-
 async def test_chat_tool_refuses_team_workload_for_a_citizen(
     async_client, async_session, fake_gemini
 ):
@@ -196,15 +184,12 @@ async def test_chat_without_a_key_is_unavailable(async_client, async_session, mo
     versioned = await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "Hello"}
     )
-    legacy = await async_client.post("/chat", headers=auth_header(citizen), json={"message": "Hi"})
 
     assert versioned.status_code == 503
     assert versioned.json()["success"] is False
-    assert legacy.status_code == 200
-    assert legacy.json() == {"reply": chat_service.UNAVAILABLE_REPLY}
 
 
-async def test_chat_turns_are_limited_per_user_per_day_across_both_paths(
+async def test_chat_turns_are_limited_per_user_per_day(
     async_client, async_session, fake_gemini, monkeypatch
 ):
     monkeypatch.setattr(settings, "AI_CHAT_TURNS_PER_USER_PER_DAY", 2)
@@ -214,7 +199,9 @@ async def test_chat_turns_are_limited_per_user_per_day_across_both_paths(
     first = await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "one"}
     )
-    second = await async_client.post("/chat", headers=auth_header(citizen), json={"message": "two"})
+    second = await async_client.post(
+        "/api/v1/chat", headers=auth_header(citizen), json={"message": "two"}
+    )
     third = await async_client.post(
         "/api/v1/chat", headers=auth_header(citizen), json={"message": "three"}
     )

@@ -67,5 +67,5 @@ def ensure_worker_may_read(issue: Issue, user: User) -> None:
 
 
 def scoped_issue_query(db: Session, user: User) -> Query:
-    """Sync ``Issue`` query of what ``user`` may list, for the legacy routes."""
+    """Sync ``Issue`` query of what ``user`` may list, for code on a sync session (the chat tools)."""
     return restrict_to_listable_issues(db.query(Issue), user)

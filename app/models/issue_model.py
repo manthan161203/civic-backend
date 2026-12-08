@@ -37,7 +37,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.constants.issues import UNNAMED_WORKER_LABEL
 from app.core.time import now_utc
-from app.database import Base
+from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.issue_comment_model import IssueComment

@@ -50,7 +50,7 @@ async def _row(async_session, user_id):
     )
 
 
-async def _names(async_client, admin, path="/admin/workers", **params):
+async def _names(async_client, admin, path="/api/v1/admin/workers", **params):
     response = await async_client.get(path, params=params, headers=auth_header(admin))
     assert response.status_code == 200, response.text
     body = response.json()
@@ -111,7 +111,7 @@ async def test_creating_a_worker_with_a_taken_phone_returns_409(
     existing = await _worker(async_session, async_hierarchy["ward"])
 
     response = await async_client.post(
-        "/admin/workers",
+        "/api/v1/admin/workers",
         headers=auth_header(admins["super_admin"]),
         json={"phone": existing.phone, "email": "someone.else@example.com"},
     )
@@ -127,12 +127,12 @@ async def test_a_taluka_admin_cannot_place_a_worker_in_another_taluka(
     outside = str(async_hierarchy["other_ward"].id)
 
     created = await async_client.post(
-        "/admin/workers",
+        "/api/v1/admin/workers",
         headers=headers,
         json={"phone": "+919812300001", "email": "outside@example.com", "ward_id": outside},
     )
-    moved = await async_client.put(
-        f"/admin/workers/{worker.id}", headers=headers, json={"ward_id": outside}
+    moved = await async_client.patch(
+        f"/api/v1/admin/workers/{worker.id}", headers=headers, json={"ward_id": outside}
     )
 
     assert created.status_code == 403, created.text
@@ -156,7 +156,7 @@ async def test_deactivating_retires_the_invitation_and_every_session(
     await async_session.flush()
 
     response = await async_client.post(
-        f"/admin/workers/{worker.id}/deactivate", headers=auth_header(admins["super_admin"])
+        f"/api/v1/admin/workers/{worker.id}/deactivate", headers=auth_header(admins["super_admin"])
     )
 
     assert response.status_code == 200, response.text
@@ -207,10 +207,10 @@ async def test_profile_and_report_count_finished_live_work(
         )
     headers = auth_header(admins["super_admin"])
 
-    profile = await async_client.get(f"/admin/workers/{worker.id}", headers=headers)
+    profile = await async_client.get(f"/api/v1/admin/workers/{worker.id}", headers=headers)
     report = await async_client.get(f"/api/v1/admin/workers/{worker.id}/report", headers=headers)
 
-    assert profile.json()["stats"]["tasks_resolved"] == 2
+    assert profile.json()["data"]["stats"]["tasks_resolved"] == 2
     body = report.json()["data"]
     assert (body["total_assigned"], body["resolved"], body["name"]) == (2, 2, "Assigned worker")
     assert sum(day["resolved"] for day in body["daily_resolved"]) == 2
@@ -229,10 +229,10 @@ async def test_the_map_never_shows_a_phone_for_an_unnamed_worker(
     )
 
     response = await async_client.get(
-        "/admin/workers/locations", headers=auth_header(admins["ward_admin"])
+        "/api/v1/admin/workers/locations", headers=auth_header(admins["ward_admin"])
     )
 
-    assert [item["name"] for item in response.json()] == ["Assigned worker"]
+    assert [item["name"] for item in response.json()["data"]] == ["Assigned worker"]
     assert worker.phone not in response.text
 
 

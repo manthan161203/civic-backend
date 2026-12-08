@@ -36,7 +36,7 @@ their shift for today. Workers outside their shift window are deprioritized
 
 import uuid
 from datetime import datetime
-from typing import Optional, List
+from typing import TYPE_CHECKING, List, Optional
 
 from sqlalchemy.orm import Session
 from sqlalchemy import func, select
@@ -44,6 +44,9 @@ from sqlalchemy import func, select
 from app.core.time import now_local
 from app.core.logger import get_logger
 from app.utils.geo_math import haversine_km
+
+if TYPE_CHECKING:
+    from app.models.user_model import User
 
 logger = get_logger("geo")
 
@@ -84,7 +87,7 @@ def find_nearest_worker(
     exclude_worker_id: Optional[uuid.UUID] = None,  # kept for backwards compat
     department: Optional[str] = None,
     district_id: Optional[uuid.UUID] = None,
-) -> Optional[object]:
+) -> Optional["User"]:
     """Find the best available worker using a composite distance + workload score.
 
     Args:

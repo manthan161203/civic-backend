@@ -70,9 +70,11 @@ async def test_citizen_list_is_scoped_and_counts_live_reports(
     await make_async_issue(async_session, mine)
     await make_async_issue(async_session, mine, is_deleted=True)
 
-    response = await async_client.get("/admin/citizens", headers=auth_header(admins["ward_admin"]))
+    response = await async_client.get(
+        "/api/v1/admin/citizens", headers=auth_header(admins["ward_admin"])
+    )
 
-    items = response.json()["items"]
+    items = response.json()["data"]["items"]
     assert [(item["name"], item["total_issues_reported"]) for item in items] == [("Mine", 1)]
 
 
@@ -106,10 +108,10 @@ async def test_deactivating_a_citizen_ends_their_sessions(
     await async_session.flush()
 
     response = await async_client.post(
-        f"/admin/citizens/{citizen.id}/deactivate", headers=auth_header(admins["ward_admin"])
+        f"/api/v1/admin/citizens/{citizen.id}/deactivate", headers=auth_header(admins["ward_admin"])
     )
 
-    assert response.json() == {"id": str(citizen.id), "is_active": False}
+    assert response.json()["data"] == {"id": str(citizen.id), "is_active": False}
     row = await _row(async_session, citizen.id)
     assert row.fcm_token is None and row.tokens_valid_from is not None
 
@@ -121,7 +123,7 @@ async def test_a_district_admin_cannot_create_a_taluka_admin_elsewhere(
     async_client, async_session, place, admins
 ):
     response = await async_client.post(
-        "/admin/admins",
+        "/api/v1/admin/admins",
         headers=auth_header(admins["district_admin"]),
         json={
             "phone": "+919812300021",
@@ -172,8 +174,8 @@ async def test_an_admin_cannot_edit_their_own_record_or_move_a_subordinate_outsi
     )
     headers = auth_header(admins["taluka_admin"])
 
-    own = await async_client.put(
-        f"/admin/admins/{admins['taluka_admin'].id}",
+    own = await async_client.patch(
+        f"/api/v1/admin/admins/{admins['taluka_admin'].id}",
         headers=headers,
         json={"taluka_id": str(place["other_taluka"].id)},
     )
@@ -219,7 +221,7 @@ async def test_a_ward_admin_cannot_delete_a_user_with_no_place(async_client, asy
     unplaced = await make_async_user(async_session, UserRole.WORKER)
 
     response = await async_client.delete(
-        f"/admin/users/{unplaced.id}", headers=auth_header(admins["ward_admin"])
+        f"/api/v1/admin/users/{unplaced.id}", headers=auth_header(admins["ward_admin"])
     )
 
     assert response.status_code == 403
@@ -244,8 +246,8 @@ async def test_changing_a_workers_role_reopens_their_tasks(async_client, async_s
     )
 
     response = await async_client.patch(
-        f"/admin/users/{worker.id}/role",
-        params={"role": "citizen"},
+        f"/api/v1/admin/users/{worker.id}/role",
+        json={"role": "citizen"},
         headers=auth_header(admins["super_admin"]),
     )
 

@@ -345,9 +345,10 @@ setup; the AI features; then P5 and P6.
         an admin's live grants beside their own area, a taluka grant covering its wards and a
         district grant its talukas; grants on `/api/v1/admin/overrides` name a real place and
         last 1 minute to 30 days or until revoked; grants and revocations are audited
-  - [ ] decide whether PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's
-        rule (it accepts an offline worker, a worker who turned the issue down, and a finished
-        issue)
+  - [x] PATCH `/issues/{id}` with `assigned_worker_id` takes the assign route's rule: it accepted
+        an offline worker, a worker who turned the issue down, and a finished issue
+        (`manual_assignment_service.ensure_assignable`, decided 2026-12-08). The worker stats also
+        say whether the worker is online and taking tasks, for the app's profile switch
 - [x] admin 3, in two PRs:
   - [x] messages and announcements on `/api/v1/admin` (`admin_message_service`,
         `admin_announcement_service`): an announcement's place must match its scope and lie in
@@ -467,18 +468,24 @@ setup; the AI features; then P5 and P6.
 
 ## P6. Cutover and cleanup
 
-- [ ] Remove the legacy unversioned routes and adapters, once the mobile release on `/api/v1` is out.
-- [ ] Remove the sync engine and `psycopg2`.
-- [x] Raise the coverage floor: 45% → 75% (measured 78.7% on 2026-12-07). Removing the legacy
-      routes in this phase will move the figure again; raise it then.
-- [ ] Rename every file the P4 PRs did not reach to the CLAUDE.md section 7 names.
+- [x] Remove the legacy unversioned routes and adapters (2026-12-09, `chore/final-cleanup`; both
+      apps call only `/api/v1`): `app/routes/`, the legacy-only schemas and the sync guards in
+      `app/core/deps.py`; their tests deleted, or moved to the `/api/v1` paths when they tested
+      behaviour.
+- [x] Remove the sync engine and `psycopg2`: one asyncpg engine (`app/core/database.py`, which
+      also holds `Base`). Code written for a sync `Session` (outbox, notifications, rewards, the
+      jobs, the seed scripts) runs through `AsyncSession.run_sync`; Alembic runs on asyncpg; sync
+      tests that take `db` run inside `async_session.run_sync`. The mypy legacy list is empty.
+- [x] Raise the coverage floor: 45% → 75% (measured 78.7% on 2026-12-07), then 77% after the legacy
+      routes went (measured 79.0%).
+- [x] Rename every file the P4 PRs did not reach to the CLAUDE.md section 7 names.
   - [x] `app/services/geofence_utils.py` split into `app/constants/geo.py` (the radius limit) and
         `is_circle_overlapping` in `app/utils/geo_math.py`; `app/services/pool_monitor.py` is
         `pool_health_service.py`.
-  - [ ] Left for after the legacy routes go, because they shrink or disappear with them:
-        `app/services/utils.py` (sync helpers), `app/schemas/admin.py` and `worker.py` (only the
-        legacy routes use them), `app/core/constants.py` (into `app/constants/<topic>.py`), and
-        `app/services/storage.py` (into `app/integrations/storage/`).
+  - [x] `app/services/utils.py` removed (photo validation is `app/utils/photo_validation.py`);
+        `app/schemas/admin.py` and `worker.py` removed; `app/core/constants.py` split into
+        `app/constants/` (uploads, issues, auth; its ~50 unused constants dropped);
+        `app/services/storage.py` is `app/integrations/storage/storage_client.py`.
 - [x] Rewrite the stale docs:
   - ~~README: endpoint counts and the `DEV_MODE` section~~ done early (`docs/readme`); every
     branch now keeps the README current (CLAUDE.md rule 10)
@@ -488,4 +495,4 @@ setup; the AI features; then P5 and P6.
   - `docs/POSTMAN-SETUP.md`: import the live `/openapi.json` instead of a collection that did not
     exist; sign in, the envelope, idempotency keys
   - `docs/SECURITY.md`: the backend's security model (it described the frontends' env files)
-- [ ] Replace the "current architecture" section of `CLAUDE.md` with the target architecture.
+- [x] Replace the "current architecture" section of `CLAUDE.md` with the target architecture.

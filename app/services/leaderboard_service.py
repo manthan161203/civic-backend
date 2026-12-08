@@ -74,17 +74,6 @@ async def list_leaderboard(
     return [_to_entry(row, offset + position) for position, row in enumerate(rows, 1)], total
 
 
-async def find_own_entry(
-    session: AsyncSession, user: User, *, days: Optional[int] = None
-) -> Optional[LeaderboardEntryResponse]:
-    """The user's own row with their true rank; None without points in the window."""
-    found = await RewardRepository(session).find_ranked(user, since=_window_start(days))
-    if found is None:
-        return None
-    ranked, rank = found
-    return _to_entry(ranked, rank)
-
-
 async def list_admin_worker_leaderboard(
     session: AsyncSession,
     admin: User,

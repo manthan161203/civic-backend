@@ -26,7 +26,7 @@ import cloudinary.uploader
 import httpx
 
 from app.core.config import settings
-from app.core.constants import MAX_PHOTO_SIZE_BYTES
+from app.constants.uploads import MAX_PHOTO_SIZE_BYTES
 from app.core.exceptions import ExternalServiceError, ValidationError
 from app.core.logger import get_logger
 

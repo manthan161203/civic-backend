@@ -43,7 +43,8 @@ async def test_only_the_state_admin_approves_a_type(async_client, async_session,
     custom_type = await _custom_type(async_session)
 
     by_ward_admin = await async_client.post(
-        f"/admin/custom-issue-types/{custom_type.id}/approve", headers=auth_header(ward_admin)
+        f"/api/v1/admin/custom-issue-types/{custom_type.id}/approve",
+        headers=auth_header(ward_admin),
     )
     by_state_admin = await async_client.post(
         f"/api/v1/admin/custom-issue-types/{custom_type.id}/approve",
@@ -61,10 +62,8 @@ async def test_citizens_see_only_approved_types(async_client, async_session):
     await _custom_type(async_session, "Loud party")
 
     versioned = await async_client.get("/api/v1/custom-issue-types", headers=auth_header(citizen))
-    legacy = await async_client.get("/issues/custom-types", headers=auth_header(citizen))
 
     assert [item["id"] for item in versioned.json()["data"]] == [str(approved.id)]
-    assert [item["id"] for item in legacy.json()] == [str(approved.id)]
 
 
 async def test_two_first_uses_of_a_new_label_count_twice(committing_session_factory):

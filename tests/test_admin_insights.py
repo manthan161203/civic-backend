@@ -202,12 +202,14 @@ async def test_a_failing_provider_does_not_fail_the_request(
     await _issue(async_session, people, ai_confidence=0.2)
 
     response = await async_client.get(
-        "/admin/insights", params={"narrative": "true"}, headers=auth_header(people["super_admin"])
+        "/api/v1/admin/insights",
+        params={"narrative": "true"},
+        headers=auth_header(people["super_admin"]),
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["narrative"] is None
-    assert response.json()["ai_quality"]["low_confidence"] == 1
+    assert response.json()["data"]["narrative"] is None
+    assert response.json()["data"]["ai_quality"]["low_confidence"] == 1
 
 
 async def test_the_narrative_is_returned_and_dated(async_client, async_session, people, summary):
@@ -252,7 +254,9 @@ async def test_only_aggregates_are_sent_to_the_model(async_client, async_session
 
 
 async def test_a_citizen_cannot_read_insights(async_client, people):
-    response = await async_client.get("/admin/insights", headers=auth_header(people["citizen"]))
+    response = await async_client.get(
+        "/api/v1/admin/insights", headers=auth_header(people["citizen"])
+    )
 
     assert response.status_code == 403
 
@@ -270,32 +274,30 @@ async def test_dashboard_skips_deleted_issues_counts_closed_and_scopes_workers(
     await make_async_user(async_session, UserRole.WORKER, ward_id=ward.id, is_online=True)
     await make_async_user(async_session, UserRole.WORKER, ward_id=other_ward.id, is_online=True)
 
-    response = await async_client.get("/admin/dashboard", headers=auth_header(people["ward_admin"]))
+    response = await async_client.get(
+        "/api/v1/admin/dashboard", headers=auth_header(people["ward_admin"])
+    )
 
-    dashboard = response.json()
+    dashboard = response.json()["data"]
     assert (dashboard["total_issues"], dashboard["total_open"]) == (2, 1)
     assert dashboard["total_resolved_today"] == 1
     assert dashboard["total_workers_online"] == 1
 
 
-async def test_analytics_groups_by_local_day_and_keeps_the_old_shape(
-    async_client, async_session, people
-):
+async def test_analytics_groups_by_local_day(async_client, async_session, people):
     for _ in range(2):
         await _issue(async_session, people, issue_type="pothole", ward="Ward A")
     await _issue(async_session, people, issue_type="drain", ward="Ward B", priority="high")
 
-    legacy = await async_client.get("/admin/analytics", headers=auth_header(people["super_admin"]))
     current = await async_client.get(
         "/api/v1/admin/analytics", headers=auth_header(people["super_admin"])
     )
 
-    body = legacy.json()
+    body = current.json()["data"]
     assert body["total_in_period"] == 3
     assert body["by_type"] == {"pothole": 2, "drain": 1}
-    assert body["top_wards"][0] == {"ward": "Ward A", "count": 2}
+    assert body["top_wards"][0] == {"key": "Ward A", "count": 2}
     assert sum(body["daily_counts"].values()) == 3
-    assert current.json()["data"]["top_wards"][0] == {"key": "Ward A", "count": 2}
 
 
 # ── Ward digest ───────────────────────────────────────────────────────────────

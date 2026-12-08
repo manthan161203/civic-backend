@@ -35,7 +35,9 @@ pytestmark = pytest.mark.asyncio
 
 
 async def _patch(async_client, user, issue_id, body):
-    return await async_client.patch(f"/issues/{issue_id}", json=body, headers=auth_header(user))
+    return await async_client.patch(
+        f"/api/v1/issues/{issue_id}", json=body, headers=auth_header(user)
+    )
 
 
 async def _stored(async_session, issue) -> Issue:
@@ -67,7 +69,7 @@ async def test_admin_sets_priority(async_client, async_session, people, async_hi
 
     response = await _patch(async_client, people["super_admin"], issue.id, {"priority": "urgent"})
     assert response.status_code == 200, response.text
-    assert response.json()["priority"] == "urgent"
+    assert response.json()["data"]["priority"] == "urgent"
 
     await _stored(async_session, issue)
     assert issue.priority == "urgent", "the response must not report a write that did not happen"

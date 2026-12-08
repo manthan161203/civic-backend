@@ -52,7 +52,7 @@ async def test_refresh_token_is_rejected_as_access_token(async_client, async_ses
     await async_session.flush()
 
     response = await async_client.get(
-        "/auth/me", headers={"Authorization": f"Bearer {tokens.refresh_token}"}
+        "/api/v1/me", headers={"Authorization": f"Bearer {tokens.refresh_token}"}
     )
 
     assert response.status_code == 401
@@ -62,15 +62,15 @@ async def test_refresh_token_is_rejected_as_access_token(async_client, async_ses
 async def test_access_token_still_works(async_client, async_session):
     citizen = await make_async_user(async_session)
 
-    response = await async_client.get("/auth/me", headers=auth_header(citizen))
+    response = await async_client.get("/api/v1/me", headers=auth_header(citizen))
 
     assert response.status_code == 200
-    assert response.json()["id"] == str(citizen.id)
+    assert response.json()["data"]["id"] == str(citizen.id)
 
 
 @pytest.mark.asyncio
 async def test_garbage_token_is_rejected(async_client):
-    response = await async_client.get("/auth/me", headers={"Authorization": "Bearer not.a.jwt"})
+    response = await async_client.get("/api/v1/me", headers={"Authorization": "Bearer not.a.jwt"})
 
     assert response.status_code == 401
 
@@ -79,12 +79,12 @@ async def test_garbage_token_is_rejected(async_client):
 async def test_tokens_valid_from_retires_existing_access_tokens(async_client, async_session):
     citizen = await make_async_user(async_session)
     header = auth_header(citizen)
-    assert (await async_client.get("/auth/me", headers=header)).status_code == 200
+    assert (await async_client.get("/api/v1/me", headers=header)).status_code == 200
 
     citizen.tokens_valid_from = now_utc() + timedelta(seconds=1)
     await async_session.flush()
 
-    assert (await async_client.get("/auth/me", headers=header)).status_code == 401
+    assert (await async_client.get("/api/v1/me", headers=header)).status_code == 401
 
 
 @pytest.mark.asyncio
@@ -96,7 +96,7 @@ async def test_password_change_revokes_all_sessions(async_client, async_session)
     assert await count_live_refresh_tokens(async_session, user.id) == 1
 
     response = await async_client.post(
-        "/auth/change-password",
+        "/api/v1/auth/change-password",
         headers=auth_header(user),
         json={
             "current_password": OLD_PASSWORD,
@@ -106,7 +106,6 @@ async def test_password_change_revokes_all_sessions(async_client, async_session)
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["sessions_revoked"] is True
     assert user.tokens_valid_from is not None
     assert await count_live_refresh_tokens(async_session, user.id) == 0
 
@@ -124,7 +123,7 @@ async def test_deactivated_worker_cannot_self_reactivate(async_client, async_ses
     )
 
     response = await async_client.post(
-        "/auth/login", json={"identifier": worker.phone, "password": TEMP_PASSWORD}
+        "/api/v1/auth/login", json={"identifier": worker.phone, "password": TEMP_PASSWORD}
     )
 
     assert response.status_code == 403
@@ -143,9 +142,9 @@ async def test_pending_worker_with_live_invitation_can_activate(async_client, as
     )
 
     response = await async_client.post(
-        "/auth/login", json={"identifier": worker.phone, "password": TEMP_PASSWORD}
+        "/api/v1/auth/login", json={"identifier": worker.phone, "password": TEMP_PASSWORD}
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["must_change_password"] is True
+    assert response.json()["data"]["must_change_password"] is True
     assert worker.is_active is True

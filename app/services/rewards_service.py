@@ -21,15 +21,15 @@ Summaries and leaderboards are read in ``app/services/leaderboard_service.py``.
 
 import uuid
 from datetime import timedelta
-from typing import Optional
+from typing import Optional, cast
 
 from sqlalchemy import func, text as sa_text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.core.time import now_utc
 from app.core.logger import get_logger
-from app.services.utils import get_users_by_role
 
 logger = get_logger("rewards")
 
@@ -221,7 +221,7 @@ def award_event(
                 index_where=sa_text("reference_id IS NOT NULL"),
             )
         )
-        result = db.execute(stmt)
+        result = cast(CursorResult, db.execute(stmt))
         db.commit()
 
         if result.rowcount == 0:
@@ -340,20 +340,23 @@ def reverse_resolution(db: Session, user_id: uuid.UUID, issue_id: uuid.UUID) -> 
     )
     if paid <= 0:
         return 0
-    inserted = db.execute(
-        pg_insert(RewardTransaction.__table__)
-        .values(
-            id=uuid.uuid4(),
-            user_id=user_id,
-            points=-paid,
-            event_type=RESOLUTION_REVERSED_EVENT,
-            reference_id=_reversal_reference(issue_id, generation),
-            note=f"-{paid}: the resolution was undone",
-        )
-        .on_conflict_do_nothing(
-            index_elements=["user_id", "event_type", "reference_id"],
-            index_where=sa_text("reference_id IS NOT NULL"),
-        )
+    inserted = cast(
+        CursorResult,
+        db.execute(
+            pg_insert(RewardTransaction.__table__)
+            .values(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                points=-paid,
+                event_type=RESOLUTION_REVERSED_EVENT,
+                reference_id=_reversal_reference(issue_id, generation),
+                note=f"-{paid}: the resolution was undone",
+            )
+            .on_conflict_do_nothing(
+                index_elements=["user_id", "event_type", "reference_id"],
+                index_where=sa_text("reference_id IS NOT NULL"),
+            )
+        ),
     ).rowcount
     db.commit()
     if not inserted:
@@ -420,7 +423,7 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
             .values(id=uuid.uuid4(), user_id=user_id, badge_key=key)
             .on_conflict_do_nothing(constraint="uq_user_badge")
         )
-        inserted = db.execute(stmt).rowcount
+        inserted = cast(CursorResult, db.execute(stmt)).rowcount
         db.commit()
         earned.add(key)
         if inserted:
@@ -508,8 +511,10 @@ def check_weekly_streaks(db: Session) -> int:
     Returns:
         Number of workers awarded the streak bonus.
     """
+    from app.constants.enums import UserRole
     from app.constants.issues import FINISHED_ISSUE_STATUSES
     from app.models.issue_model import Issue
+    from app.models.user_model import User
 
     one_week_ago = now_utc() - timedelta(days=7)
     count = 0
@@ -533,7 +538,10 @@ def check_weekly_streaks(db: Session) -> int:
             rejected_ids.update(rejected_by_ids or [])
 
         iso = now_utc().isocalendar()
-        for worker in get_users_by_role("worker", db):
+        active_workers = db.query(User).filter(
+            User.role == UserRole.WORKER, User.is_active.is_(True)
+        )
+        for worker in active_workers:
             if worker.id not in worked_ids or str(worker.id) in rejected_ids:
                 continue
             # Keyed to the ISO week so re-running the job cannot pay twice.

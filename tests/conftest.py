@@ -22,15 +22,18 @@ or, against a database you already have::
     TEST_DATABASE_URL=postgresql://civic:civic@localhost:5434/civic_test pytest
 """
 
+import asyncio
+import inspect
 import itertools
 import os
 import uuid
 
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, text
+import pytest_asyncio
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 
 # Settings must be import-safe before anything pulls in app.core.config.
 os.environ.setdefault("ENVIRONMENT", "development")
@@ -61,9 +64,8 @@ TEST_DATABASE_URL = os.environ.get(
 )
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
-from app.core.database import build_sync_database_url  # noqa: E402
+from app.core.database import Base, build_async_database_url  # noqa: E402
 from app.core.security import create_access_token  # noqa: E402
-from app.database import Base, get_db  # noqa: E402
 from app.models.location_model import District, Taluka, Ward  # noqa: E402
 from app.models.user_model import User  # noqa: E402
 
@@ -76,24 +78,33 @@ def reset_rate_limits():
     limiter.reset()
 
 
+# The async fixtures (async_session, async_client) live here for every test module.
+pytest_plugins = ["tests.support.async_db"]
+
+
+async def _rebuild_schema(database_url: str) -> None:
+    schema_engine = create_async_engine(build_async_database_url(database_url), poolclass=NullPool)
+    # Import every model so Base.metadata is complete before create_all.
+    import app.models  # noqa: F401
+
+    async with schema_engine.begin() as connection:
+        await connection.run_sync(Base.metadata.drop_all)
+        # The search indexes use pg_trgm; the migration creates the extension in real databases.
+        await connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+        await connection.run_sync(Base.metadata.create_all)
+    await schema_engine.dispose()
+
+
 @pytest.fixture(scope="session")
 def engine():
-    """Session-wide engine, with the schema rebuilt from the models.
+    """The test database, with the schema rebuilt from the models once per run.
 
     ``create_all`` is a no-op on a table that already exists — it never issues
-    ``ALTER``. Because the test database lives in a persistent volume, that made
-    a stale schema invisible: adding a column to a model left the old table in
-    place, and the suite reported green while testing against a shape the code
-    no longer had. The failure that surfaces is a raw ``UndefinedColumn`` from
-    psycopg2 in whichever test happens to insert first, which points nowhere
-    near the actual cause.
+    ``ALTER`` — so a stale schema in the persistent test volume would go unnoticed.
+    Dropping first makes the schema a pure function of the models. Migrations are
+    verified separately (``alembic upgrade head`` + ``alembic check``).
 
-    Dropping first makes the schema a pure function of the models, which is the
-    property the rest of this file already assumes.
-
-    Migrations are still verified separately (``alembic upgrade head`` +
-    ``alembic check``) — nothing here exercises them, so a correct model with a
-    missing migration passes this suite and fails a deploy.
+    Yields the database URL; sessions are made by ``async_session``.
     """
     # Refuse to do this to anything that is not obviously a scratch database.
     # TEST_DATABASE_URL comes from the environment, and a drop_all against a
@@ -104,67 +115,68 @@ def engine():
             f"Refusing to rebuild the schema in database {db_name!r}: the suite "
             "drops every table, so TEST_DATABASE_URL must name a test database."
         )
-
-    eng = create_engine(build_sync_database_url(TEST_DATABASE_URL), pool_pre_ping=True)
-    # Import every model so Base.metadata is complete before create_all.
-    import app.models  # noqa: F401
-
-    Base.metadata.drop_all(bind=eng)
-    # The search indexes use pg_trgm; the migration creates the extension in real databases.
-    with eng.begin() as connection:
-        connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
-    Base.metadata.create_all(bind=eng)
-    yield eng
-    eng.dispose()
+    asyncio.run(_rebuild_schema(TEST_DATABASE_URL))
+    yield TEST_DATABASE_URL
 
 
-@pytest.fixture
-def db(engine):
-    """A session wrapped in a transaction that is rolled back after the test.
+class SyncSessionHandle:
+    """What a test asking for ``db`` holds until it runs: the rolled-back ``async_session``.
 
-    Nothing a test writes survives it, so tests can run in any order and the
-    developer database is never polluted.
-
-    Most tests reach the database through route handlers, which call
-    ``db.commit()``. That commit must not end the outer transaction, so the
-    session runs inside a SAVEPOINT and the ``after_transaction_end`` listener
-    opens a fresh one each time the previous is released. This is SQLAlchemy's
-    documented "join an external transaction" recipe; without the listener only
-    the first commit in a test would be isolated.
+    The application has one engine, asyncpg. Sync ORM code (the outbox, notifications,
+    rewards, the jobs) runs in production through ``AsyncSession.run_sync``, and so do the
+    tests written against a sync ``Session``: ``pytest_pyfunc_call`` below runs such a test
+    inside ``async_session.run_sync`` and passes it the real ``Session``. Fixtures that need
+    the sync session call ``await db.run(work)``.
     """
-    connection = engine.connect()
-    transaction = connection.begin()
-    Session = sessionmaker(
-        bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
-    )
-    session = Session()
 
-    yield session
+    def __init__(self, async_session: AsyncSession, loop: asyncio.AbstractEventLoop):
+        self.async_session = async_session
+        self.loop = loop
 
-    session.close()
-    transaction.rollback()
-    connection.close()
+    async def run(self, work, *args):
+        return await self.async_session.run_sync(work, *args)
 
 
-@pytest.fixture
-def client(db):
-    """A TestClient whose ``get_db`` dependency yields the rollback session."""
-    from app.main import app
+@pytest_asyncio.fixture(autouse=True)
+async def _release_app_engine_connections():
+    """Code under test that opens its own session (the jobs, the idempotency middleware) takes
+    a connection from the app's pooled engine, bound to this test's event loop. Dispose of the
+    pool after each test, so the next test, on a new loop, never gets that connection."""
+    yield
+    from app.core.database import async_engine
 
-    def _override_get_db():
-        yield db
+    await async_engine.dispose()
 
-    app.dependency_overrides[get_db] = _override_get_db
-    with TestClient(app) as c:
-        yield c
-    app.dependency_overrides.clear()
+
+@pytest_asyncio.fixture
+async def db(async_session):
+    """A sync ``Session`` for the test, on ``async_session``, rolled back after it."""
+    return SyncSessionHandle(async_session, asyncio.get_running_loop())
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem):
+    """Run a sync test that takes ``db`` inside ``run_sync``, with ``db`` the real Session."""
+    handle = pyfuncitem.funcargs.get("db")
+    is_async_test = pyfuncitem.get_closest_marker(
+        "asyncio"
+    ) is not None or inspect.iscoroutinefunction(pyfuncitem.obj)
+    if not isinstance(handle, SyncSessionHandle) or is_async_test:
+        return None
+    arguments = {name: pyfuncitem.funcargs[name] for name in pyfuncitem._fixtureinfo.argnames}
+
+    def call(session):
+        arguments["db"] = session
+        return pyfuncitem.obj(**arguments)
+
+    handle.loop.run_until_complete(handle.async_session.run_sync(call))
+    return True
 
 
 # ── Location hierarchy ────────────────────────────────────────────────────────
 
 
-@pytest.fixture
-def hierarchy(db):
+def build_hierarchy(db) -> dict:
     """Two wards in two different talukas of one district.
 
     Two of everything, because most of the authorization bugs this suite covers
@@ -193,6 +205,11 @@ def hierarchy(db):
         "ward": ward,
         "other_ward": other_ward,
     }
+
+
+@pytest_asyncio.fixture
+async def hierarchy(db):
+    return await db.run(build_hierarchy)
 
 
 # ── Users and tokens ──────────────────────────────────────────────────────────
@@ -229,41 +246,47 @@ def auth_header(user: User) -> dict:
     return {"Authorization": f"Bearer {create_access_token({'sub': str(user.id)})}"}
 
 
-@pytest.fixture
-def citizen(db):
-    return make_user(db, "citizen")
+@pytest_asyncio.fixture
+async def citizen(db):
+    return await db.run(make_user, "citizen")
 
 
-@pytest.fixture
-def other_citizen(db):
-    return make_user(db, "citizen")
+@pytest_asyncio.fixture
+async def other_citizen(db):
+    return await db.run(make_user, "citizen")
 
 
-@pytest.fixture
-def worker(db):
-    return make_user(db, "worker")
+@pytest_asyncio.fixture
+async def worker(db):
+    return await db.run(make_user, "worker")
 
 
-@pytest.fixture
-def other_worker(db):
-    return make_user(db, "worker")
+@pytest_asyncio.fixture
+async def other_worker(db):
+    return await db.run(make_user, "worker")
 
 
-@pytest.fixture
-def ward_admin(db, hierarchy):
-    return make_user(db, "ward_admin", ward_id=hierarchy["ward"].id)
+@pytest_asyncio.fixture
+async def ward_admin(db, hierarchy):
+    return await db.run(
+        lambda session: make_user(session, "ward_admin", ward_id=hierarchy["ward"].id)
+    )
 
 
-@pytest.fixture
-def other_ward_admin(db, hierarchy):
-    return make_user(db, "ward_admin", ward_id=hierarchy["other_ward"].id)
+@pytest_asyncio.fixture
+async def other_ward_admin(db, hierarchy):
+    return await db.run(
+        lambda session: make_user(session, "ward_admin", ward_id=hierarchy["other_ward"].id)
+    )
 
 
-@pytest.fixture
-def taluka_admin(db, hierarchy):
-    return make_user(db, "taluka_admin", taluka_id=hierarchy["taluka"].id)
+@pytest_asyncio.fixture
+async def taluka_admin(db, hierarchy):
+    return await db.run(
+        lambda session: make_user(session, "taluka_admin", taluka_id=hierarchy["taluka"].id)
+    )
 
 
-@pytest.fixture
-def super_admin(db):
-    return make_user(db, "admin")
+@pytest_asyncio.fixture
+async def super_admin(db):
+    return await db.run(make_user, "admin")

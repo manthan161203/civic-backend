@@ -198,19 +198,6 @@ async def test_bulk_returns_422_for_a_bad_action_or_missing_value(
     assert response.status_code == 422, response.text
 
 
-async def test_legacy_bulk_keeps_its_bare_shape(async_client, async_session, people):
-    issue = await _issue(async_session, people)
-
-    response = await async_client.post(
-        "/admin/issues/bulk",
-        headers=auth_header(people["ward_admin"]),
-        json={"issue_ids": [str(issue.id)], "action": "escalate"},
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json() == {"processed": 1, "skipped": 0}
-
-
 # ── Auto-assign sweep ─────────────────────────────────────────────────────────
 
 
@@ -261,13 +248,13 @@ async def test_auto_assign_sweep_assigns_escalated_issues_first(
     escalated = await _issue(async_session, people, is_escalated=True)
 
     response = await async_client.post(
-        "/admin/issues/auto-assign-open",
+        "/api/v1/admin/issues/auto-assign-open",
         headers=auth_header(people["ward_admin"]),
         params={"limit": 1},
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == {"assigned": 1, "skipped": 0, "total_open": 2}
+    assert response.json()["data"] == {"assigned": 1, "skipped": 0, "total_open": 2}
     assert tried == [escalated.id]
     assert (await _fresh(async_session, older.id)).assigned_worker_id is None
 
@@ -292,7 +279,7 @@ async def test_export_neutralises_formulas_and_keeps_to_the_area(
     assert "not yours" not in response.text
 
 
-@pytest.mark.parametrize("path", [f"{ISSUES}/export", "/admin/issues/export"])
+@pytest.mark.parametrize("path", [f"{ISSUES}/export", "/api/v1/admin/issues/export"])
 async def test_export_returns_422_for_an_unknown_status(async_client, people, path):
     response = await async_client.get(
         path, headers=auth_header(people["ward_admin"]), params={"status": "escalated"}
@@ -419,33 +406,3 @@ async def test_squad_read_returns_404_for_an_issue_outside_the_area(
     )
 
     assert response.status_code == 404
-
-
-async def test_legacy_squad_paths_keep_their_old_shapes(async_client, async_session, people):
-    issue = await _issue(async_session, people)
-    lead = await _worker(async_session, people)
-    helper = await _worker(async_session, people)
-    headers = auth_header(people["ward_admin"])
-
-    created = await async_client.post(
-        "/admin/squads",
-        headers=headers,
-        params={
-            "issue_id": str(issue.id),
-            "lead_worker_id": str(lead.id),
-            "assistant_ids": f" {helper.id} ,",
-        },
-    )
-    read = await async_client.get(f"/admin/squads/{issue.id}", headers=headers)
-    malformed = await async_client.post(
-        "/admin/squads",
-        headers=headers,
-        params={"issue_id": str(issue.id), "lead_worker_id": str(lead.id), "assistant_ids": "x"},
-    )
-
-    assert created.status_code == 201, created.text
-    assert created.json()["lead_worker_id"] == str(lead.id)
-    assert created.json()["assistant_ids"] == [str(helper.id)]
-    assert read.json()["lead_worker"]["id"] == str(lead.id)
-    assert [member["id"] for member in read.json()["assistants"]] == [str(helper.id)]
-    assert malformed.status_code == 400, malformed.text
