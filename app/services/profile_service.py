@@ -143,7 +143,9 @@ async def delete_account(session: AsyncSession, user: User) -> None:
     """Deactivate the account, end every session and delete what is personal.
 
     Issues the user reported stay, for the audit trail; their unfinished work
-    assignments go back to the open pool.
+    assignments go back to the open pool. The account row stays so those issues keep a
+    reporter, but nothing on it identifies the person any more, and the phone number,
+    email and Google account are free to open a new account.
     """
     repository = AccountRepository(session)
     await end_all_sessions(session, user.id)
@@ -152,6 +154,15 @@ async def delete_account(session: AsyncSession, user: User) -> None:
     user.is_active = False
     user.must_change_password = False
     user.invitation_sent_at = None
+    user.phone = None
+    user.email = None
+    user.email_verified_at = None
+    user.name = None
+    user.google_id = None
+    user.aadhar_hash = None
+    user.aadhar_verified = False
+    user.password_hash = None
+    user.profile_photo_url = None
     await session.commit()
     logger.info(
         "Account %s deleted: %s rows removed, %d assignments released",
