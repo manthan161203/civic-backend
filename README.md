@@ -49,6 +49,14 @@ make run-jobs                # background jobs, in a second terminal
 | `make add pkg=<name>` | Add a dependency (never `pip install`) |
 | `make loadtest-smoke` | A 20-user k6 run against a throwaway API and database ([scripts/loadtest/README.md](scripts/loadtest/README.md)) |
 
+## Deploy to production
+
+[deploy/DEPLOY.md](deploy/DEPLOY.md) runs the whole platform on one server with Docker Compose:
+the API, the jobs process, Postgres, Redis, the admin console and the mobile web app behind Caddy
+(automatic HTTPS for `api.`, `admin.` and `app.` under one domain). `deploy/production.env.example`
+lists every production setting; launch runs with sign-in codes by email, no SMS and no Aadhaar.
+Backups go off the server every night (`deploy/nightly-backup.sh`).
+
 ## How the code is organised
 
 [CLAUDE.md](CLAUDE.md) sections 4 and 5 describe the layout and the rules in detail.
@@ -162,6 +170,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| — | `build/production-deploy` | One-server production deploy in `deploy/`: compose override (API on loopback, Caddy HTTPS, admin console, off-server backup copy), production settings template, nightly backup script and the runbook |
 | #84 | `fix/issue-ward-from-pin` | A report with no ward picked is filed in the ward nearest its pin (10 km); the reporter's home ward is never copied onto it, so the ward name and link always agree |
 | #83 | `fix/relative-photo-links` | Local photo links are paths (`/uploads/...`), signed without an address, so the phone and the admin console both load them; `PUBLIC_BASE_URL` removed; removing a photo accepts the link the API gave out |
 | #82 | `chore/final-cleanup` | Legacy routes, the sync engine and `psycopg2` removed (one asyncpg engine; sync code runs through `run_sync`); PATCH assignment follows the assign rule; worker stats say online/available; mypy legacy list empty |
