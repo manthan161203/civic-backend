@@ -1,7 +1,7 @@
 """/api/v1/me and the legacy /auth profile paths: profile edits, scope safety, deletion, export."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -108,6 +108,38 @@ async def test_account_deletion_deactivates_and_retires_the_session(async_client
     assert user.is_active is False
     assert user.tokens_valid_from is not None
     assert (await async_client.get("/api/v1/me", headers=header)).status_code == 401
+
+
+async def test_account_deletion_erases_personal_fields_from_the_account(
+    async_client, async_session
+):
+    user = await make_async_user(async_session)
+    user.email = f"erase-{uuid.uuid4().hex[:8]}@example.in"
+    user.email_verified_at = datetime(2026, 12, 1, tzinfo=UTC)
+    user.name = "Erase Me"
+    user.google_id = f"google-{uuid.uuid4().hex}"
+    user.aadhar_hash = uuid.uuid4().hex
+    user.aadhar_verified = True
+    user.password_hash = "argon2-hash"  # pragma: allowlist secret
+    user.profile_photo_url = "/uploads/profiles/erase-me.jpg"
+    await async_session.flush()
+    phone = user.phone
+
+    response = await async_client.delete("/api/v1/me", headers=auth_header(user))
+
+    assert response.status_code == 200, response.text
+    await async_session.refresh(user)
+    assert user.phone is None
+    assert user.email is None
+    assert user.email_verified_at is None
+    assert user.name is None
+    assert user.google_id is None
+    assert user.aadhar_hash is None
+    assert user.aadhar_verified is False
+    assert user.password_hash is None
+    assert user.profile_photo_url is None
+    # The number is free again: a new account can be opened with it.
+    assert await UserRepository(async_session).find_by_phone(phone) is None
 
 
 async def test_account_deletion_removes_reward_rows(async_client, async_session):
