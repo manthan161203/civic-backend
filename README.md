@@ -162,6 +162,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #83 | `fix/relative-photo-links` | Local photo links are paths (`/uploads/...`), signed without an address, so the phone and the admin console both load them; `PUBLIC_BASE_URL` removed; removing a photo accepts the link the API gave out |
 | #82 | `chore/final-cleanup` | Legacy routes, the sync engine and `psycopg2` removed (one asyncpg engine; sync code runs through `run_sync`); PATCH assignment follows the assign rule; worker stats say online/available; mypy legacy list empty |
 | #81 | `refactor/rename-leftover-modules` | Geofence limit in `app/constants/geo.py`, the overlap test in `geo_math`; `pool_monitor` is `pool_health_service` |
 | #80 | `docs/rewrite-stale-docs` | docs/OVERVIEW, QUICK-REFERENCE, POSTMAN-SETUP and SECURITY rewritten from the code |

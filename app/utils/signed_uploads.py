@@ -5,6 +5,10 @@ forever. A link is now valid only with ``expires`` and ``signature`` query param
 HMAC of the path and the expiry under ``SECRET_KEY``. Stored URLs stay plain; links are
 signed as responses are written (``SignedUploadUrl``). Links to anywhere else (Cloudinary)
 are left as they are.
+
+A signed link is a path (``/uploads/...?expires=...&signature=...``) with no address in
+front: each client adds the address it reaches the API at. Rows written before 2026-12-09
+hold ``http://<address>/uploads/...``; the address is dropped from those too.
 """
 
 import hashlib
@@ -38,20 +42,32 @@ def _link_expiry(now: datetime) -> int:
 
 
 def sign_upload_url(url: Optional[str]) -> Optional[str]:
-    """``url`` with an expiry and signature when it points at a local upload; else unchanged."""
+    """A signed path when ``url`` points at a local upload; else ``url`` unchanged."""
     if not url:
         return url
-    parts = urlsplit(url)
-    if not parts.path.startswith(UPLOADS_PREFIX):
+    path = urlsplit(url).path
+    if not path.startswith(UPLOADS_PREFIX):
         return url
     expires = _link_expiry(now_utc())
     query = urlencode(
         {
             UPLOAD_EXPIRES_PARAM: expires,
-            UPLOAD_SIGNATURE_PARAM: _signature(parts.path, expires),
+            UPLOAD_SIGNATURE_PARAM: _signature(path, expires),
         }
     )
-    return urlunsplit(parts._replace(query=query))
+    return urlunsplit(("", "", path, query, ""))
+
+
+def is_same_photo(stored_url: str, given_url: str) -> bool:
+    """Whether a link a client sent back names this stored photo.
+
+    A local upload is named by its path alone, so the signed link the API handed out, with
+    or without the client's address in front, matches the stored path or legacy URL.
+    """
+    stored_path = urlsplit(stored_url).path
+    if not stored_path.startswith(UPLOADS_PREFIX):
+        return stored_url == given_url
+    return stored_path == urlsplit(given_url).path
 
 
 def is_valid_upload_link(path: str, query_string: str) -> bool:

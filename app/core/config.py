@@ -134,9 +134,6 @@ class Settings(BaseSettings):
 
         STORAGE_BACKEND:            ``"local"`` (filesystem, served at ``/uploads``)
                                     or ``"cloudinary"``.
-        PUBLIC_BASE_URL:            Absolute origin clients use to reach this API.
-                                    Used to build photo URLs; required when
-                                    ``STORAGE_BACKEND=local``.
         UPLOADS_DIR:                Override the uploads directory. Empty means
                                     ``<repo root>/uploads``.
 
@@ -220,7 +217,6 @@ class Settings(BaseSettings):
 
     # ── Storage ───────────────────────────────────────────────────────────────
     STORAGE_BACKEND: Literal["local", "cloudinary"] = "local"
-    PUBLIC_BASE_URL: str = ""
     UPLOADS_DIR: str = ""
 
     CLOUDINARY_CLOUD_NAME: str = ""
@@ -650,17 +646,7 @@ def collect_problems(s: "Settings", *, runtime: bool = True) -> List[str]:
             )
 
     # ── Storage ──────────────────────────────────────────────────────────────
-    if s.STORAGE_BACKEND == "local":
-        if not s.PUBLIC_BASE_URL:
-            problems.append(
-                "PUBLIC_BASE_URL is required when STORAGE_BACKEND=local — photo "
-                "URLs are built from it"
-            )
-        elif not _is_absolute_url(s.PUBLIC_BASE_URL, require_https=True):
-            problems.append(
-                f"PUBLIC_BASE_URL must be an absolute https URL (got {s.PUBLIC_BASE_URL!r})"
-            )
-    elif s.STORAGE_BACKEND == "cloudinary":
+    if s.STORAGE_BACKEND == "cloudinary":
         for field in ("CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
             if not getattr(s, field):
                 problems.append(f"{field} is not set but STORAGE_BACKEND=cloudinary")

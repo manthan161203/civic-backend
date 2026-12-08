@@ -29,6 +29,7 @@ from app.core.config import settings
 from app.constants.uploads import MAX_PHOTO_SIZE_BYTES
 from app.core.exceptions import ExternalServiceError, ValidationError
 from app.core.logger import get_logger
+from app.utils.signed_uploads import UPLOADS_PREFIX
 
 logger = get_logger("storage")
 
@@ -209,10 +210,11 @@ def _save_locally(file_bytes: bytes, filename: str, user_id: str, issue_id: str)
             return None
         folder.mkdir(parents=True, exist_ok=True)
         path.write_bytes(file_bytes)
-        # Absolute URL. A root-relative path only resolves for clients served
-        # from the same origin as the API, which is not true of the mobile app.
-        base = settings.PUBLIC_BASE_URL.rstrip("/")
-        url = f"{base}/uploads/{user_id}/{issue_id}/{safe_name}"
+        # A path, not a URL: each client puts the address it reaches the API at in front
+        # (getImageUrl in @civic/domain). A stored address broke every client that reached
+        # the API some other way, such as a phone on the network address while the admin
+        # console used localhost.
+        url = f"{UPLOADS_PREFIX}{user_id}/{issue_id}/{safe_name}"
         logger.info("[local] Image saved: %s", url)
         return url
     except PermissionError:
@@ -276,8 +278,8 @@ def read_stored_image(url: str) -> Optional[bytes]:
 def _delete_locally(url: str) -> bool:
     """Delete a locally stored image given its URL.
 
-    Accepts both the absolute URLs written today and the root-relative ones
-    written before ``PUBLIC_BASE_URL`` existed. ``urlparse`` is what makes that
+    Accepts both the paths written today and the absolute URLs written before
+    2026-12-09. ``urlparse`` is what makes that
     work: stripping leading slashes off ``http://host/uploads/a/b.jpg`` leaves
     the scheme in place, so the old code built ``<uploads>/http:/host/uploads/...``,
     found nothing there, and logged "file not found" while returning True — every

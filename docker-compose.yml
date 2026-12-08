@@ -296,7 +296,6 @@ services:
       RUN_BACKGROUND_JOBS: "false"
       LOG_TO_FILE: "false"
       LOG_LEVEL: WARNING
-      PUBLIC_BASE_URL: http://testserver
     # Bind-mount the source so a test run reflects the working tree.
     #
     # Without this the service runs whatever was baked into the image at the

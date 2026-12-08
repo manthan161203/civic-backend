@@ -108,8 +108,9 @@ docker run --rm -v civic_uploads_data:/uploads -v civic_backups:/backups:ro alpi
 docker compose start api jobs
 ```
 
-Photo URLs are stored with `PUBLIC_BASE_URL` in front of them, so restore into an
-environment with the same `PUBLIC_BASE_URL`, or the rows point at the old origin.
+Local photo links are stored as paths (`/uploads/...`) with no address in front, so a
+restore works behind any address. Rows written before 2026-12-09 still carry
+`http://<old address>`; the API drops that address when it answers, so they work too.
 
 ## Recovery objectives
 

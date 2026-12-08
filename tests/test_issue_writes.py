@@ -367,3 +367,27 @@ async def test_issue_rating_is_refused_until_the_issue_is_resolved(
 
     assert response.status_code == 422, response.text
     assert rewards == 0
+
+
+async def test_removing_a_photo_by_the_signed_link_the_api_gave_out_returns_200(
+    async_client, async_session, people
+):
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        before_photos=["http://127.0.0.1:8000/uploads/u/i/a.jpg", "/uploads/u/i/b.jpg"],
+    )
+    shown = await async_client.get(
+        f"/api/v1/issues/{issue.id}", headers=auth_header(people["citizen"])
+    )
+    [first_link, _] = shown.json()["data"]["before_photos"]
+
+    removed = await async_client.delete(
+        f"/api/v1/issues/{issue.id}/photos",
+        params={"url": "http://192.168.0.10:8000" + first_link},
+        headers=auth_header(people["citizen"]),
+    )
+
+    assert removed.status_code == 200
+    [remaining] = removed.json()["data"]["before_photos"]
+    assert remaining.startswith("/uploads/u/i/b.jpg?")
