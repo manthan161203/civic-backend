@@ -95,7 +95,9 @@ class IssueCreate(BaseModel):
         None, max_length=500, description="Human-readable address for display"
     )
     ward: Optional[str] = Field(
-        None, max_length=200, description="Ward name/number (falls back to reporter's ward)"
+        None,
+        max_length=200,
+        description="Ward name, kept only when no ward is picked or near the pin",
     )
     ward_id: Optional[UUID] = Field(
         None, description="Structured ward UUID (from /locations/talukas/{id}/wards)"

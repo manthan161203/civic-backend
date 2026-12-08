@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import LocationLevel, UserRole
+from app.constants.geo import NEAREST_WARD_RADIUS_KM
 from app.core.database import get_async_session
 from app.core.deps import get_current_user_async, require_role_async
 from app.core.rate_limit import limiter
@@ -149,7 +150,7 @@ async def suggest_locations(
 async def get_nearest_ward(
     latitude: float = Query(..., ge=-90, le=90),
     longitude: float = Query(..., ge=-180, le=180),
-    radius_km: float = Query(10, ge=1, le=50),
+    radius_km: float = Query(NEAREST_WARD_RADIUS_KM, ge=1, le=50),
     session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[Optional[NearestWardResponse]]:
     nearest_ward = await location_service.find_nearest_ward(session, latitude, longitude, radius_km)

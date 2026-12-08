@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueStatus, UserRole
+from app.constants.geo import NEAREST_WARD_RADIUS_KM
 from app.constants.issues import (
     DAILY_ISSUE_LIMIT_CITIZEN,
     DAILY_REPORT_LOCK_NAMESPACE,
@@ -44,6 +45,7 @@ from app.repositories.issue_repository import IssueRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.issue_schemas import IssueCreate, IssueResponse, IssueUpdate
 from app.services.issue_query_service import to_issue_responses
+from app.services.location_service import find_nearest_ward
 from app.services.manual_assignment_service import ensure_assignable
 from app.utils.photo_validation import validate_photo_file
 from app.utils.geo_math import bounding_box, haversine_km
@@ -207,6 +209,29 @@ async def _remember_custom_type(session: AsyncSession, label: str, suggested_by:
         await CustomIssueTypeRepository(session).count_use(slug, label, suggested_by)
 
 
+async def _resolve_report_ward(
+    session: AsyncSession, request: IssueCreate
+) -> tuple[Optional[uuid.UUID], Optional[str]]:
+    """The ward a new report is filed in: its id and name, which always agree.
+
+    A ward the citizen picked wins. Otherwise the report goes to the ward nearest its pin. The
+    reporter's home ward is never used: an issue is where its pin is, and a home ward's name
+    with no ward behind it hid the issue from the local admins and sent routing state-wide.
+    With no ward near the pin, the issue keeps only the name the client sent, if any.
+    """
+    if request.ward_id:
+        ward = await session.get(Ward, request.ward_id)
+        if ward is None:
+            raise ResourceNotFoundError("Ward", request.ward_id)
+        return ward.id, ward.name
+    nearest = await find_nearest_ward(
+        session, request.latitude, request.longitude, NEAREST_WARD_RADIUS_KM
+    )
+    if nearest is not None:
+        return nearest.id, nearest.name
+    return None, request.ward
+
+
 async def report_issue(
     session: AsyncSession,
     reporter: User,
@@ -223,12 +248,7 @@ async def report_issue(
     await _ensure_under_daily_limit(session, reporter)
     repository = IssueRepository(session)
 
-    ward_name = request.ward or reporter.ward
-    if request.ward_id:
-        ward = await session.get(Ward, request.ward_id)
-        if ward is None:
-            raise ResourceNotFoundError("Ward", request.ward_id)
-        ward_name = ward.name
+    ward_id, ward_name = await _resolve_report_ward(session, request)
 
     issue_type = request.issue_type.value
     custom_label = None
@@ -259,7 +279,7 @@ async def report_issue(
         longitude=request.longitude,
         address=request.address,
         ward=ward_name,
-        ward_id=request.ward_id,
+        ward_id=ward_id,
         before_photos=[],
         after_photos=[],
         is_sos=request.is_sos,
@@ -275,7 +295,7 @@ async def report_issue(
     duplicate = await repository.find_duplicate_nearby(
         issue_type, request.latitude, request.longitude, now - NEARBY_DUPLICATE_WINDOW
     ) or await repository.find_recent_in_same_ward(
-        issue_type, now - SAME_WARD_DUPLICATE_WINDOW, ward_id=request.ward_id, ward_name=ward_name
+        issue_type, now - SAME_WARD_DUPLICATE_WINDOW, ward_id=ward_id, ward_name=ward_name
     )
     if duplicate is not None:
         issue.is_duplicate = True
