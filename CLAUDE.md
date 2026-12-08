@@ -90,6 +90,7 @@ app/core/                 config, database (the one engine, Base), deps (auth + 
 app/constants/            enums.py (StrEnum), sla.py, auth.py, issues.py, uploads.py, geo.py, ai.py, ...
 app/utils/                geo_math.py (the only distance math), photo_validation.py, signed_uploads.py, ...
 alembic/                  migrations (hand-written revision ids), run on asyncpg
+deploy/                   one-server production: compose override, Caddyfile, env template, DEPLOY.md
 tests/                    pytest on real Postgres; helpers in tests/conftest.py and tests/support/
 ```
 

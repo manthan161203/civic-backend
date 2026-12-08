@@ -1,0 +1,36 @@
+# The three public names, each with an automatic Let's Encrypt certificate. The names come
+# from API_DOMAIN, ADMIN_DOMAIN and APP_DOMAIN in the server's .env (deploy/DEPLOY.md).
+#
+# Keep the DNS records "DNS only" (grey cloud) in Cloudflare: behind its proxy, every request
+# would come from a Cloudflare address and the API's per-client rate limits would count them
+# all as one client.
+{
+	email {$ACME_EMAIL}
+}
+
+# The API. It sets its own security headers and request-size limit.
+{$API_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:8000
+}
+
+# The admin console (Next.js). It sets its own security headers, the CSP included.
+{$ADMIN_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy admin:3000
+}
+
+# The mobile app's web build, for iPhone users and everyone without the Android app, plus the
+# privacy policy and account-deletion pages that Google Play links to.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+	}
+	root * /srv/app
+	try_files {path} {path}.html {path}/index.html /index.html
+	file_server
+}
