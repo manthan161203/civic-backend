@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, field_validator
 # These were defined in constants.py and referenced nowhere; every schema
 # hardcoded `min_length=8` and no schema had an upper bound at all, so a
 # multi-megabyte password string reached argon2.
-from app.core.constants import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
+from app.constants.auth import MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH
 from app.utils.signed_uploads import OptionalSignedUploadUrl
 
 
@@ -262,16 +262,6 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     user: UserResponse
     must_change_password: bool = False
-
-
-class RefreshTokenRequest(BaseModel):
-    """Request body for ``POST /auth/refresh`` and ``POST /auth/logout``.
-
-    Attributes:
-        refresh_token: The refresh token to exchange (refresh) or revoke (logout).
-    """
-
-    refresh_token: str = Field(..., description="Refresh token to exchange or revoke")
 
 
 class SessionTokenRequest(BaseModel):

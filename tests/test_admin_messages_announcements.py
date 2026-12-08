@@ -95,7 +95,7 @@ async def test_a_ward_announcement_fills_in_its_places_and_is_queued(
 
 async def test_an_announcement_outside_the_area_returns_403(async_client, people):
     response = await async_client.post(
-        "/admin/announcements",
+        "/api/v1/admin/announcements",
         headers=auth_header(people["ward_admin"]),
         json={
             "title": "Elsewhere",
@@ -168,13 +168,13 @@ async def test_the_author_edits_without_clearing_the_push_latch(
     )
 
     response = await async_client.patch(
-        f"/admin/announcements/{announcement.id}",
+        f"/api/v1/admin/announcements/{announcement.id}",
         headers=auth_header(people["super_admin"]),
         json={"title": "Water supply restored", "scope": "ward"},
     )
 
     assert response.status_code == 200, response.text
-    edited = response.json()
+    edited = response.json()["data"]
     assert (edited["title"], edited["body"]) == (
         "Water supply restored",
         "Supply will be off from 09:00 to 14:00.",
@@ -210,17 +210,19 @@ async def test_only_the_author_or_the_super_admin_edits(async_client, async_sess
     body = {"title": "Changed"}
 
     other = await async_client.patch(
-        f"/admin/announcements/{announcement.id}",
+        f"/api/v1/admin/announcements/{announcement.id}",
         headers=auth_header(people["district_admin"]),
         json=body,
     )
     super_admin = await async_client.patch(
-        f"/admin/announcements/{announcement.id}",
+        f"/api/v1/admin/announcements/{announcement.id}",
         headers=auth_header(people["super_admin"]),
         json=body,
     )
     citizen = await async_client.patch(
-        f"/admin/announcements/{announcement.id}", headers=auth_header(people["citizen"]), json=body
+        f"/api/v1/admin/announcements/{announcement.id}",
+        headers=auth_header(people["citizen"]),
+        json=body,
     )
 
     assert (other.status_code, super_admin.status_code, citizen.status_code) == (403, 200, 403)
@@ -247,7 +249,7 @@ async def test_deleting_is_for_the_author_and_an_unknown_one_is_404(
     announcement = await _announcement(async_session, people["ward_admin"])
 
     deleted = await async_client.delete(
-        f"/admin/announcements/{announcement.id}", headers=auth_header(people["ward_admin"])
+        f"/api/v1/admin/announcements/{announcement.id}", headers=auth_header(people["ward_admin"])
     )
     missing = await async_client.delete(
         f"/api/v1/admin/announcements/{announcement.id}", headers=auth_header(people["ward_admin"])
@@ -275,16 +277,21 @@ async def test_a_message_reaches_the_inbox_and_reading_it_marks_it_read(
             "is_urgent": "urgent",
         },
     )
-    unread = await async_client.get("/admin/messages/unread/count", headers=auth_header(receiver))
+    unread = await async_client.get(
+        "/api/v1/admin/messages/unread-count", headers=auth_header(receiver)
+    )
     message_id = sent.json()["data"]["id"]
-    opened = await async_client.get(f"/admin/messages/{message_id}", headers=auth_header(receiver))
-    inbox = await async_client.get("/admin/messages/inbox", headers=auth_header(receiver))
+    opened = await async_client.get(
+        f"/api/v1/admin/messages/{message_id}", headers=auth_header(receiver)
+    )
+    inbox = await async_client.get("/api/v1/admin/messages/inbox", headers=auth_header(receiver))
 
     assert sent.status_code == 201, sent.text
-    assert unread.json()["unread_count"] == 1
-    assert opened.json()["from"]["id"] == str(sender.id) and opened.json()["is_read"] is True
-    assert inbox.json()["messages"][0]["from"] == sender.name
-    assert inbox.json()["messages"][0]["is_read"] is True
+    assert unread.json()["data"]["unread_count"] == 1
+    assert opened.json()["data"]["sender"]["id"] == str(sender.id)
+    assert opened.json()["data"]["is_read"] is True
+    assert inbox.json()["data"]["items"][0]["sender"]["name"] == sender.name
+    assert inbox.json()["data"]["items"][0]["is_read"] is True
 
 
 async def test_someone_elses_message_is_not_found(async_client, async_session, people):

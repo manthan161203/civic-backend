@@ -12,7 +12,6 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.core.database import async_engine
-from app.database import engine as sync_engine
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_user
 
@@ -40,13 +39,6 @@ async def test_async_engine_connections_carry_the_timeouts():
     finally:
         # The engine is module-wide; do not leave a connection bound to this test's loop.
         await async_engine.dispose()
-
-    assert {name: int(value) for name, value in rows} == _expected_timeouts()
-
-
-def test_sync_engine_connections_carry_the_timeouts():
-    with sync_engine.connect() as connection:
-        rows = connection.execute(TIMEOUT_SETTINGS_QUERY).all()
 
     assert {name: int(value) for name, value in rows} == _expected_timeouts()
 

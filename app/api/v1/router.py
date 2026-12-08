@@ -2,7 +2,6 @@
 
 Static paths (``/issues/search``) must be registered before parameterised ones
 (``/issues/{issue_id}``) of the same prefix; keep that order when adding a domain.
-Domains move here one pull request at a time (roadmap P4).
 """
 
 from fastapi import APIRouter
@@ -59,7 +58,7 @@ api_v1_router = APIRouter(prefix=API_V1_PREFIX)
 @api_v1_router.get(
     "/meta",
     response_model=ApiResponse[dict],
-    summary="API version, for clients deciding between /api/v1 and the legacy paths",
+    summary="API version",
     tags=["Meta"],
 )
 def get_api_meta() -> ApiResponse[dict]:

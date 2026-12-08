@@ -1,6 +1,6 @@
 """Groups of issue statuses that several queries share."""
 
-from app.constants.enums import IssueStatus
+from app.constants.enums import IssuePriority, IssueSeverity, IssueStatus
 
 # Somebody still has to act on these.
 OPEN_ISSUE_STATUSES = (IssueStatus.OPEN, IssueStatus.ASSIGNED, IssueStatus.IN_PROGRESS)
@@ -30,3 +30,10 @@ AI_LOW_CONFIDENCE = 0.7
 
 # The resolution quality the AI check gives a fix that does not look done.
 AI_POOR_RESOLUTION_QUALITY = "poor"
+
+# A new report without these gets them.
+ISSUE_SEVERITY_DEFAULT = IssueSeverity.MEDIUM.value
+ISSUE_PRIORITY_DEFAULT = IssuePriority.MEDIUM.value
+
+# A citizen may report at most this many issues per calendar day (APP_TIMEZONE).
+DAILY_ISSUE_LIMIT_CITIZEN = 10

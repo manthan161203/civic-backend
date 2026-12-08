@@ -161,8 +161,7 @@ class Settings(BaseSettings):
 
     # ── Core ──────────────────────────────────────────────────────────────────
     DATABASE_URL: str
-    # Per process, and per engine: the sync and async engines each keep a pool
-    # of this size while both exist (until the async move finishes in P6).
+    # Per process: the one (asyncpg) engine keeps a pool of this size plus the overflow.
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 2
     # Without these a slow query or a forgotten open transaction held its connection and
@@ -250,9 +249,9 @@ class Settings(BaseSettings):
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-2"
     # Model calls stop for the rest of the month once this much has been spent.
     AI_MONTHLY_BUDGET_USD: float = 50.0
-    # Per signed-in user, shared by POST /api/v1/chat and the legacy POST /chat.
+    # Per signed-in user, for POST /api/v1/chat.
     AI_CHAT_TURNS_PER_USER_PER_DAY: int = 30
-    # Per signed-in user, shared by POST /api/v1/ai/transcriptions and /issues/transcribe.
+    # Per signed-in user, for POST /api/v1/ai/transcriptions.
     AI_TRANSCRIPTIONS_PER_USER_PER_DAY: int = 10
     # Per signed-in user, for POST /api/v1/ai/report-assist.
     AI_REPORT_ASSISTS_PER_USER_PER_DAY: int = 20
@@ -466,7 +465,8 @@ class Settings(BaseSettings):
         return self
 
 
-settings = Settings()
+# DATABASE_URL and SECRET_KEY come from the environment, which mypy cannot see.
+settings = Settings()  # type: ignore[call-arg]
 
 
 # ── Validation ────────────────────────────────────────────────────────────────

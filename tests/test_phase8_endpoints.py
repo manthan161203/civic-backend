@@ -41,24 +41,6 @@ def _make_issue(db, reporter, **kwargs):
 # Survey access moved to tests/test_issue_surveys.py with the surveys domain (/api/v1).
 
 
-# ── Pagination metadata ───────────────────────────────────────────────────────
-
-
-def test_pagination_metadata_is_correct_for_page_size():
-    """page/size callers had their values silently dropped by the schema."""
-    from app.schemas.issue_schemas import IssueListResponse
-
-    r = IssueListResponse(items=[], total=900, page=5, size=20)
-    assert (r.page, r.size, r.limit, r.offset, r.pages) == (5, 20, 20, 80, 45)
-
-
-def test_pagination_metadata_is_correct_for_limit_offset():
-    from app.schemas.issue_schemas import IssueListResponse
-
-    r = IssueListResponse(items=[], total=900, limit=50, offset=100)
-    assert (r.page, r.size, r.limit, r.offset, r.pages) == (3, 50, 50, 100, 18)
-
-
 # ── Photo limit ───────────────────────────────────────────────────────────────
 
 

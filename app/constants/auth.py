@@ -24,3 +24,7 @@ CSRF_COOKIE = "civic_csrf"
 CSRF_HEADER = "X-CSRF-Token"
 # The refresh cookie is sent only to the sign-in routes that read it.
 REFRESH_COOKIE_PATH = "/api/v1/auth"
+
+# Password length limits for sign-up, reset and change.
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_LENGTH = 128

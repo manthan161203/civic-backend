@@ -18,13 +18,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.constants.enums import ADMIN_ROLES, IssuePriority, IssueStatus, UserRole
-from app.constants.issues import DAILY_REPORT_LOCK_NAMESPACE, FINISHED_ISSUE_STATUSES
-from app.core.config import settings
-from app.core.constants import (
+from app.constants.issues import (
     DAILY_ISSUE_LIMIT_CITIZEN,
+    DAILY_REPORT_LOCK_NAMESPACE,
+    FINISHED_ISSUE_STATUSES,
     ISSUE_PRIORITY_DEFAULT,
     ISSUE_SEVERITY_DEFAULT,
 )
+from app.core.config import settings
 from app.core.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -43,7 +44,8 @@ from app.repositories.issue_repository import IssueRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.issue_schemas import IssueCreate, IssueResponse, IssueUpdate
 from app.services.issue_query_service import to_issue_responses
-from app.services.utils import validate_photo_file
+from app.services.manual_assignment_service import ensure_assignable
+from app.utils.photo_validation import validate_photo_file
 from app.utils.geo_math import bounding_box, haversine_km
 
 logger = get_logger(__name__)
@@ -696,7 +698,7 @@ async def add_photos(
 ) -> IssueResponse:
     """Store the photos and attach them. The first before photo is classified by AI."""
     from app.services.issue_ai_service import classify_issue
-    from app.services.storage import upload_image_or_raise
+    from app.integrations.storage.storage_client import upload_image_or_raise
 
     issue = await IssueRepository(session).find_live(issue_id)
     if issue is None:
@@ -859,13 +861,10 @@ async def update_issue(
             issue.resolution_notes = request.resolution_notes
 
     if is_admin and request.assigned_worker_id is not None:
-        # Any user id used to be accepted, a citizen's included, and then any worker in the
-        # state: a ward admin could hand an issue to a worker in another district.
-        user_repository = UserRepository(session)
-        if await user_repository.find_active_worker(request.assigned_worker_id) is None:
-            raise ValidationError("assigned_worker_id", "is not an active worker")
-        if not await user_repository.is_inside_scope_of(request.assigned_worker_id, user):
-            raise AuthorizationError("assign", "a worker outside your area")
+        # The same rule as the assign route. This path used to check only an active worker in
+        # the admin's area, so it could give work to an offline worker, one taking no tasks, one
+        # who had refused this issue, or one over the task limit, and could assign a closed issue.
+        await ensure_assignable(session, user, issue, request.assigned_worker_id)
         issue.assigned_worker_id = request.assigned_worker_id
         set_issue_status(issue, IssueStatus.ASSIGNED)
 

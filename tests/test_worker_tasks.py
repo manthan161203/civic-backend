@@ -45,7 +45,7 @@ def notify(monkeypatch):
 def photo_checks(monkeypatch):
     """Storage answers with a URL; the AI check answers with whatever the test sets."""
     monkeypatch.setattr(
-        "app.services.storage.upload_image_or_raise",
+        "app.integrations.storage.storage_client.upload_image_or_raise",
         lambda *args, **kwargs: "https://img.example/after.png",
     )
     verify = AsyncMock(return_value=GOOD_VERIFICATION)
@@ -91,17 +91,15 @@ async def _ward_admins(async_session, async_hierarchy):
 # ── Reads ─────────────────────────────────────────────────────────────────────
 
 
-async def test_worker_task_list_omits_deleted_issues_on_both_paths(async_client, async_session):
+async def test_worker_task_list_omits_deleted_issues(async_client, async_session):
     worker = await make_async_user(async_session, UserRole.WORKER)
     live = await _task(async_session, worker)
     await _task(async_session, worker, is_deleted=True)
 
     current = await async_client.get("/api/v1/workers/me/tasks", headers=auth_header(worker))
-    legacy = await async_client.get("/workers/tasks", headers=auth_header(worker))
 
     assert current.status_code == 200, current.text
     assert [task["id"] for task in current.json()["data"]] == [str(live.id)]
-    assert [task["id"] for task in legacy.json()] == [str(live.id)]
 
 
 async def test_worker_task_list_puts_the_most_severe_first(async_client, async_session):
@@ -119,7 +117,7 @@ async def test_worker_task_list_does_not_leak_the_reporter_phone(async_client, a
     reporter = await make_async_user(async_session, phone="+919812345678", name="Reporter Rita")
     await make_async_issue(async_session, reporter, assigned_worker_id=worker.id, status="assigned")
 
-    response = await async_client.get("/workers/tasks", headers=auth_header(worker))
+    response = await async_client.get("/api/v1/workers/me/tasks", headers=auth_header(worker))
 
     assert response.status_code == 200, response.text
     assert "+919812345678" not in response.text
@@ -141,7 +139,9 @@ async def test_worker_task_history_defaults_to_finished_tasks_and_pages(
     assert [task["id"] for task in page["items"]] == [str(resolved.id)]
 
 
-@pytest.mark.parametrize("path", ["/api/v1/workers/me/tasks/history", "/workers/tasks/history"])
+@pytest.mark.parametrize(
+    "path", ["/api/v1/workers/me/tasks/history", "/api/v1/workers/me/tasks/history"]
+)
 async def test_worker_task_history_returns_422_for_unknown_status(
     async_client, async_session, path
 ):
@@ -167,11 +167,27 @@ async def test_worker_stats_count_today_and_skip_deleted_issues(async_client, as
     await _task(async_session, worker, status="in_progress")
     await _task(async_session, worker, status="assigned", is_deleted=True)
 
-    response = await async_client.get("/workers/stats", headers=auth_header(worker))
+    response = await async_client.get("/api/v1/workers/me/stats", headers=auth_header(worker))
 
     assert response.status_code == 200, response.text
-    assert response.json()["tasks_pending"] == 1
-    assert response.json()["tasks_assigned_today"] == 1
+    stats = response.json()["data"]
+    assert stats["tasks_pending"] == 1
+    assert stats["tasks_assigned_today"] == 1
+
+
+async def test_worker_stats_say_whether_the_worker_is_online_and_taking_tasks(
+    async_client, async_session
+):
+    """The profile's "Accepting new tasks" switch had no field to read, so it always showed on."""
+    worker = await make_async_user(
+        async_session, UserRole.WORKER, is_online=True, is_available=False
+    )
+
+    response = await async_client.get("/api/v1/workers/me/stats", headers=auth_header(worker))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["is_online"] is True
+    assert response.json()["data"]["is_available"] is False
 
 
 # ── Accept, reject, block ─────────────────────────────────────────────────────
@@ -197,7 +213,7 @@ async def test_accepting_a_deleted_task_returns_404(async_client, async_session,
     task = await _task(async_session, worker, is_deleted=True)
 
     response = await async_client.post(
-        f"/workers/tasks/{task.id}/accept", headers=auth_header(worker)
+        f"/api/v1/workers/me/tasks/{task.id}/accept", headers=auth_header(worker)
     )
 
     assert response.status_code == 404
@@ -222,7 +238,7 @@ async def test_rejecting_a_task_reopens_it_and_remembers_the_worker(
     task = await _task(async_session, worker)
 
     response = await async_client.post(
-        f"/workers/tasks/{task.id}/reject",
+        f"/api/v1/workers/me/tasks/{task.id}/reject",
         headers=auth_header(worker),
         json={"action": "reject", "reason": "Needs a crane"},
     )
@@ -262,13 +278,13 @@ async def test_blocking_a_task_alerts_the_admins_over_the_issue(
     task = await _task(async_session, worker, ward_id=async_hierarchy["ward"].id)
 
     response = await async_client.post(
-        f"/workers/tasks/{task.id}/block",
-        params={"reason": "Road closed"},
+        f"/api/v1/workers/me/tasks/{task.id}/block",
+        json={"reason": "Road closed"},
         headers=auth_header(worker),
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["is_blocked"] is True
+    assert response.json()["data"]["is_blocked"] is True
     assert here.id in _alerted(notify, "blocked")
     assert elsewhere.id not in _alerted(notify, "blocked")
 
@@ -327,13 +343,13 @@ async def test_a_poor_resolution_alerts_the_admins_over_the_issue(
     )
 
     response = await async_client.post(
-        f"/workers/tasks/{task.id}/resolve",
+        f"/api/v1/workers/me/tasks/{task.id}/resolve",
         headers=auth_header(worker),
         files=[("after_photo", ("after.png", PNG, "image/png"))],
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["ai_resolution_quality"] == "poor"
+    assert response.json()["data"]["ai_resolution_quality"] == "poor"
     assert here.id in _alerted(notify, "poor_resolution")
     assert elsewhere.id not in _alerted(notify, "poor_resolution")
 
@@ -368,7 +384,7 @@ async def test_resolving_a_task_reassigned_during_the_upload_returns_409(
         return GOOD_VERIFICATION
 
     monkeypatch.setattr(
-        "app.services.storage.upload_image_or_raise",
+        "app.integrations.storage.storage_client.upload_image_or_raise",
         lambda *args, **kwargs: "https://img.example/after.png",
     )
     monkeypatch.setattr("app.services.issue_ai_service.verify_resolution", reassign_while_checking)

@@ -121,7 +121,9 @@ async def test_granting_and_revoking_through_the_api_is_audited(
     override_id = granted.json()["data"]["id"]
     assert str(setting["issue"].id) in await _visible_issue_ids(async_client, setting["ward_admin"])
 
-    revoked = await async_client.post(f"/admin/overrides/{override_id}/revoke", headers=headers)
+    revoked = await async_client.post(
+        f"/api/v1/admin/overrides/{override_id}/revoke", headers=headers
+    )
     again = await async_client.post(
         f"/api/v1/admin/overrides/{override_id}/revoke", headers=headers
     )

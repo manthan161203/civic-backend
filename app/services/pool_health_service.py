@@ -18,7 +18,7 @@ from typing import Dict, List
 
 from app.core.time import now_utc
 from app.core.logger import get_logger
-from app.database import get_pool_stats
+from app.core.database import get_pool_stats
 
 logger = get_logger("pool_monitor")
 

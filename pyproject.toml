@@ -26,7 +26,6 @@ dependencies = [
     # Sentry's Starlette integration imports starlette.templating at startup, which needs jinja2.
     "jinja2",
     # The Postgres driver SQLAlchemy loads from the database URL; nothing imports it by name.
-    "psycopg2-binary",
     "pydantic",
     "pydantic-settings",
     # FastAPI needs this to parse uploads and form fields; nothing imports it by name.
@@ -110,32 +109,7 @@ check_untyped_defs = false
 files = ["app"]
 exclude = ["alembic/", "tests/"]
 
-# Legacy modules that still fail type checking, mostly because their models use untyped
-# `Column(...)` instead of `Mapped[...]`. This list may only shrink: a module leaves it when its
-# domain moves to the target layout (docs/PRODUCTION-READINESS.md, P3-P4). Every module not
-# listed here, and all new code, must pass mypy.
-[[tool.mypy.overrides]]
-module = [
-    "app.core.config",
-    "app.core.deps",
-    "app.core.logger",
-    "app.models.admin_override",
-    "app.models.issue_flag_model",
-    "app.models.issue_squad",
-    "app.routes.admin",
-    "app.routes.health",
-    "app.routes.issues",
-    "app.routes.public",
-    "app.routes.sync",
-    "app.schemas.issue_schemas",
-    "app.services.admin_messaging",
-    "app.services.admin_override",
-    "app.services.email_service",
-    "app.services.geo_service",
-    "app.services.rewards_service",
-    "app.services.utils",
-]
-ignore_errors = true
+# Every module passes mypy; there is no list of exempt legacy modules any more.
 
 [tool.pytest.ini_options]
 # pytest.ini remains the source of truth — see the note there about
@@ -148,9 +122,10 @@ source = ["app"]
 branch = false
 
 [tool.coverage.report]
-# Floor set under the 78.7% measured on 2026-12-07 (it was 45 when the restructure began).
+# Floor set under the 79.0% measured on 2026-12-09, after the legacy routes went (45 when
+# the restructure began).
 # Raise it as code gains tests; never lower it.
-fail_under = 75
+fail_under = 77
 skip_covered = true
 show_missing = true
 

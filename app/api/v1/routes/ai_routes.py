@@ -22,7 +22,7 @@ from app.services import report_assist_service, transcription_service, translati
 
 router = APIRouter(prefix="/ai", tags=["AI"])
 
-# The legacy POST /issues/transcribe counts against the same daily allowance.
+# The daily allowances' keys in the shared rate-limit storage.
 TRANSCRIPTION_RATE_LIMIT_SCOPE = "ai-transcription"
 REPORT_ASSIST_RATE_LIMIT_SCOPE = "ai-report-assist"
 REPORT_TEXT_MAX_LENGTH = 2000

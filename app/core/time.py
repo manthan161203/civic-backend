@@ -3,7 +3,7 @@ Time — a single timezone-aware clock for the whole application
 ==============================================================
 
 Every ``DateTime`` column in this codebase is declared ``timezone=True``, so
-psycopg2 returns **aware** datetimes for them. ``datetime.utcnow()`` returns a
+asyncpg returns **aware** datetimes for them. ``datetime.utcnow()`` returns a
 **naive** one. Mixing the two is not a style question — Python raises:
 
     TypeError: can't subtract offset-naive and offset-aware datetimes

@@ -56,12 +56,9 @@ async def test_any_citizen_who_can_open_an_issue_reads_its_comments(async_client
     versioned = await async_client.get(
         f"/api/v1/issues/{issue.id}/comments", headers=auth_header(neighbour)
     )
-    legacy = await async_client.get(f"/issues/{issue.id}/comments", headers=auth_header(neighbour))
 
     assert versioned.status_code == 200, versioned.text
     assert _bodies(versioned.json()["data"]) == ["Still not fixed"]
-    assert legacy.status_code == 200
-    assert _bodies(legacy.json()) == ["Still not fixed"]
 
 
 async def test_citizens_see_workers_public_comments_but_not_internal_notes(
@@ -208,10 +205,14 @@ async def test_the_assigned_worker_may_comment_and_another_worker_may_not(
     )
 
     assigned = await async_client.post(
-        f"/issues/{issue.id}/comments", headers=auth_header(worker), json={"body": "on my way"}
+        f"/api/v1/issues/{issue.id}/comments",
+        headers=auth_header(worker),
+        json={"body": "on my way"},
     )
     other = await async_client.post(
-        f"/issues/{issue.id}/comments", headers=auth_header(other_worker), json={"body": "nosy"}
+        f"/api/v1/issues/{issue.id}/comments",
+        headers=auth_header(other_worker),
+        json={"body": "nosy"},
     )
 
     assert assigned.status_code == 201, assigned.text
@@ -225,11 +226,11 @@ async def test_the_comment_listing_is_bounded(async_client, async_session):
         await _comment(async_session, issue, reporter, f"comment {number}")
 
     response = await async_client.get(
-        f"/issues/{issue.id}/comments", headers=auth_header(reporter), params={"limit": 10}
+        f"/api/v1/issues/{issue.id}/comments", headers=auth_header(reporter), params={"limit": 10}
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 10
+    assert len(response.json()["data"]) == 10
 
 
 async def test_a_workers_public_comment_saves_a_notification_for_the_reporter(

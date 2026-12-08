@@ -49,11 +49,13 @@ def test_oversized_body_still_gets_the_request_id_header():
 
 
 def test_shutdown_closes_the_async_database_pool(monkeypatch):
-    """Only the sync pool was disposed, so async connections stayed open on every restart."""
+    """Shutdown disposes the database pool, so connections do not outlive a restart."""
     import app.main as main_module
 
     engine = Mock(dispose=AsyncMock())
     monkeypatch.setattr(main_module, "async_engine", engine)
+    # The startup check would leave a pooled connection on TestClient's own event loop.
+    monkeypatch.setattr(main_module, "check_database_connection", AsyncMock(return_value=True))
 
     with TestClient(create_app()):
         pass

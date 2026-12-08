@@ -15,14 +15,14 @@ from typing import Any, Optional
 from app.constants.ai import AiFeature
 from app.constants.enums import Language
 from app.core.config import settings
-from app.core.constants import MAX_PHOTO_SIZE_BYTES
+from app.constants.uploads import MAX_PHOTO_SIZE_BYTES
 from app.core.exceptions import ServiceUnavailableError, ValidationError
 from app.core.logger import get_logger
 from app.integrations.ai.gemini_client import generate_structured
 from app.integrations.ai.prompts import build_report_assist_prompt
 from app.schemas.ai_schemas import ReportAssistResponse, ReportSuggestion
 from app.services.issue_ai_service import image_part
-from app.services.storage import detect_image_type
+from app.integrations.storage.storage_client import detect_image_type
 from app.services.transcription_service import transcribe_audio
 from app.utils.pii_redaction import redact_personal_numbers
 

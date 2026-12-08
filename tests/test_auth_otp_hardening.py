@@ -82,7 +82,7 @@ async def test_reset_password_returns_400_for_a_sign_in_code(async_client, async
     sign_in_code = await issue_otp(async_session, PHONE, OtpPurpose.LOGIN)
 
     response = await async_client.post(
-        "/auth/reset-password",
+        "/api/v1/auth/reset-password",
         json={
             "phone": user.phone,
             "code": sign_in_code,
@@ -97,10 +97,12 @@ async def test_reset_password_returns_400_for_a_sign_in_code(async_client, async
 async def test_verify_otp_signs_in_with_a_sign_in_code(async_client, async_session):
     code = await issue_otp(async_session, PHONE, OtpPurpose.LOGIN)
 
-    response = await async_client.post("/auth/verify-otp", json={"phone": PHONE, "code": code})
+    response = await async_client.post(
+        "/api/v1/auth/verify-otp", json={"phone": PHONE, "code": code}
+    )
 
     assert response.status_code == 200
-    assert response.json()["access_token"]
+    assert response.json()["data"]["access_token"]
 
 
 async def test_phone_change_ends_existing_access_tokens(async_client, async_session):
@@ -110,11 +112,11 @@ async def test_phone_change_ends_existing_access_tokens(async_client, async_sess
     code = await issue_otp(async_session, new_phone, OtpPurpose.PHONE_CHANGE)
 
     changed = await async_client.post(
-        "/auth/phone/change/verify",
+        "/api/v1/me/phone/verify",
         json={"new_phone": new_phone, "code": code},
         headers=old_headers,
     )
-    after = await async_client.get("/auth/me", headers=old_headers)
+    after = await async_client.get("/api/v1/me", headers=old_headers)
 
     assert changed.status_code == 200
     assert after.status_code == 401

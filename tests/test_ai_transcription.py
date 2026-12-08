@@ -96,11 +96,8 @@ async def test_transcription_rejects_a_language_outside_en_hi_gu(
         files=_audio_upload(),
         data={"language": "mr"},
     )
-    legacy = await async_client.post(
-        "/issues/transcribe?language=mr", headers=auth_header(citizen), files=_audio_upload()
-    )
 
-    assert (versioned.status_code, legacy.status_code) == (422, 422)
+    assert versioned.status_code == 422
     fake_gemini.assert_not_awaited()
 
 
@@ -127,9 +124,7 @@ async def test_transcription_rejects_what_is_not_usable_audio(
     fake_gemini.assert_not_awaited()
 
 
-async def test_transcription_without_a_key_is_unavailable_on_both_paths(
-    async_client, async_session, monkeypatch
-):
+async def test_transcription_without_a_key_is_unavailable(async_client, async_session, monkeypatch):
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     gemini_client.reset_client()
     citizen = await make_async_user(async_session)
@@ -137,31 +132,12 @@ async def test_transcription_without_a_key_is_unavailable_on_both_paths(
     versioned = await async_client.post(
         "/api/v1/ai/transcriptions", headers=auth_header(citizen), files=_audio_upload()
     )
-    legacy = await async_client.post(
-        "/issues/transcribe", headers=auth_header(citizen), files=_audio_upload()
-    )
 
-    assert (versioned.status_code, legacy.status_code) == (503, 503)
+    assert versioned.status_code == 503
     assert versioned.json()["message"] == transcription_service.UNAVAILABLE_MESSAGE
 
 
-async def test_legacy_transcribe_keeps_its_reply_shape(async_client, async_session, fake_gemini):
-    citizen = await make_async_user(async_session)
-    fake_gemini.side_effect = [text_answer("pothole near the school")]
-
-    response = await async_client.post(
-        "/issues/transcribe?language=en", headers=auth_header(citizen), files=_audio_upload()
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {
-        "text": "pothole near the school",
-        "language": "en",
-        "model": settings.GEMINI_TRANSCRIBE_MODEL,
-    }
-
-
-async def test_transcriptions_are_limited_per_user_per_day_across_both_paths(
+async def test_transcriptions_are_limited_per_user_per_day(
     async_client, async_session, fake_gemini, monkeypatch
 ):
     monkeypatch.setattr(settings, "AI_TRANSCRIPTIONS_PER_USER_PER_DAY", 1)
@@ -172,7 +148,7 @@ async def test_transcriptions_are_limited_per_user_per_day_across_both_paths(
         "/api/v1/ai/transcriptions", headers=auth_header(citizen), files=_audio_upload()
     )
     second = await async_client.post(
-        "/issues/transcribe", headers=auth_header(citizen), files=_audio_upload()
+        "/api/v1/ai/transcriptions", headers=auth_header(citizen), files=_audio_upload()
     )
 
     assert (first.status_code, second.status_code) == (200, 429)

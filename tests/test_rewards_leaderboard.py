@@ -41,12 +41,12 @@ async def _award(async_session, user, points, *, days_ago=0, event_type="report_
     await async_session.flush()
 
 
-async def _board(async_client, caller, role="citizens", **params):
+async def _board(async_client, caller, role="citizen", **params):
     response = await async_client.get(
-        f"/leaderboard/{role}", params=params, headers=auth_header(caller)
+        "/api/v1/rewards/leaderboard", params={"role": role, **params}, headers=auth_header(caller)
     )
     assert response.status_code == 200, response.text
-    return response.json()
+    return response.json()["data"]["items"]
 
 
 def _entry(board, user):
@@ -72,8 +72,8 @@ async def test_leaderboard_window_excludes_older_points_and_drops_the_idle(
     await _award(async_session, recent, 40, days_ago=1)
     await _award(async_session, veteran, 900, days_ago=300)
 
-    all_time = await _board(async_client, caller, limit=50)
-    weekly = await _board(async_client, caller, limit=50, days=7)
+    all_time = await _board(async_client, caller, size=50)
+    weekly = await _board(async_client, caller, size=50, days=7)
 
     assert _entry(all_time, veteran)["rank"] < _entry(all_time, recent)["rank"]
     assert _entry(weekly, veteran) is None
@@ -88,7 +88,7 @@ async def test_leaderboard_level_and_badges_stay_lifetime_in_a_window(async_clie
     async_session.add(UserBadge(user_id=veteran.id, badge_key="first_report"))
     await async_session.flush()
 
-    weekly = _entry(await _board(async_client, caller, limit=50, days=7), veteran)
+    weekly = _entry(await _board(async_client, caller, size=50, days=7), veteran)
 
     assert weekly["total_points"] == 5
     assert weekly["badge_count"] == 1
@@ -101,7 +101,7 @@ async def test_leaderboard_ranks_continue_across_pages(async_client, async_sessi
     for points in (30, 20, 10):
         await _award(async_session, await make_async_user(async_session), points)
 
-    second_page = await _board(async_client, caller, limit=1, offset=1)
+    second_page = await _board(async_client, caller, page=2, size=1)
     current = await async_client.get(
         "/api/v1/rewards/leaderboard",
         params={"role": "citizen", "page": 3, "size": 1},
@@ -112,18 +112,6 @@ async def test_leaderboard_ranks_continue_across_pages(async_client, async_sessi
     page = current.json()["data"]
     assert [entry["rank"] for entry in page["items"]] == [3]
     assert page["total"] == 3
-
-
-async def test_legacy_leaderboard_honours_the_page_and_size_the_app_sends(
-    async_client, async_session
-):
-    caller = await make_async_user(async_session)
-    for _ in range(12):
-        await _award(async_session, await make_async_user(async_session), 5)
-
-    board = await _board(async_client, caller, page=1, size=50)
-
-    assert len(board) == 12
 
 
 async def test_worker_task_counts_follow_the_window_and_skip_deleted_issues(
@@ -143,8 +131,8 @@ async def test_worker_task_counts_follow_the_window_and_skip_deleted_issues(
             is_deleted=is_deleted,
         )
 
-    all_time = _entry(await _board(async_client, caller, role="workers", limit=50), worker)
-    weekly = _entry(await _board(async_client, caller, role="workers", limit=50, days=7), worker)
+    all_time = _entry(await _board(async_client, caller, role="worker", size=50), worker)
+    weekly = _entry(await _board(async_client, caller, role="worker", size=50, days=7), worker)
 
     assert all_time["tasks_completed"] == 2
     assert weekly["tasks_completed"] == 1
@@ -156,7 +144,9 @@ async def test_leaderboard_returns_422_for_a_window_out_of_range(async_client, a
     caller = await make_async_user(async_session)
 
     response = await async_client.get(
-        "/leaderboard/citizens", params={"days": days}, headers=auth_header(caller)
+        "/api/v1/rewards/leaderboard",
+        params={"role": "citizen", "days": days},
+        headers=auth_header(caller),
     )
 
     assert response.status_code == 422
@@ -171,34 +161,15 @@ async def test_worker_board_ranks_by_ledger_points_and_hides_phones(async_client
     await _award(async_session, unnamed, 90, event_type="resolve_issue")
     await _award(async_session, caller, 30, event_type="resolve_issue")
 
-    response = await async_client.get("/workers/leaderboard", headers=auth_header(caller))
+    response = await async_client.get(
+        "/api/v1/rewards/leaderboard", params={"role": "worker"}, headers=auth_header(caller)
+    )
 
     assert response.status_code == 200, response.text
-    board = response.json()
+    board = response.json()["data"]["items"]
     assert [row["total_points"] for row in board] == [90, 30]
     assert board[0]["name"] == "Unknown"
     assert unnamed.phone not in response.text
-    assert board[1]["is_me"] is True
-
-
-async def test_worker_board_shows_the_caller_below_the_top_rows(
-    async_client, async_session, monkeypatch
-):
-    from app.routes import workers
-
-    monkeypatch.setattr(workers, "WORKER_BOARD_ROWS", 1)
-    leader = await make_async_user(async_session, UserRole.WORKER)
-    caller = await make_async_user(async_session, UserRole.WORKER)
-    await _award(async_session, leader, 90, event_type="resolve_issue")
-    await _award(async_session, caller, 30, event_type="resolve_issue")
-
-    board = (
-        await async_client.get(
-            "/workers/leaderboard", params={"period": "weekly"}, headers=auth_header(caller)
-        )
-    ).json()
-
-    assert [(row["rank"], row["is_me"]) for row in board] == [(1, False), (2, True)]
 
 
 async def test_admin_board_is_scoped_and_scores_ledger_points(
@@ -213,16 +184,14 @@ async def test_admin_board_is_scoped_and_scores_ledger_points(
     await _award(async_session, here, 45, event_type="resolve_issue")
     await _award(async_session, away, 99, event_type="resolve_issue")
 
-    legacy = await async_client.get("/admin/workers/leaderboard", headers=auth_header(admin))
-    current = await async_client.get(
+    response = await async_client.get(
         "/api/v1/admin/workers/leaderboard", headers=auth_header(admin)
     )
 
-    assert legacy.status_code == 200, legacy.text
-    [row] = legacy.json()
-    assert (row["worker_id"], row["score"], row["name"]) == (str(here.id), 45, "Unknown")
+    assert response.status_code == 200, response.text
+    [row] = response.json()["data"]["items"]
+    assert (row["user_id"], row["total_points"], row["name"]) == (str(here.id), 45, "Unknown")
     assert row["phone"] == here.phone
-    assert [item["user_id"] for item in current.json()["data"]["items"]] == [str(here.id)]
 
 
 async def test_reward_summary_has_lifetime_points_rank_and_history(async_client, async_session):

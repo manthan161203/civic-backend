@@ -16,6 +16,7 @@ from tests.conftest import auth_header, make_user
 # ── 7.1 — app/routes/optimization.py ──────────────────────────────────────────
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "method,path",
     [
@@ -27,7 +28,7 @@ from tests.conftest import auth_header, make_user
         ("get", "/metrics/performance"),
     ],
 )
-def test_optimization_endpoints_are_gone(client, citizen, method, path):
+async def test_optimization_endpoints_are_gone(async_client, citizen, method, path):
     """The unguarded bulk/cleanup router must not be reachable at all.
 
     These were registered with no prefix and no role check. Any authenticated
@@ -38,7 +39,7 @@ def test_optimization_endpoints_are_gone(client, citizen, method, path):
     kwargs = {"headers": auth_header(citizen)}
     if method == "post":
         kwargs["json"] = []
-    response = getattr(client, method)(path, **kwargs)
+    response = await getattr(async_client, method)(path, **kwargs)
     assert response.status_code == 404, (
         f"{method.upper()} {path} is still routed — returned {response.status_code}"
     )
@@ -89,7 +90,8 @@ def _make_issue(db, reporter, **kwargs):
 # ── 7.6 — health probes (integrity access: test_public_setup_health.py) ──
 
 
-def test_liveness_and_readiness_stay_open(client):
+@pytest.mark.asyncio
+async def test_liveness_and_readiness_stay_open(async_client):
     """The actual probes must not require auth — orchestrators cannot send one."""
-    assert client.get("/health/live").status_code == 200
-    assert client.get("/health/ready").status_code == 200
+    assert (await async_client.get("/health/live")).status_code == 200
+    assert (await async_client.get("/health/ready")).status_code == 200

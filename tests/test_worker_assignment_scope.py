@@ -120,7 +120,11 @@ async def test_ward_admin_can_assign_a_worker_from_their_ward(
         async_session, UserRole.WARD_ADMIN, ward_id=async_hierarchy["ward"].id
     )
     own_worker = await make_async_user(
-        async_session, UserRole.WORKER, ward_id=async_hierarchy["ward"].id
+        async_session,
+        UserRole.WORKER,
+        ward_id=async_hierarchy["ward"].id,
+        is_online=True,
+        is_available=True,
     )
     reporter = await make_async_user(async_session)
     issue = await make_async_issue(async_session, reporter, ward_id=async_hierarchy["ward"].id)

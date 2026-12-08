@@ -42,7 +42,7 @@ from app.services.issue_command_service import (
     take_back_resolution,
 )
 from app.services.issue_query_service import get_readable_issue
-from app.services.utils import validate_photo_file
+from app.utils.photo_validation import validate_photo_file
 
 logger = get_logger(__name__)
 
@@ -96,7 +96,7 @@ async def add_photos(
     session: AsyncSession, issue_id: uuid.UUID, user: User, photos: list[UploadedPhoto]
 ) -> DisputeResponse:
     """Evidence photos for the caller's active dispute on the issue."""
-    from app.services.storage import upload_image_or_raise
+    from app.integrations.storage.storage_client import upload_image_or_raise
 
     repository = DisputeRepository(session)
     dispute = await repository.find_active_by_citizen(issue_id, user.id)

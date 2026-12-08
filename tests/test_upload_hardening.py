@@ -12,7 +12,7 @@ import pytest
 
 from app.core.exceptions import ValidationError
 from app.main import RequestSizeLimitMiddleware
-from app.services.storage import detect_image_type, upload_image_or_raise
+from app.integrations.storage.storage_client import detect_image_type, upload_image_or_raise
 
 PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 

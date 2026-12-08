@@ -17,7 +17,7 @@ from app.services import chat_service
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
-# The legacy POST /chat counts against the same daily allowance.
+# The daily allowance's key in the shared rate-limit storage.
 CHAT_RATE_LIMIT_SCOPE = "ai-chat"
 
 CHAT_ERRORS: dict[int | str, dict[str, Any]] = {

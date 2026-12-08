@@ -10,16 +10,16 @@ FastAPI backend for the Civic issue platform: citizens report local issues, work
 and a hierarchy of admins (state, district, taluka, ward) manages both. Clients are the Next.js
 admin console and the Expo mobile app in `civic-frontend`.
 
-Stack: Python 3.13, FastAPI, SQLAlchemy 2 (sync today, moving to async), Alembic, PostgreSQL 16,
+Stack: Python 3.13, FastAPI, async SQLAlchemy 2 on asyncpg, Alembic, PostgreSQL 16,
 Redis (rate limits and a short read cache, `app/integrations/cache`), slowapi, Sentry, Gemini (`google-genai`). Dependencies are managed with uv: names only in
 `pyproject.toml`, exact versions in `uv.lock`, never `pip install`.
 
 Two processes run the same code: `api` serves HTTP with `RUN_BACKGROUND_JOBS=false`, and `jobs`
 (`python -m app.jobs`) runs the hourly loop.
 
-The repo is in the middle of a planned restructure. The roadmap and its checklist live in
-[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md). Section 4 describes the code as it
-is now; section 5 describes where new code goes.
+The restructure (roadmap and checklist in
+[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md)) is finished. Section 4 describes the
+code as it is; section 5 gives the rules new code follows.
 
 ## 2. Commands
 
@@ -51,7 +51,7 @@ Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
    `chore`, `perf`), the body is bullet points, and commits are small. Work happens on feature
    branches off `development`.
 3. **Ask before:** adding or removing a dependency, any schema change or migration, changing
-   `app/core/*` or `app/database.py`, changing the public API contract, or adding a top-level folder.
+   `app/core/*`, changing the public API contract, or adding a top-level folder.
 4. Change only what the task needs. No unrelated refactors or reformatting.
 5. Follow existing patterns before inventing new ones; when a convention changes, update this file.
 6. **When something is removed, remove everything only it used** in the same change: routes,
@@ -68,27 +68,29 @@ Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
     on `/api/v1`) and add one line for the branch to the "Status and recent changes" table
     (PR number, branch name, what changed). A PR without its README line is not finished.
 
-## 4. Architecture (current)
+## 4. Architecture
+
+Every route is under `/api/v1` except the health probes; async SQLAlchemy on asyncpg; one response
+envelope (decided 2026-12-03, finished 2026-12-09; the unversioned legacy routes are gone).
 
 ```
-app/main.py          app, middleware, exception handlers, router registration
-app/jobs/            one module per job + job_runner.py (the hourly loop); python -m app.jobs
-app/constants/sla.py SLA_HOURS_BY_PRIORITY: the one SLA definition
-app/routes/          15 routers; admin.py holds only legacy adapters over the /api/v1/admin services
-app/services/        business logic mixed with integrations (sms, email, push, aadhaar, storage, AI)
-app/models/          24 SQLAlchemy models, all registered in app/models/__init__.py
-app/schemas/         6 modules; ~30 more Pydantic models are still defined inside route files
-app/core/            config, deps (auth + scope), security, exceptions, logger, rate_limit, time
-app/database.py      engine, SessionLocal, get_db, Base
-app/core/database.py   async engine, AsyncSessionLocal, get_async_session (for /api/v1 code);
-                       build_sync_database_url pins psycopg2 for the sync engine and Alembic
-app/repositories/      BaseRepository (find_by_id, list_page) + <domain>_repository.py; never commit
-app/utils/geo_math.py  haversine_km / haversine_meters / bounding_box / is_circle_overlapping: the only distance math
-app/api/v1/router.py   the /api/v1 router: /meta + app/api/v1/routes/<domain>_routes.py; errors use the envelope
-app/integrations/      third-party clients moved out of services (geocoding, google_auth)
-app/constants/enums.py StrEnums for roles, statuses, priorities; new code compares against these
-alembic/             migrations (hand-written revision ids)
-tests/               pytest on real Postgres; helpers in tests/conftest.py
+app/main.py               create_app(): middleware, exception handlers, routers, lifespan
+app/api/health_routes.py  /health/live, /health/ready, /health/integrity (unversioned, no envelope)
+app/api/auth_cookies.py   the admin console's sign-in cookies
+app/api/v1/router.py      mounts every v1 router in the required order; /api/v1/meta
+app/api/v1/routes/        <domain>_routes.py; admin endpoints in app/api/v1/routes/admin/<domain>_routes.py
+app/schemas/              <domain>_schemas.py; api_response_schemas.py holds ApiResponse[T], PageResponse[T]
+app/services/             <domain>_service.py: business logic, owns the transaction
+app/repositories/         BaseRepository + <domain>_repository.py: async select() queries, never commit
+app/models/               SQLAlchemy models (<entity>_model.py), all registered in app/models/__init__.py
+app/integrations/         ai (Gemini), cache (Redis), geocoding, google_auth, storage, http_tls
+app/jobs/                 one module per job + job_runner.py (the loop); python -m app.jobs
+app/core/                 config, database (the one engine, Base), deps (auth + scope), security,
+                          exceptions, logger, rate_limit, idempotency, pagination, sentry, time
+app/constants/            enums.py (StrEnum), sla.py, auth.py, issues.py, uploads.py, geo.py, ai.py, ...
+app/utils/                geo_math.py (the only distance math), photo_validation.py, signed_uploads.py, ...
+alembic/                  migrations (hand-written revision ids), run on asyncpg
+tests/                    pytest on real Postgres; helpers in tests/conftest.py and tests/support/
 ```
 
 - **Middleware, outermost first:** `log_requests` (request id, kept only when 8-64 plain
@@ -102,12 +104,11 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   `app/services/auth_service.py`, tokens in `app/services/token_service.py` (refresh tokens stored
   hashed and rotated, and a rotated one reused after 30 s ends every session; `end_all_sessions` revokes them and bumps `tokens_valid_from`), the account
   itself in `app/services/profile_service.py`. Access tokens carry a fractional `iat`, so a token
-  issued right after a cutoff is newer than it. `get_current_user` in `app/core/deps.py` checks
-  token type, active user and `tokens_valid_from`; `/api/v1` routes and the moved legacy adapters
-  use `get_current_user_async` / `require_role_async`, the same checks on the async session.
+  issued right after a cutoff is newer than it. `get_current_user_async` in `app/core/deps.py`
+  checks token type, active user and `tokens_valid_from`.
 - **Roles:** citizen < worker < ward_admin < taluka_admin < district_admin < admin
-  (`ROLE_HIERARCHY` in `app/core/deps.py`). Route guards: `require_role(...)`, `require_any_admin`,
-  and `require_role_async(UserRole...)` under `/api/v1`.
+  (`UserRole`, `ADMIN_ROLES` in `app/constants/enums.py`). Route guard:
+  `require_role_async(UserRole...)`, or `require_role_async(*ADMIN_ROLES)` for any admin.
 - **Scope:** `get_admin_scope_filter`, `apply_admin_scope` and `user_scope_filter` in
   `app/core/deps.py` limit admins to their district, taluka or ward. They fail closed with `DENY_ALL`.
   `apply_admin_scope` and `user_scope_filter` also allow the places in an admin's live override
@@ -125,7 +126,7 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   (`generate_structured` and `generate`: async, timeout, retries on 429/5xx, monthly budget, token
   and cost ledger in `ai_usage_events`); prompts live in `app/integrations/ai/prompts.py`. Photo
   classification and verification (the after-photo compared with the before-photo, read back
-  with `storage.read_stored_image`) are in `app/services/issue_ai_service.py`, voice notes in
+  with `read_stored_image` in `app/integrations/storage/storage_client.py`) are in `app/services/issue_ai_service.py`, voice notes in
   `transcription_service.py` (format from the bytes, `app/utils/audio_type.py`), the admin insight
   summary and the worker-suggestion write-up in `insight_ai_service.py`, draft reports from a photo, voice note or text in
   `report_assist_service.py` (nothing is filed), translations of an issue's words for workers and
@@ -137,36 +138,18 @@ tests/               pytest on real Postgres; helpers in tests/conftest.py
   `redact_personal_numbers` (`app/utils/pii_redaction.py`) before any model sees it. There is no
   raw SQL tool.
 
-## 5. Target architecture (new code goes here)
-
-Decided 2026-12-03: full async SQLAlchemy with asyncpg, every route under `/api/v1`, one response
-envelope. Domains move one PR at a time; the old unversioned paths stay as thin adapters until the
-final cutover.
-
-```
-app/main.py               create_app() factory only
-app/api/health_routes.py  /health/live, /health/ready (unversioned, no envelope)
-app/api/v1/router.py      mounts every v1 router in the required order
-app/api/v1/routes/        <domain>_routes.py; admin endpoints in app/api/v1/routes/admin/<domain>_routes.py
-app/schemas/              <domain>_schemas.py; api_response_schemas.py holds ApiResponse[T], PageResponse[T]
-app/services/             <domain>_service.py: business logic, owns the transaction
-app/repositories/         <domain>_repository.py: async select() queries, never commit
-app/integrations/         sms, email, push, aadhaar, google_auth, storage, geocoding, ai
-app/jobs/                 one file per job + job_runner.py
-app/constants/            enums.py (StrEnum), sla.py, auth.py, uploads.py, geo.py, messages.py
-app/utils/                geo_math.py (the only haversine), phone_masking.py
-```
+## 5. Rules for the code
 
 - **Import direction:** routes → services → repositories / integrations → core / constants / utils.
   Routes never query the database or call an SDK. Repositories never commit.
 - **Envelope:** `{"success", "data", "message", "errors", "request_id"}`; lists put
   `{items, total, page, size}` in `data`. One global handler renders every `CivicException`.
 - **One implementation per concept:** leaderboard, ward health, SLA thresholds, scoped issue ids,
-  photo validation and issue listing each live in exactly one service. `sync.py` calls the same
-  services as the online endpoints. Done so far: issue visibility (`restrict_to_listable_issues` /
+  photo validation (`app/utils/photo_validation.py`) and issue listing each live in exactly one service. Offline sync calls the same
+  services as the online endpoints. Where each lives: issue visibility (`restrict_to_listable_issues` /
   `restrict_to_readable_issues` in `app/services/issue_access_service.py`, for sync queries and async
   selects alike), issue reads (`issue_query_service`), issue writes (`issue_command_service`; it calls
-  auto-assignment, notifications and rewards through `session.run_sync` until those domains move), ward health (`ward_health_service`, also
+  auto-assignment, notifications and rewards, still sync code, through `session.run_sync`), ward health (`ward_health_service`, also
   used by the public leaderboard), issue comments (`comment_service`; `can_read_internal_comments` in
   `issue_access_service`), upvotes, bookmarks and flags (`vote_service`, `bookmark_service`, `flag_service`), disputes,
   surveys and custom issue types (`dispute_service`, `survey_service`, `custom_issue_type_service`), a worker's
@@ -174,9 +157,9 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   `app/utils/shift_schedule.py`, also used by routing), complaints about workers (`worker_complaint_service`), points and every leaderboard
   (`leaderboard_service` on `RewardRepository`; paying and taking back a resolution in `rewards_service`),
   the notification inbox (`notification_inbox_service`), ward subscriptions (`ward_subscription_service`),
-  what announcements a reader sees (`announcement_service`), an admin's issue actions, with one rule
-  for the assign, reassign and bulk-assign routes (`admin_issue_service.assign_worker` and `act_on_many`; PATCH `assigned_worker_id` still
-  checks only an active worker in scope, see the admin 2 roadmap item),
+  what announcements a reader sees (`announcement_service`), an admin's issue actions (`admin_issue_service`),
+  with one rule for giving an issue to a worker by hand, used by assign, bulk assign and PATCH
+  `assigned_worker_id` (`manual_assignment_service.ensure_assignable`),
   the admin dashboard, charts, insights, ward digest and SLA-risk list (`admin_insight_service`),
   worker management and worker suggestions for an issue (`admin_worker_service`),
   citizens for admins (`admin_citizen_service`), admin accounts, role changes and user deletion (`admin_account_service`),
@@ -191,12 +174,16 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   shares `ward_health_service.list_ward_stats`), health probes (`health_service`, `app/api/health_routes.py`), offline sync (`sync_service`: each action
   goes through the online service, claimed in `synced_actions` in the same transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
-- **Async rules:** `AsyncSession` per request, `expire_on_commit=False`, load relationships with
-  `selectinload`, never call blocking code inside `async def` (wrap it in `asyncio.to_thread`;
-  bcrypt and the storage and Google clients are blocking). A sync service owned by a domain that
-  has not moved yet is called with `await session.run_sync(...)`, never copied into an async twin.
-- **Tests for a moved domain** use `async_session` / `async_client` and `make_async_user`: the
-  legacy adapters run on the async session, which cannot see rows written through the sync `db`.
+- **Database:** one engine, asyncpg (`app/core/database.py`). `AsyncSession` per request,
+  `expire_on_commit=False`, load relationships with `selectinload`, never call blocking code inside
+  `async def` (wrap it in `asyncio.to_thread`; argon2 and the storage and Google clients are
+  blocking). Code written for a sync `Session` (the outbox, notifications, rewards, the jobs, the
+  seed scripts) runs through `AsyncSession.run_sync` or `run_in_sync_session`; there is no sync
+  engine and no `psycopg2`. Never copy such code into an async twin; move it to async when its
+  domain is next changed.
+- **Tests** use `async_session` / `async_client` and `make_async_user`. A sync test that takes `db`
+  runs inside `async_session.run_sync` (the `pytest_pyfunc_call` hook in `tests/conftest.py`), so
+  it sees the same rows as the async fixtures.
 - StrEnums back the existing database enums with the same values, so no data migration is needed.
 
 ## 6. Invariants (do not break)
@@ -217,13 +204,13 @@ app/utils/                geo_math.py (the only haversine), phone_masking.py
   exception (sign-in and password reset, by SMS or by email under `OTP_DELIVERY`): the user is
   waiting for them. Where a code goes is decided only in `app/services/otp_delivery_service.py`.
 - Router order matters: static paths (`/issues/search`, `/issues/nearby`, `/issues/sla/dashboard`)
-  must be registered before `/issues/{issue_id}`. Today that means `features` and
-  `citizen_features` are included before `issues` in `app/main.py`.
+  must be registered before `/issues/{issue_id}`, inside a module and across the routers mounted
+  in `app/api/v1/router.py`.
 - Exactly one Alembic head, and every model change ships with a migration (`alembic check` in CI).
   Never edit a migration that has been applied or merged.
 - `ENVIRONMENT=production` refuses unsafe config at startup (`validate_settings` in
   `app/core/config.py`). Never weaken that check to make something start.
-- Uploads go through `upload_image_or_raise` (`app/services/storage.py`).
+- Uploads go through `upload_image_or_raise` (`app/integrations/storage/storage_client.py`).
 - A device token (`users.fcm_token`) belongs to one account at a time. Setting it takes it off any
   other account; sign-out, `end_all_sessions` and deactivation clear it; the outbox clears a token
   Firebase retires. Never queue a push for a token without going through the account that holds it.
@@ -308,18 +295,21 @@ Markdown docs are named in UPPER-KEBAB-CASE (`docs/PRODUCTION-READINESS.md`, `RU
 
 - Do not `pip install`, hand-edit `uv.lock`, or write a version number into `pyproject.toml`. Use
   `make add pkg=<name>` and `make upgrade`.
-- Do not add a module to the mypy legacy list in `pyproject.toml`; that list only shrinks.
+- Every module passes mypy; do not add a per-module `ignore_errors` override in `pyproject.toml`.
 - Do not lower the coverage floor (`[tool.coverage.report] fail_under`).
 - Do not run `docker compose down -v`: it deletes the `pgdata` volume with all local data.
 - Do not expose a backend with `GOOGLE_AUTH_BACKEND=console` (accepts any Google token) or
   `OTP_ECHO_IN_RESPONSE=true` to anything outside this machine.
 - Do not commit `.env`, `credentials/`, `uploads/` or `logs/`.
-- Do not add endpoints to `app/routes/` for new work; new endpoints go under `app/api/v1/`.
+- Every new endpoint goes under `app/api/v1/`; there are no unversioned routes besides `/health`.
 - Do not add a second implementation of something that already exists (haversine, leaderboard,
   scoped issue ids). Reuse it, or move it to its target home and reuse it from there.
 
 ## 10. Rule history
 
+- 2026-12-09: the legacy unversioned routes, the sync engine and `psycopg2` are gone; sections 4
+  and 5 now describe the one architecture; sync code runs through `run_sync`; the mypy legacy
+  list is empty.
 - 2026-12-04: roadmap v2 approved by the user (Gemini only, multi-user hardening, file-naming
   table in section 7, UPPER-KEBAB-CASE doc names); CI actions moved to their Node 24 releases.
 - 2026-12-04: rule 10 (every branch updates `README.md`), from the user. README rewritten to

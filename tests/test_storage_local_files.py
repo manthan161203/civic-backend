@@ -5,7 +5,7 @@ import mimetypes
 import pytest
 
 from app.core.config import settings
-from app.services import storage
+from app.integrations.storage import storage_client as storage
 
 JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64

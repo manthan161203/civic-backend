@@ -39,7 +39,7 @@ async def no_admins(async_session):
 # ── Setup ─────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("path", ["/api/v1/setup/admin", "/setup/admin"])
+@pytest.mark.parametrize("path", ["/api/v1/setup/admin"])
 async def test_setup_creates_the_first_admin_with_a_normalised_phone(
     async_client, async_session, no_admins, path
 ):
@@ -53,10 +53,10 @@ async def test_setup_creates_the_first_admin_with_a_normalised_phone(
 async def test_setup_status_says_whether_an_admin_exists(async_client, async_session):
     before = await async_client.get("/api/v1/setup/status")
     await make_async_user(async_session, UserRole.ADMIN, is_active=False)
-    after = await async_client.get("/setup/status")
+    after = await async_client.get("/api/v1/setup/status")
 
     assert before.json()["data"] == {"setup_required": True}
-    assert after.json() == {"setup_required": False}
+    assert after.json()["data"] == {"setup_required": False}
 
 
 async def test_setup_returns_403_once_any_admin_exists_even_inactive(async_client, async_session):
@@ -165,13 +165,11 @@ async def test_public_leaderboard_ranks_wards_with_enough_issues(async_client, a
             )
 
     v1 = await async_client.get("/api/v1/public/leaderboard")
-    legacy = await async_client.get("/public/leaderboard")
 
     assert v1.status_code == 200, v1.text
     wards = [(entry["rank"], entry["ward"]) for entry in v1.json()["data"]]
     assert wards[:2] == [(1, "Good Ward"), (2, "Slow Ward")]
     assert "Tiny Ward" not in {ward for _, ward in wards}
-    assert legacy.json()[0]["ward"] == "Good Ward"
 
 
 async def test_public_map_hides_closed_and_deleted_issues(async_client, async_session):
@@ -199,7 +197,7 @@ async def test_public_map_hides_closed_and_deleted_issues(async_client, async_se
         ({"status": "escalated"}, 422),
     ],
 )
-@pytest.mark.parametrize("path", ["/api/v1/public/issues/map", "/public/issues/map"])
+@pytest.mark.parametrize("path", ["/api/v1/public/issues/map"])
 async def test_public_map_rejects_bad_parameters(async_client, path, params, status_code):
     response = await async_client.get(path, params=params)
 

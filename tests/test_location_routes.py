@@ -274,51 +274,6 @@ async def test_location_writes_return_401_without_token(async_client):
 # ── Legacy adapters ───────────────────────────────────────────────────────────
 
 
-async def test_legacy_tree_returns_bare_list(async_client, locations):
-    response = await async_client.get("/locations/tree")
-
-    assert response.status_code == 200
-    assert isinstance(response.json(), list)
-    assert {"id", "name", "state_name", "geocoded", "talukas"} <= set(response.json()[0])
-
-
-async def test_legacy_ward_update_takes_query_parameters(async_client, async_session, locations):
-    admin = await make_async_user(async_session, UserRole.ADMIN)
-
-    response = await async_client.patch(
-        f"/locations/wards/{locations['ward_two'].id}",
-        params={"name": "Raiya Road"},
-        headers=auth_header(admin),
-    )
-
-    assert response.status_code == 200
-    assert response.json()["name"] == "Raiya Road"
-    assert response.json()["ward_number"] == 2
-
-
-async def test_legacy_delete_returns_204_and_legacy_errors_use_detail(
-    async_client, async_session, locations
-):
-    admin = await make_async_user(async_session, UserRole.ADMIN)
-
-    deleted = await async_client.delete(
-        f"/locations/wards/{locations['ward_two'].id}", headers=auth_header(admin)
-    )
-    missing = await async_client.delete(
-        f"/locations/wards/{locations['ward_two'].id}", headers=auth_header(admin)
-    )
-
-    assert deleted.status_code == 204
-    assert missing.status_code == 404
-    assert "detail" in missing.json()
-
-
-async def test_legacy_suggest_returns_nothing_for_unknown_type(async_client, locations):
-    response = await async_client.get("/locations/suggest", params={"q": "ra", "type": "state"})
-
-    assert response.json() == []
-
-
 async def test_district_created_twice_at_once_answers_409_not_a_duplicate(
     async_client, async_session, monkeypatch
 ):
