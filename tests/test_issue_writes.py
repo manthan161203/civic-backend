@@ -391,3 +391,59 @@ async def test_removing_a_photo_by_the_signed_link_the_api_gave_out_returns_200(
     assert removed.status_code == 200
     [remaining] = removed.json()["data"]["before_photos"]
     assert remaining.startswith("/uploads/u/i/b.jpg?")
+
+
+async def test_report_without_a_ward_is_filed_in_the_ward_nearest_its_pin(
+    async_client, async_session, async_hierarchy
+):
+    home, near_pin = async_hierarchy["other_ward"], async_hierarchy["ward"]
+    home.centroid_lat, home.centroid_lon = 22.99, 72.60
+    near_pin.centroid_lat, near_pin.centroid_lon = 23.021, 72.571
+    await async_session.flush()
+    citizen = await make_async_user(async_session, ward_id=home.id, ward=home.name)
+
+    response = await async_client.post(
+        "/api/v1/issues", headers=auth_header(citizen), json=NEW_ISSUE
+    )
+
+    assert response.status_code == 201
+    issue = response.json()["data"]
+    assert (issue["ward_id"], issue["ward"]) == (str(near_pin.id), near_pin.name)
+
+
+async def test_report_far_from_every_ward_never_takes_the_reporters_home_ward(
+    async_client, async_session, async_hierarchy
+):
+    home = async_hierarchy["ward"]
+    home.centroid_lat, home.centroid_lon = 23.02, 72.57
+    await async_session.flush()
+    citizen = await make_async_user(async_session, ward_id=home.id, ward=home.name)
+
+    response = await async_client.post(
+        "/api/v1/issues",
+        headers=auth_header(citizen),
+        json={**NEW_ISSUE, "latitude": 22.5589, "longitude": 72.9115},
+    )
+
+    assert response.status_code == 201
+    issue = response.json()["data"]
+    assert (issue["ward_id"], issue["ward"]) == (None, None)
+
+
+async def test_report_keeps_the_ward_the_citizen_picked_over_the_nearest(
+    async_client, async_session, async_hierarchy
+):
+    picked, near_pin = async_hierarchy["other_ward"], async_hierarchy["ward"]
+    near_pin.centroid_lat, near_pin.centroid_lon = 23.02, 72.57
+    await async_session.flush()
+    citizen = await make_async_user(async_session)
+
+    response = await async_client.post(
+        "/api/v1/issues",
+        headers=auth_header(citizen),
+        json={**NEW_ISSUE, "ward_id": str(picked.id)},
+    )
+
+    assert response.status_code == 201
+    issue = response.json()["data"]
+    assert (issue["ward_id"], issue["ward"]) == (str(picked.id), picked.name)
