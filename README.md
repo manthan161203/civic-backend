@@ -162,7 +162,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
-| — | `fix/account-deletion-erases-personal-data` | Deleting an account also erases the name, phone, email, Google link, Aadhaar hash, password and photo on it, so the person is no longer identifiable and the number can open a new account (Google Play and DPDP) |
+| #86 | `fix/account-deletion-erases-personal-data` | Deleting an account also erases the name, phone, email, Google link, Aadhaar hash, password and photo on it, so the person is no longer identifiable and the number can open a new account (Google Play and DPDP) |
 | #84 | `fix/issue-ward-from-pin` | A report with no ward picked is filed in the ward nearest its pin (10 km); the reporter's home ward is never copied onto it, so the ward name and link always agree |
 | #83 | `fix/relative-photo-links` | Local photo links are paths (`/uploads/...`), signed without an address, so the phone and the admin console both load them; `PUBLIC_BASE_URL` removed; removing a photo accepts the link the API gave out |
 | #82 | `chore/final-cleanup` | Legacy routes, the sync engine and `psycopg2` removed (one asyncpg engine; sync code runs through `run_sync`); PATCH assignment follows the assign rule; worker stats say online/available; mypy legacy list empty |
