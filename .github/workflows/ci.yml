@@ -148,7 +148,13 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Production image must not contain test tooling
+        # A line starting with `!` never trips errexit, so each forbidden import is an explicit
+        # `if ... exit 1`: before this, only the last line's result decided the step.
         run: |
-          ! docker run --rm civic-ci-check python -c "import pytest" 2>/dev/null
-          ! docker run --rm civic-ci-check python -c "import ruff" 2>/dev/null
+          for module in pytest ruff mypy; do
+            if docker run --rm civic-ci-check python -c "import ${module}" 2>/dev/null; then
+              echo "::error::the production image contains the test tool ${module}"
+              exit 1
+            fi
+          done
           docker run --rm civic-ci-check python -c "import bleach, jinja2; print('runtime deps present')"
