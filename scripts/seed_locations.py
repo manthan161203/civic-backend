@@ -28,6 +28,8 @@ CSV columns:
     district, district_lat, district_lon,
     taluka,   taluka_lat,   taluka_lon,
     ward_number, ward, ward_lat, ward_lon
+
+Leave the four ward columns blank to add a district and taluka with no wards.
 """
 
 import argparse
@@ -119,15 +121,19 @@ def seed(csv_path: Path, state_name: str, dry_run: bool) -> int:
             for row in rows:
                 d_name = row["district"].strip()
                 t_name = row["taluka"].strip()
-                w_name = row["ward"].strip()
-                if not (d_name and t_name and w_name):
-                    logger.warning("Skipping row with a blank name: %s", row)
+                w_name = (row["ward"] or "").strip()
+                if not (d_name and t_name):
+                    logger.warning("Skipping row with a blank district or taluka: %s", row)
                     continue
 
-                try:
-                    ward_number = int(row["ward_number"])
-                except (TypeError, ValueError):
-                    raise SystemExit(f"Row {row}: ward_number is not an integer")
+                # A row with no ward adds only its district and taluka: most talukas
+                # have no municipal wards, and they still need to exist for admins.
+                ward_number = None
+                if w_name:
+                    try:
+                        ward_number = int(row["ward_number"])
+                    except (TypeError, ValueError):
+                        raise SystemExit(f"Row {row}: ward_number is not an integer")
 
                 district = (
                     db.query(District)
@@ -168,6 +174,9 @@ def seed(csv_path: Path, state_name: str, dry_run: bool) -> int:
                     logger.info("  Taluka created: %s / %s", d_name, t_name)
                 else:
                     skipped["taluka"] += 1
+
+                if ward_number is None:
+                    continue
 
                 # Match on ward_number within the taluka, not on name: the number is
                 # the stable identifier and names get re-spelled.
