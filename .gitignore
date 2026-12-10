@@ -56,3 +56,7 @@ scripts/loadtest/.tokens.json
 # ── Misc ─────────────────────────────────────────────────
 *.sqlite3
 *.db
+# ── Production server state (deploy/release.sh) ──────────
+deploy/.versions.env
+deploy/.versions.last-good.env
+deploy/.versions.env.tmp

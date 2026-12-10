@@ -1,16 +1,45 @@
 # Production override for the single-server deploy (deploy/DEPLOY.md).
 #
-#   docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml <command>
+# Never call it directly: deploy/compose.sh adds the env files that hold the secrets and the
+# release versions.
+#
+#   deploy/compose.sh ps
+#
+# The app images are built by GitHub Actions and pulled from GHCR at the versions that
+# deploy/release.sh records in deploy/.versions.env, so a release is a tag and a rollback is the
+# previous tag. `build:` stays on each service as a fallback for building on the server.
 #
 # Paths below are relative to the repository root, the directory of the first file. Needs
 # Docker Compose 2.24.4 or newer for the `!override` tag.
 
+x-backend-image: &backend-image ${IMAGE_PREFIX:-ghcr.io/manthan161203}/civic-backend:${BACKEND_VERSION:-unreleased}
+
 services:
+  # ── Database, sized for an 8 GB server ──────────────────────────────────────
+  # About a quarter of the memory for shared buffers, and a planner told how much the OS caches.
+  # max_connections covers 2 API workers and the jobs process at their pool limits.
+  db:
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - max_connections=100
+    mem_limit: ${DB_MEM_LIMIT:-2560m}
+    cpus: 1.5
+
   # ── API ─────────────────────────────────────────────────────────────────────
   # Docker writes its own firewall rules, so a port published on 0.0.0.0 is reachable from the
   # internet even when ufw blocks it. The API is published on loopback only, for health checks
   # from the host; the public reaches it through Caddy.
   api:
+    image: *backend-image
     ports: !override
       - "127.0.0.1:${PORT:-8000}:8000"
     # FORWARDED_ALLOW_IPS (Caddy's fixed address below) is set in .env: docker-compose.yml puts
@@ -19,17 +48,21 @@ services:
       ENVIRONMENT: production
 
   jobs:
+    image: *backend-image
     environment:
       ENVIRONMENT: production
 
   migrate:
+    image: *backend-image
     environment:
       ENVIRONMENT: production
 
   # ── Admin console ───────────────────────────────────────────────────────────
-  # Built from civic-frontend, which is cloned next to this repository. NEXT_PUBLIC_* values
-  # are compiled into the bundle, so changing one needs a rebuild, not a restart.
+  # NEXT_PUBLIC_* values are compiled into the bundle when the frontend's release workflow
+  # builds the image. The build below is only the fallback, from civic-frontend cloned next to
+  # this repository.
   admin:
+    image: ${IMAGE_PREFIX:-ghcr.io/manthan161203}/civic-admin:${FRONTEND_VERSION:-unreleased}
     build:
       context: ${FRONTEND_DIR:-../civic-frontend}
       dockerfile: admin/Dockerfile
@@ -51,9 +84,28 @@ services:
     cpus: 1.0
     pids_limit: 256
 
+  # ── Mobile web app ──────────────────────────────────────────────────────────
+  # The Expo web build served by nginx (civic-frontend mobile/Dockerfile.web): the app for iPhone
+  # users and browsers, plus /privacy and /delete-account for Google Play.
+  web:
+    image: ${IMAGE_PREFIX:-ghcr.io/manthan161203}/civic-web:${FRONTEND_VERSION:-unreleased}
+    build:
+      context: ${FRONTEND_DIR:-../civic-frontend}
+      dockerfile: mobile/Dockerfile.web
+      args:
+        EXPO_PUBLIC_API_URL: https://${API_DOMAIN}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+
   # ── HTTPS front door ────────────────────────────────────────────────────────
   # Caddy gets and renews Let's Encrypt certificates for the three names in deploy/Caddyfile.
-  # The mobile web app is a static folder built in civic-frontend (deploy/DEPLOY.md, section 3).
   caddy:
     image: caddy:2.11.9-alpine
     ports:
@@ -67,7 +119,6 @@ services:
       ACME_EMAIL: ${ACME_EMAIL}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ${FRONTEND_DIR:-../civic-frontend}/mobile/dist:/srv/app:ro
       - caddy_data:/data
       - caddy_config:/config
     networks:
@@ -76,6 +127,7 @@ services:
     depends_on:
       - api
       - admin
+      - web
     restart: unless-stopped
     logging:
       driver: json-file
@@ -87,8 +139,8 @@ services:
 
   # ── Off-server copy of the backups ──────────────────────────────────────────
   # Copies the verified dumps and photo archives from the `backups` volume to S3-compatible
-  # storage (Oracle Object Storage, Cloudflare R2, Backblaze B2), then removes remote copies
-  # older than OFFSITE_RETENTION_DAYS. Run by deploy/nightly-backup.sh after `backup`.
+  # storage (Backblaze B2; Cloudflare R2 works the same way), then removes remote copies older
+  # than OFFSITE_RETENTION_DAYS. Run by deploy/nightly-backup.sh after `backup`.
   offsite-backup:
     image: rclone/rclone:1.76.0
     profiles: ["backup"]
