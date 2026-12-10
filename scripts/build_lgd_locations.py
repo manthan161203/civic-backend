@@ -8,6 +8,8 @@ time, state Gujarat, XLS), and writes the CSV that ``scripts/seed_locations.py``
 
 * "All Sub-Districts of a State"                              → districts and talukas
 * "Wards of Urban local bodies along with coverage details"  → wards
+* "PRI Local Body of a State" (optional, ``--panchayats``)     → gram panchayats, the wards of
+  rural talukas
 
 LGD's ward report gives each ward's urban local body but not its taluka, so each local body is
 placed like this:
@@ -39,6 +41,7 @@ The xlsx files are read with the standard library, so no spreadsheet package is 
 import argparse
 import asyncio
 import csv
+import difflib
 import json
 import math
 import re
@@ -85,6 +88,15 @@ DISTRICT_SPELLINGS = {
 }
 # LGD local body names that OpenStreetMap knows by another name.
 BODY_QUERY_NAMES = {"Kaalol": "Kalol", "Ummargam": "Umbergaon", "Mundra-Baroi": "Mundra"}
+# Taluka panchayats whose taluka is not the closest spelling in their district.
+TALUKA_PANCHAYAT_TALUKAS = {
+    ("Dahod", "Dahod"): "Dohad",
+    ("Gandhinagar", "Kalol"): "Kalol Gandhinagar",
+    ("Junagadh", "Malia"): "Malia Hatina",
+}
+TALUKA_SPELLING_MIN_RATIO = 0.75
+GRAM_PANCHAYAT_SUFFIX = " Gram Panchayat"
+WHOLE_TALUKA_SUFFIX = " (whole taluka)"
 # Local bodies whose name is ambiguous or unknown to OpenStreetMap, placed by hand.
 # LGD lists two Mandvis ("Mandvi Kachchh" is the other) and two Kalols ("Kalol" is Gandhinagar's).
 # Thara is the headquarters of Ogad, carved out of Kankrej in 2025.
@@ -92,6 +104,8 @@ BODY_TALUKAS = {
     "Bareja": ("Ahmedabad", "Daskroi"),
     "Chorvad": ("Junagadh", "Malia Hatina"),
     "Damnagar": ("Amreli", "Lathi"),
+    "Godhra": ("Panch Mahals", "Godharacity"),
+    "Porbandar": ("Porbandar", "Porabandar City"),
     "Kaalol": ("Panch Mahals", "Kalol"),
     "Kanajari": ("Kheda", "Nadiad"),
     "Mandvi": ("Surat", "Mandvi"),
@@ -239,6 +253,70 @@ def parse_wards(path: Path) -> dict[str, list[LgdWard]]:
     return {body: [wards[n] for n in sorted(wards)] for body, wards in by_body.items()}
 
 
+def parse_panchayats(
+    path: Path, districts: dict[str, District]
+) -> tuple[dict[tuple[str, str], list[str]], list[str]]:
+    """Gram panchayats by (district, taluka), from LGD's "PRI Local Body of a State" report.
+
+    LGD links each gram panchayat to its taluka panchayat and that to its district panchayat.
+    A taluka panchayat is matched to the taluka of the same name (or "<name> Rural"), else to
+    the closest spelling in its district, else through ``TALUKA_PANCHAYAT_TALUKAS``.
+    """
+    header, data = rows_after_header(read_sheet_rows(path), "S.No.")
+    type_column = header.index("Localbody Type Name")
+    code_column = header.index("Localbody Code")
+    name_column = header.index("Localbody Name (In English)")
+    parent_column = header.index("Parent Localbody Code")
+    by_code = {row[code_column]: row for row in data if len(row) > parent_column}
+
+    taluka_for_panchayat: dict[str, tuple[str, str]] = {}
+    unmatched: list[str] = []
+    for row in by_code.values():
+        if row[type_column] != "Taluka Panchayat":
+            continue
+        district_row = by_code.get(row[parent_column])
+        district = districts.get(district_row[name_column]) if district_row else None
+        if district is None:
+            unmatched.append(f"taluka panchayat {row[name_column]}: district not found")
+            continue
+        taluka = match_taluka(row[name_column], district)
+        if taluka is None:
+            unmatched.append(f"taluka panchayat {district.name} / {row[name_column]}: no taluka")
+            continue
+        taluka_for_panchayat[row[code_column]] = (district.name, taluka.name)
+
+    by_taluka: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for row in by_code.values():
+        if row[type_column] != "Gram Panchayat":
+            continue
+        home = taluka_for_panchayat.get(row[parent_column])
+        if home is None:
+            unmatched.append(f"gram panchayat {row[name_column]}: taluka panchayat not matched")
+            continue
+        by_taluka[home].append(row[name_column])
+    return {key: sorted(set(names)) for key, names in by_taluka.items()}, unmatched
+
+
+def match_taluka(panchayat_name: str, district: District) -> Taluka | None:
+    override = TALUKA_PANCHAYAT_TALUKAS.get((district.name, panchayat_name))
+    if override:
+        return district.talukas[override]
+    key = normalise(panchayat_name)
+    exact = [t for t in district.talukas.values() if normalise(t.name) in (key, key + "rural")]
+    if len(exact) == 1:
+        return exact[0]
+    scored = sorted(
+        (
+            (difflib.SequenceMatcher(None, key, normalise(t.name)).ratio(), t.name)
+            for t in district.talukas.values()
+        ),
+        reverse=True,
+    )
+    if scored and scored[0][0] >= TALUKA_SPELLING_MIN_RATIO:
+        return district.talukas[scored[0][1]]
+    return None
+
+
 class Geocoder:
     """Nominatim, paced, retried and cached on disk.
 
@@ -367,8 +445,14 @@ def district_hint(body: str, districts: dict[str, District]) -> str | None:
     return next((name for name in districts if normalise(name) in words), None)
 
 
-async def build(subdistricts: Path, wards_path: Path, out: Path, cache: Path) -> int:
+async def build(
+    subdistricts: Path, wards_path: Path, out: Path, cache: Path, panchayats: Path | None = None
+) -> int:
     districts = parse_districts(subdistricts)
+    panchayats_by_taluka: dict[tuple[str, str], list[str]] = {}
+    unmatched_panchayats: list[str] = []
+    if panchayats is not None:
+        panchayats_by_taluka, unmatched_panchayats = parse_panchayats(panchayats, districts)
     wards_by_body = parse_wards(wards_path)
     geocoder = Geocoder(cache)
     fallbacks: list[str] = []
@@ -449,6 +533,7 @@ async def build(subdistricts: Path, wards_path: Path, out: Path, cache: Path) ->
 
     rows: list[dict[str, object]] = []
     renumbered: list[str] = []
+    whole_talukas: list[str] = []
     for district in sorted(districts.values(), key=lambda d: d.name):
         for taluka in sorted(district.talukas.values(), key=lambda t: t.name):
             base = {
@@ -460,25 +545,52 @@ async def build(subdistricts: Path, wards_path: Path, out: Path, cache: Path) ->
                 "taluka_lon": taluka.longitude,
             }
             taluka_wards = placed.get((district.name, taluka.name), [])
-            if not taluka_wards:
-                rows.append({**base, "ward_number": "", "ward": "", "ward_lat": "", "ward_lon": ""})
+            village_panchayats = panchayats_by_taluka.get((district.name, taluka.name), [])
+            if not taluka_wards and not village_panchayats:
+                # A citizen must pick a ward, so a taluka LGD gives none (a city zone whose
+                # corporation wards LGD does not place) gets one standing for all of it.
+                rows.append(
+                    {
+                        **base,
+                        "ward_number": 1,
+                        "ward": f"{taluka.name}{WHOLE_TALUKA_SUFFIX}",
+                        "ward_lat": base["taluka_lat"] or "",
+                        "ward_lon": base["taluka_lon"] or "",
+                    }
+                )
+                whole_talukas.append(f"{district.name} / {taluka.name}")
                 continue
             bodies = {w.body for w in taluka_wards}
             shared = len(bodies) > 1
             if shared:
                 renumbered.append(f"{district.name} / {taluka.name}: {', '.join(sorted(bodies))}")
             ordered = sorted(taluka_wards, key=lambda w: (w.body, w.number))
+            last_number = 0
             for position, ward in enumerate(ordered, start=1):
                 label = ward.area or f"{ward.body} Ward {ward.number}"
                 if shared and ward.area:
                     label = f"{ward.area} ({ward.body} Ward {ward.number})"
+                number = position if shared else ward.number
+                last_number = max(last_number, number)
                 rows.append(
                     {
                         **base,
-                        "ward_number": position if shared else ward.number,
+                        "ward_number": number,
                         "ward": label[:WARD_NAME_MAX_LENGTH],
                         "ward_lat": round(ward.latitude, 6) if ward.latitude else "",
                         "ward_lon": round(ward.longitude, 6) if ward.longitude else "",
+                    }
+                )
+            # Villages come after the town's wards, numbered on from them, at the taluka's
+            # centre: geocoding some 14,000 panchayats would take Nominatim four hours.
+            for offset, panchayat in enumerate(village_panchayats, start=1):
+                rows.append(
+                    {
+                        **base,
+                        "ward_number": last_number + offset,
+                        "ward": (panchayat + GRAM_PANCHAYAT_SUFFIX)[:WARD_NAME_MAX_LENGTH],
+                        "ward_lat": round(taluka.latitude, 6) if taluka.latitude else "",
+                        "ward_lon": round(taluka.longitude, 6) if taluka.longitude else "",
                     }
                 )
 
@@ -505,6 +617,18 @@ async def build(subdistricts: Path, wards_path: Path, out: Path, cache: Path) ->
         logger.info("Renumbered, more than one town: %s", line)
     for line in fallbacks:
         logger.warning("Fallback: %s", line)
+    if panchayats is not None:
+        logger.info(
+            "Gram panchayats: %d in %d talukas",
+            sum(len(names) for names in panchayats_by_taluka.values()),
+            len(panchayats_by_taluka),
+        )
+    for line in whole_talukas:
+        logger.info("No LGD ward or panchayat, one whole-taluka ward: %s", line)
+    for line in unmatched_panchayats[:50]:
+        logger.warning("Panchayat not placed: %s", line)
+    if len(unmatched_panchayats) > 50:
+        logger.warning("...and %d more not placed", len(unmatched_panchayats) - 50)
     return 0
 
 
@@ -514,8 +638,11 @@ def main() -> int:
     parser.add_argument("--wards", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True, help="Geocoding cache (JSON)")
+    parser.add_argument(
+        "--panchayats", type=Path, help='LGD "PRI Local Body of a State" report: village wards'
+    )
     args = parser.parse_args()
-    return asyncio.run(build(args.subdistricts, args.wards, args.out, args.cache))
+    return asyncio.run(build(args.subdistricts, args.wards, args.out, args.cache, args.panchayats))
 
 
 if __name__ == "__main__":
