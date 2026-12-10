@@ -176,6 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #102 | `feat/gram-panchayat-wards` | Rural talukas get wards: 14,607 gram panchayats from LGD's PRI report (`build_lgd_locations.py --panchayats`), 16,034 wards in all; a taluka with no LGD ward gets one "(whole taluka)" ward; Godhra and Porbandar wards moved to their City talukas |
 | #100 | `feat/official-gujarat-locations` | `scripts/locations_gujarat.csv` is now official Local Government Directory data (34 districts, 310 talukas, every urban ward) built by `scripts/build_lgd_locations.py`; `seed_locations.py` accepts talukas with no wards; `seed_demo.py` import fixed; DEPLOY.md section 10 |
 | #98 | `fix/account-deletion-complete` | Deleting an account also deletes the profile photo file; `scripts/delete_account.py` runs the same deletion for requests sent by email (DEPLOY.md section 9); the Play privacy pages now live on the website |
 | #96 | `fix/release-lock` | One release at a time on the server: `ssh-release.sh` and `release.sh` take `deploy/.release.lock` with `flock` (from before the tag checkout until the release ends), so two approved releases can no longer overwrite each other's recorded versions |

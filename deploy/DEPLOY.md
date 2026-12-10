@@ -219,12 +219,14 @@ erase the person's details, so it is not the tool for these requests.
 
 `scripts/locations_gujarat.csv` comes from the Government of India's Local Government Directory
 (lgdirectory.gov.in). To refresh it, download two reports from Download Directory → "one entity
-at a time", state Gujarat, XLS (each asks for a CAPTCHA): "All Sub-Districts of a State" and
-"Wards of Urban local bodies along with coverage details". Then, on a development machine:
+at a time", state Gujarat, XLS (each asks for a CAPTCHA): "All Sub-Districts of a State",
+"Wards of Urban local bodies along with coverage details" and "PRI Local Body of a State" (gram
+panchayats, which become the wards of rural talukas). Then, on a development machine:
 
 ```bash
 uv run python scripts/build_lgd_locations.py --subdistricts <sub-districts.xlsx> \
-    --wards <wards.xlsx> --out scripts/locations_gujarat.csv --cache /tmp/lgd-geocode.json
+    --wards <wards.xlsx> --panchayats <pri.xlsx> --out scripts/locations_gujarat.csv \
+    --cache /tmp/lgd-geocode.json
 ```
 
 LGD does not say which taluka a ward is in. The script places a town's wards in the taluka named
@@ -232,7 +234,9 @@ after it, and wards of a city split into several talukas (Ahmedabad, Surat, Vado
 Bhavnagar) in the nearest taluka by map position, so a ward near a taluka border can be filed in
 the neighbouring one. The app cannot move a ward to another taluka, so fix such a ward in the
 CSV (or by SQL) rather than in the admin console. Commit the new CSV, release, then run the seed command
-from section 4: it only adds what is missing and never renames or deletes.
+from section 4: it only adds what is missing and never renames or deletes. Gram panchayats sit at
+their taluka's centre, numbered after the town's wards; a taluka with neither gets one
+"<Taluka> (whole taluka)" ward so citizens there can finish setup.
 
 ## Limits to keep in mind
 
