@@ -97,7 +97,7 @@ first request is still running gets 409. The original unversioned paths (`/issue
 Domains: `locations`, `auth`, `me`, `issues` (with comments, upvotes, bookmarks, flags, disputes
 and surveys), `custom-issue-types`, `chat`, `ai`, `workers/me` (a worker's tasks, day,
 availability, location and shifts), `worker-complaints`, `rewards` (points, the leaderboard,
-badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, `public` (leaderboard,
+badges), `me/notifications`, `me/ward-subscriptions`, `announcements`, `public` (website contact form, leaderboard,
 issue map), `setup`, `sync`, and `admin/...` (dashboard, analytics, insights, issues, workers,
 citizens, admins, users, overrides, messages, announcements, geofences, geofence alerts, flags,
 disputes, surveys, custom issue types, worker complaints, heatmap, SOS, scope).
@@ -176,6 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| — | `feat/public-contact-form` | The public website's contact form: `POST /api/v1/public/contact` (5 an hour per address, honeypot for bots) emails the message to `SUPPORT_EMAIL` with the visitor as Reply-To; Caddy serves the website at the bare domain (`SITE_DOMAIN`, `www.` redirects) with a strict content security policy, and its origin is in `CORS_ORIGINS` |
 | #88 | `fix/ci-test-tooling-check` | The CI check that the production image carries no test tools could never fail (a `!` line does not trip errexit); it now fails on pytest, ruff or mypy |
 | #87 | `build/release-pipeline` | Tag-based releases: images built by the Release workflow and pushed to GHCR, deploy after approval through a restricted SSH command, `deploy/release.sh` with health check and automatic rollback, `deploy/compose.sh`; Postgres sized for an 8 GB Hostinger server; backups to Backblaze B2 and email through Brevo; runbook rewritten for Hostinger |
 | #85 | `build/production-deploy` | One-server production deploy in `deploy/`: compose override (API on loopback, Caddy HTTPS, admin console, off-server backup copy), production settings template, nightly backup script and the runbook |

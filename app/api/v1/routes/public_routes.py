@@ -1,17 +1,23 @@
-"""``/api/v1/public``: the ward leaderboard and the issue map, without signing in."""
+"""``/api/v1/public``: the ward leaderboard, the issue map and the website's contact form,
+without signing in."""
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.contact import CONTACT_RATE_LIMIT
 from app.constants.enums import IssueStatus
 from app.core.database import get_async_session
+from app.core.rate_limit import limiter
 from app.schemas.api_response_schemas import ApiResponse
+from app.schemas.contact_schemas import ContactMessageRequest
 from app.schemas.public_schemas import PublicIssueMarker, WardLeaderboardEntry
-from app.services import public_service
+from app.services import contact_service, public_service
 
 router = APIRouter(prefix="/public", tags=["Public"])
+
+CONTACT_SENT_MESSAGE = "Thank you. Your message has reached our team, and we will reply by email."
 
 
 @router.get(
@@ -56,3 +62,19 @@ async def list_map_markers(
         limit=limit,
     )
     return ApiResponse(data=markers)
+
+
+@router.post(
+    "/contact",
+    response_model=ApiResponse[None],
+    summary="Send a message from the website's contact form to the support team",
+    responses={
+        422: {"description": "A missing or invalid name, email, phone or message"},
+        429: {"description": "More than 5 messages an hour from one address"},
+        503: {"description": "The email could not be sent"},
+    },
+)
+@limiter.limit(CONTACT_RATE_LIMIT)
+async def send_contact_message(request: Request, body: ContactMessageRequest) -> ApiResponse[None]:
+    await contact_service.send_contact_message(body)
+    return ApiResponse(message=CONTACT_SENT_MESSAGE)

@@ -171,7 +171,7 @@ tests/                    pytest on real Postgres; helpers in tests/conftest.py 
   admin CSV export (`issue_export_service`; formula-looking cells are neutralised), the admin auto-assign sweep
   (`auto_assign_waiting_issue` in `issue_command_service`, also used after a reopen), geofences and geofence broadcasts
   (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), first-run setup
-  (`setup_service`, under an advisory lock), the public leaderboard and map (`public_service`; the leaderboard
+  (`setup_service`, under an advisory lock), the website's contact form (`contact_service`, sent by `email_service.send_contact_message`), the public leaderboard and map (`public_service`; the leaderboard
   shares `ward_health_service.list_ward_stats`), health probes (`health_service`, `app/api/health_routes.py`), offline sync (`sync_service`: each action
   goes through the online service, claimed in `synced_actions` in the same transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
   push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
