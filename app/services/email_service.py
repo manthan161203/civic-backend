@@ -1,7 +1,7 @@
 """Email Service — Worker Invitations, One-Time Codes and Contact Messages
 =======================================================================
 
-Sends three kinds of email over SMTP, each as plaintext + HTML in the Civic look:
+Sends three kinds of email over SMTP, each as plaintext + HTML in the Civic Seva look:
 
     send_worker_invitation(to_email, worker_name, phone, temp_password) -> bool
     send_one_time_code(to_email, code, purpose) -> bool   # sign-in and password-reset codes
@@ -24,91 +24,101 @@ import ssl
 from datetime import timedelta
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid, parseaddr
-
 from typing import Any
+from urllib.parse import quote
 
 import aiosmtplib
 
 from app.constants.contact import CONTACT_TOPIC_LABELS
 from app.core.config import settings
 from app.core.logger import get_logger
-from app.core.time import now_utc
+from app.core.time import now_local, now_utc
 from app.schemas.contact_schemas import ContactMessageRequest
 from app.services.otp_service import OTP_EXPIRY_MINUTES, OtpPurpose
 from app.utils.email_masking import mask_email
 
 logger = get_logger("email_service")
 
-INVITATION_SUBJECT = "Your Civic worker account is ready"
+INVITATION_SUBJECT = "Your Civic Seva worker account is ready"
 INVITATION_VALID_DAYS = 7
-SENDER_DISPLAY_NAME = "Civic"
+SENDER_DISPLAY_NAME = "Civic Seva"
 # The SMTP port that is TLS from the first byte; every other port negotiates with STARTTLS.
 IMPLICIT_TLS_PORT = 465
 # A request waits on this send, so a mail server that hangs must not hold it for long.
 SMTP_TIMEOUT_SECONDS = 20
 
-# The light and dark palettes of packages/ui-tokens in civic-frontend, so the email looks like the
+# The Civic Seva 2.0 palettes of packages/ui-tokens in civic-frontend, so the email looks like the
 # console and the app. Copied as hex values: mail clients cannot read the CSS variables the web
 # uses. Inline styles carry the light palette; the dark one is applied by the <style> block in
 # clients that support prefers-color-scheme, and by Outlook's data-ogsc / data-ogsb hooks.
+# Every text colour meets WCAG AA on the background it is drawn on, in both palettes.
 EMAIL_COLORS = {
-    "canvas": "#f8fafc",
+    "canvas": "#f6f8fc",
     "surface": "#ffffff",
-    "surface-tint": "#eff4ff",
-    "border": "#e5e7eb",
-    "ink": "#111827",
-    "ink-muted": "#4b5563",
-    "ink-subtle": "#6b7280",
+    "surface-alt": "#f6f8fc",
+    "surface-tint": "#f8faff",
+    "footer": "#fbfcfe",
+    "border": "#e6eaf2",
+    "border-strong": "#dbe3f0",
+    "divider": "#eef1f6",
+    "ink": "#0b1220",
+    "ink-muted": "#3b4559",
+    "ink-subtle": "#5f6880",
     "primary": "#1d4ed8",
-    "primary-strong": "#1e3a8a",
-    "primary-soft": "#eff4ff",
+    "primary-bright": "#2563eb",
+    "primary-deep": "#1e3a8a",
+    "primary-soft": "#eef3ff",
+    "sky": "#0ea5e9",
     "on-primary": "#ffffff",
-    "warning": "#92400e",
-    "warning-soft": "#fef3c7",
-    "warning-strong": "#78350f",
+    "saffron": "#f59e0b",
+    "saffron-soft": "#fff4dc",
+    "saffron-text": "#b45309",
+    "saffron-strong": "#92400e",
 }
 EMAIL_DARK_COLORS = {
-    "canvas": "#070b14",
-    "surface": "#0b1020",
+    "canvas": "#0b1220",
+    "surface": "#111a2e",
+    "surface-alt": "#0f1729",
     "surface-tint": "#16224a",
-    "border": "#222a3d",
+    "footer": "#0f1729",
+    "border": "#22304a",
+    "divider": "#18223a",
     "ink": "#e8ecf5",
     "ink-muted": "#a3acbf",
-    "ink-subtle": "#8a93a8",
+    "ink-subtle": "#8f98ad",
     "primary": "#7aa2ff",
-    "warning-soft": "#3a2a0b",
-    "warning-strong": "#fde68a",
+    "primary-soft": "#16224a",
+    "saffron-text": "#fbbf24",
+    "saffron-soft": "#3a2a0b",
+    "saffron-strong": "#fde68a",
 }
-# The header keeps its brand blue in dark mode; these are its text tints on that blue.
-HERO_EYEBROW_COLOR = "#bfd1ff"
-HERO_SUBTITLE_COLOR = "#dbe5ff"
 EMAIL_FONT = (
     "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 )
 EMAIL_MONO_FONT = "'IBM Plex Mono', SFMono-Regular, Menlo, Consolas, monospace"
+# Outlook for Windows drops the whole stack when its first font is not installed, so it gets its own.
+EMAIL_OUTLOOK_FONT = "'Segoe UI', Arial, sans-serif"
 
 # The words of each one-time-code email, by what the code is for. Phone-number changes are
 # never emailed: their code proves the user has the new phone, which an email cannot.
 _CODE_EMAIL_COPY: dict[OtpPurpose, dict[str, str]] = {
     OtpPurpose.LOGIN: {
-        "subject": "{code} is your Civic sign-in code",
-        "eyebrow": "Sign-in code",
+        "subject": "{code} is your Civic Seva sign-in code",
         "headline": "Your sign-in code",
-        "subtitle": "Enter this code in the Civic app to sign in.",
-        "ignore": "If you did not try to sign in, ignore this email: nobody can sign in "
-        "without this code.",
-        "reason": "You are receiving this because someone asked to sign in to Civic with the "
+        "subtitle": "Enter this code in the Civic Seva app to sign in.",
+        "ignore": "You can ignore this email. Someone may have typed your address by mistake, "
+        "and nobody can sign in without this code.",
+        "reason": "You are receiving this because someone asked to sign in to Civic Seva with the "
         "phone number on your account.",
     },
     OtpPurpose.PASSWORD_RESET: {
-        "subject": "{code} is your Civic password reset code",
-        "eyebrow": "Password reset",
+        "subject": "{code} is your Civic Seva password reset code",
         "headline": "Reset your password",
-        "subtitle": "Enter this code in the Civic app to choose a new password.",
-        "ignore": "If you did not ask to reset your password, ignore this email: your password "
-        "stays the same.",
+        "subtitle": "Enter this code in the Civic Seva app to choose a new password.",
+        "ignore": "You can ignore this email. Someone may have typed your address by mistake, "
+        "and your password stays the same.",
         "reason": "You are receiving this because someone asked to reset the password of your "
-        "Civic account.",
+        "Civic Seva account.",
     },
 }
 
@@ -269,7 +279,7 @@ def build_contact_message(contact: ContactMessageRequest) -> EmailMessage:
 
 def _build_contact_text_email(contact: ContactMessageRequest, topic: str) -> str:
     return (
-        "A message from the Civic website's contact form.\n\n"
+        "A message from the Civic Seva website's contact form.\n\n"
         f"Name:  {contact.name}\n"
         f"Email: {contact.email}\n"
         f"Phone: {contact.phone or '(not given)'}\n"
@@ -280,31 +290,56 @@ def _build_contact_text_email(contact: ContactMessageRequest, topic: str) -> str
 
 
 def _build_contact_html_email(contact: ContactMessageRequest, topic: str) -> str:
-    """The HTML part: who wrote, then their message with its line breaks kept, all escaped."""
+    """The HTML part: who wrote, then their message with its line breaks kept, all escaped.
+
+    Every value here was typed by a website visitor, so each one goes through ``html.escape``
+    before it reaches the markup, the reply link included.
+    """
     colors = EMAIL_COLORS
+    safe_email = html.escape(contact.email, quote=True)
+    email_link_html = (
+        f'<a href="mailto:{safe_email}" class="civic-link" '
+        f'style="color:{colors["primary"]};text-decoration:none;">{safe_email}</a>'
+    )
     rows = [
-        ("Name", contact.name),
-        ("Email", contact.email),
-        ("Phone", contact.phone or "(not given)"),
-        ("Topic", topic),
+        ("From", f'<strong style="font-weight:700;">{html.escape(contact.name)}</strong>'),
+        ("Email", email_link_html),
+        ("Phone", html.escape(contact.phone or "(not given)")),
+        ("Topic", html.escape(topic)),
+        ("Received", html.escape(now_local().strftime("%a %d %b %Y, %H:%M %Z"))),
     ]
     details_html = "".join(
-        f'<tr><td class="civic-subtle" style="padding:4px 12px 4px 0;font-size:13px;color:{colors["ink-subtle"]};">{label}</td>'
-        f'<td class="civic-ink" style="padding:4px 0;font-size:14px;color:{colors["ink"]};">{html.escape(value)}</td></tr>'
-        for label, value in rows
+        f"""<tr>
+<td valign="top" width="96" class="civic-subtle" style="width:96px;padding:5px 12px 5px 0;font-size:14px;line-height:20px;color:{colors["ink-subtle"]};">{label}</td>
+<td valign="top" class="civic-ink" style="padding:5px 0;font-size:14px;line-height:20px;color:{colors["ink"]};word-break:break-word;">{value_html}</td>
+</tr>"""
+        for label, value_html in rows
     )
     message_html = html.escape(contact.message).replace("\n", "<br>")
-    body_html = f"""<table role="presentation" cellpadding="0" cellspacing="0" border="0">{details_html}</table>
-<div class="civic-tint civic-ink" style="margin-top:16px;padding:16px 18px;background-color:{colors["surface-tint"]};border:1px solid {colors["border"]};border-radius:12px;font-size:15px;line-height:22px;color:{colors["ink"]};">{message_html}</div>"""
+    first_name = contact.name.split()[0] if contact.name.split() else contact.name
+    reply_link = "mailto:" + quote(contact.email, safe="@") + "?subject=" + quote(f"Re: {topic}")
+    body_html = f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="civic-panel" bgcolor="{colors["surface-alt"]}" style="background-color:{colors["surface-alt"]};border:1px solid {colors["border"]};border-radius:14px;">
+<tr><td style="padding:12px 18px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{details_html}</table>
+</td></tr>
+</table>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:20px;">
+<tr><td class="civic-tint civic-muted" bgcolor="{colors["surface-tint"]}" style="padding:16px 18px;background-color:{colors["surface-tint"]};border:1px solid {colors["border"]};border-radius:14px;font-size:15px;line-height:26px;color:{colors["ink-muted"]};word-break:break-word;">{message_html}</td></tr>
+</table>
+
+{_build_button_html(reply_link, f"Reply to {first_name}")}
+<p class="civic-subtle" style="margin:14px 0 0 0;font-size:13px;line-height:20px;color:{colors["ink-subtle"]};">Replying goes straight to the sender: their address is in Reply-To.</p>"""
     return _build_html_layout(
         title=f"Website contact: {topic}",
         preheader=f"{contact.name} wrote about: {topic}",
-        eyebrow="Website contact form",
+        header_chip="Website contact form",
+        eyebrow=f"New message · {topic}",
         headline_html=html.escape(f"Message from {contact.name}"),
-        subtitle="Reply to this email to answer them directly.",
+        intro="Sent through the contact form on the Civic Seva website.",
         body_html=body_html,
-        closing_note="Sent from the contact form on the Civic website.",
-        reason="You receive this because this address is the Civic support mailbox.",
+        card_footer="You receive this because this address is the Civic Seva support mailbox.",
+        is_automated=False,
     )
 
 
@@ -383,12 +418,14 @@ def _sender_domain(sender: str) -> str | None:
 def _build_text_email(worker_name: str, phone: str, temp_password: str) -> str:
     """The plaintext part: the same content as the HTML part, in the same order."""
     name = worker_name.strip().title() if worker_name and worker_name.strip() else ""
-    headline = f"Welcome to the Civic team, {name}" if name else "Welcome to the Civic team"
+    headline = (
+        f"Welcome to the Civic Seva team, {name}" if name else "Welcome to the Civic Seva team"
+    )
     expiry_date = _format_expiry_date()
 
     return f"""{headline}
 
-Your Civic worker account is ready. Sign in to the Civic app with these details.
+Your Civic Seva worker account is ready. Sign in to the Civic Seva app with these details.
 
   Phone number:        {phone}
   Temporary password:  {temp_password}
@@ -396,18 +433,18 @@ Your Civic worker account is ready. Sign in to the Civic app with these details.
 Choose a new password by {expiry_date}. The app asks you to the first time you sign in,
 and an account still using this password after that date is deactivated.
 
-Get the Civic app: {settings.APP_DOWNLOAD_URL}
+Get the Civic Seva app: {settings.APP_DOWNLOAD_URL}
 
 Your first five minutes
   1. Sign in with your phone number and the temporary password.
   2. Choose your own password when the app asks.
   3. Complete your profile, then start accepting tasks.
 
-Civic will never ask for this password by phone, SMS or email.
+Civic Seva will never ask for this password by phone, SMS or email.
 
 Need help? Email {settings.SUPPORT_EMAIL} or visit {settings.APP_HELP_URL}
 
-You are receiving this because an administrator added you to Civic as a worker.
+You are receiving this because an administrator added you to Civic Seva as a worker.
 This is an automated message; replies are not monitored."""
 
 
@@ -423,8 +460,11 @@ def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
         quote=True,
     )
     safe_password = html.escape(temp_password)
-    download_url = html.escape(settings.APP_DOWNLOAD_URL, quote=True)
     colors = EMAIL_COLORS
+    label_style = (
+        f"font-size:11px;line-height:16px;font-weight:700;letter-spacing:0.8px;"
+        f"text-transform:uppercase;color:{colors['ink-subtle']};"
+    )
 
     steps = (
         "Sign in with your phone number and the temporary password.",
@@ -433,50 +473,45 @@ def _build_html_email(worker_name: str, phone: str, temp_password: str) -> str:
     )
     step_rows = "".join(
         f"""<tr>
-<td width="36" valign="top" style="padding:0 12px 14px 0;"><div style="width:26px;height:26px;line-height:26px;border-radius:13px;background-color:{colors["primary"]};color:{colors["on-primary"]};font-size:13px;font-weight:700;text-align:center;">{number}</div></td>
-<td valign="top" class="civic-muted" style="padding:3px 0 14px 0;font-size:15px;line-height:21px;color:{colors["ink-muted"]};">{text}</td>
+<td width="40" valign="top" style="width:40px;padding:0 0 14px 0;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td width="28" height="28" align="center" valign="middle" class="civic-chip" bgcolor="{colors["primary-soft"]}" style="width:28px;height:28px;border-radius:14px;background-color:{colors["primary-soft"]};color:{colors["primary"]};font-size:13px;line-height:28px;font-weight:800;">{number}</td></tr></table>
+</td>
+<td valign="top" class="civic-muted" style="padding:4px 0 14px 0;font-size:15px;line-height:21px;color:{colors["ink-muted"]};">{text}</td>
 </tr>"""
         for number, text in enumerate(steps, start=1)
     )
-    body_html = f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="civic-tint" style="background-color:{colors["surface-tint"]};border:1px solid {colors["border"]};border-radius:12px;">
-<tr><td style="padding:18px 20px;">
-<div class="civic-subtle" style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{colors["ink-subtle"]};">Phone number</div>
+    body_html = f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="civic-panel" bgcolor="{colors["surface-alt"]}" style="background-color:{colors["surface-alt"]};border:1px solid {colors["border"]};border-radius:16px;">
+<tr><td style="padding:18px 22px;">
+<div class="civic-subtle" style="{label_style}">Phone number</div>
 <div style="padding-top:4px;font-size:17px;line-height:24px;font-weight:600;"><a href="{phone_link}" class="civic-ink" style="color:{colors["ink"]};text-decoration:none;">{safe_phone}</a></div>
 </td></tr>
-<tr><td style="padding:0 20px;"><div class="civic-rule" style="border-top:1px solid {colors["border"]};font-size:0;line-height:0;">&nbsp;</div></td></tr>
-<tr><td style="padding:18px 20px;">
-<div class="civic-subtle" style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{colors["ink-subtle"]};">Temporary password</div>
-<div class="civic-ink" style="padding-top:6px;font-family:{EMAIL_MONO_FONT};font-size:24px;line-height:30px;font-weight:600;letter-spacing:1.5px;color:{colors["ink"]};">{safe_password}</div>
+<tr><td style="padding:0 22px;"><div class="civic-rule" style="border-top:1px solid {colors["border"]};font-size:0;line-height:0;">&nbsp;</div></td></tr>
+<tr><td style="padding:18px 22px;">
+<div class="civic-subtle" style="{label_style}">Temporary password</div>
+<div class="civic-ink civic-mono" style="padding-top:6px;font-family:{EMAIL_MONO_FONT};font-size:24px;line-height:30px;font-weight:600;letter-spacing:1.5px;color:{colors["ink"]};word-break:break-all;">{safe_password}</div>
 </td></tr>
 </table>
 
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;">
-<tr><td class="civic-warning" style="background-color:{colors["warning-soft"]};border-left:4px solid {colors["warning"]};border-radius:8px;padding:14px 16px;font-size:14px;line-height:21px;color:{colors["warning-strong"]};">
-<strong>Choose your own password by {expiry_date}.</strong> The app asks you to the first time you sign in, and an account still using this password after that date is deactivated.
-</td></tr>
-</table>
+{_build_notice_html(f"<strong>Choose your own password by {expiry_date}.</strong> The app asks you to the first time you sign in, and an account still using this password after that date is deactivated.")}
 
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
-<tr><td align="center" bgcolor="{colors["primary"]}" style="border-radius:10px;background-color:{colors["primary"]};">
-<a href="{download_url}" style="display:block;padding:15px 24px;font-size:16px;font-weight:700;color:{colors["on-primary"]};text-decoration:none;border-radius:10px;">Get the Civic app</a>
-</td></tr>
-</table>
+{_build_button_html(settings.APP_DOWNLOAD_URL, "Get the Civic Seva app", is_full_width=True)}
 
 <h2 class="civic-ink" style="margin:32px 0 16px 0;font-size:17px;line-height:23px;font-weight:700;color:{colors["ink"]};">Your first five minutes</h2>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 {step_rows}
-</table>"""
+</table>
+
+<p class="civic-subtle" style="margin:10px 0 0 0;font-size:13px;line-height:20px;color:{colors["ink-subtle"]};">Civic Seva will never ask for this password by phone, SMS or email. Keep it to yourself until you have changed it.</p>"""
 
     return _build_html_layout(
         title=INVITATION_SUBJECT,
-        preheader=f"Your Civic worker account is ready. Choose your own password by {expiry_date}.",
-        eyebrow="Worker invitation",
-        headline_html=f"Welcome to the team, {name}" if name else "Welcome to the Civic team",
-        subtitle="Your worker account is ready. Sign in to the Civic app with the details below.",
+        preheader=f"Your Civic Seva worker account is ready. Choose your own password by {expiry_date}.",
+        header_chip="Worker invitation",
+        headline_html=f"Welcome to the team, {name}" if name else "Welcome to the Civic Seva team",
+        intro="Your worker account is ready. Sign in to the Civic Seva app with the details below.",
         body_html=body_html,
-        closing_note="Civic will never ask for this password by phone, SMS or email. Keep it "
-        "to yourself until you have changed it.",
-        reason="You are receiving this because an administrator added you to Civic as a worker.",
+        card_footer="You are receiving this because an administrator added you to Civic Seva as a "
+        "worker.",
     )
 
 
@@ -497,9 +532,11 @@ def _build_code_text_email(code: str, copy: dict[str, str]) -> str:
 
   {code}
 
-The code expires in {OTP_EXPIRY_MINUTES} minutes and works once. Civic will never ask you for it.
+The code expires in {OTP_EXPIRY_MINUTES} minutes and works once.
 
-{copy["ignore"]}
+Never share this code. Civic Seva will never ask you for it, by phone, SMS or email.
+
+Didn't ask for this? {copy["ignore"]}
 
 Need help? Email {settings.SUPPORT_EMAIL} or visit {settings.APP_HELP_URL}
 
@@ -508,29 +545,65 @@ This is an automated message; replies are not monitored."""
 
 
 def _build_code_html_email(code: str, copy: dict[str, str]) -> str:
-    """The HTML part of a code email: the code large, in its own card."""
+    """The HTML part of a code email: the code as a row of digit boxes, in its own panel.
+
+    The boxes are inline-block spans with nothing between them, so selecting the row copies the
+    code as one string. Outlook for Windows cannot size a span, so it gets the plain code instead.
+    """
     colors = EMAIL_COLORS
     safe_code = html.escape(code)
-    body_html = f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="civic-tint" style="background-color:{colors["surface-tint"]};border:1px solid {colors["border"]};border-radius:12px;">
-<tr><td align="center" style="padding:24px 20px 8px 20px;">
-<div class="civic-subtle" style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:{colors["ink-subtle"]};">Your code</div>
-<div class="civic-ink" style="padding-top:8px;font-family:{EMAIL_MONO_FONT};font-size:36px;line-height:44px;font-weight:700;letter-spacing:8px;color:{colors["ink"]};">{safe_code}</div>
+    digit_boxes_html = "".join(
+        f'<span class="civic-digit" style="display:inline-block;width:48px;height:60px;'
+        f"margin:4px 3px;border:1px solid {colors['border-strong']};border-radius:14px;"
+        f"background-color:{colors['surface']};font-family:{EMAIL_FONT};font-size:30px;"
+        f"line-height:60px;font-weight:800;color:{colors['primary']};text-align:center;"
+        f'vertical-align:middle;">{html.escape(character)}</span>'
+        for character in code
+    )
+    body_html = f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="civic-panel" bgcolor="{colors["surface-alt"]}" style="background-color:{colors["surface-alt"]};border:1px solid {colors["border"]};border-radius:16px;">
+<tr><td align="center" class="civic-code-pad" style="padding:18px 12px;">
+<!--[if mso]><div style="font-family:Consolas,monospace;font-size:36px;line-height:44px;font-weight:700;letter-spacing:8px;color:{colors["primary"]};">{safe_code}</div><![endif]-->
+<!--[if !mso]><!--><div>{digit_boxes_html}</div><!--<![endif]-->
 </td></tr>
-<tr><td align="center" class="civic-muted" style="padding:4px 20px 22px 20px;font-size:14px;line-height:20px;color:{colors["ink-muted"]};">It expires in {OTP_EXPIRY_MINUTES} minutes and works once.</td></tr>
-</table>"""
+<tr><td align="center" class="civic-muted" style="padding:0 20px 18px 20px;font-size:14px;line-height:20px;color:{colors["ink-muted"]};">It expires in {OTP_EXPIRY_MINUTES} minutes and works once.</td></tr>
+</table>
+
+<p class="civic-subtle" style="margin:24px 0 0 0;font-size:14px;line-height:22px;color:{colors["ink-subtle"]};"><strong class="civic-muted" style="color:{colors["ink-muted"]};">Didn't ask for this?</strong> {html.escape(copy["ignore"])}</p>
+
+{_build_notice_html("<strong>Never share this code.</strong> Civic Seva will never ask you for this code, by phone, SMS or email.", top_margin_px=24)}"""
     return _build_html_layout(
         title=copy["subject"].format(code=safe_code),
         preheader=f"{copy['subtitle']} It expires in {OTP_EXPIRY_MINUTES} minutes.",
-        eyebrow=copy["eyebrow"],
         headline_html=html.escape(copy["headline"]),
-        subtitle=copy["subtitle"],
+        intro=copy["subtitle"],
         body_html=body_html,
-        closing_note=f"Civic will never ask you for this code. {copy['ignore']}",
-        reason=copy["reason"],
+        card_footer=copy["reason"],
     )
 
 
 # ── The shared layout ─────────────────────────────────────────────────────────
+
+
+def _build_notice_html(message_html: str, *, top_margin_px: int = 16) -> str:
+    """A soft saffron box for the one thing the reader must not miss. ``message_html`` is
+    trusted markup built by this module, never user input."""
+    colors = EMAIL_COLORS
+    return f"""<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:{top_margin_px}px;">
+<tr><td class="civic-warning" bgcolor="{colors["saffron-soft"]}" style="background-color:{colors["saffron-soft"]};border-radius:14px;padding:14px 16px;font-size:14px;line-height:21px;color:{colors["saffron-strong"]};">{message_html}</td></tr>
+</table>"""
+
+
+def _build_button_html(url: str, label: str, *, is_full_width: bool = False) -> str:
+    """The brand's pill button. Outlook for Windows draws it square, on the solid bgcolor."""
+    colors = EMAIL_COLORS
+    safe_url = html.escape(url, quote=True)
+    width_attribute = ' width="100%"' if is_full_width else ""
+    link_display = "block" if is_full_width else "inline-block"
+    return f"""<table role="presentation"{width_attribute} cellpadding="0" cellspacing="0" border="0" style="margin-top:24px;">
+<tr><td align="center" bgcolor="{colors["primary"]}" style="border-radius:999px;background-color:{colors["primary"]};background-image:linear-gradient(135deg,{colors["primary"]} 0%,{colors["primary-bright"]} 100%);">
+<a href="{safe_url}" style="display:{link_display};padding:14px 26px;font-family:{EMAIL_FONT};font-size:15px;line-height:20px;font-weight:700;color:{colors["on-primary"]};text-decoration:none;border-radius:999px;">{html.escape(label)}</a>
+</td></tr>
+</table>"""
 
 
 def _build_dark_mode_css() -> str:
@@ -542,16 +615,30 @@ def _build_dark_mode_css() -> str:
         ".civic-card": (
             f"background-color:{dark['surface']} !important;border-color:{dark['border']} !important;"
         ),
+        ".civic-panel": (
+            f"background-color:{dark['surface-alt']} !important;border-color:{dark['border']} !important;"
+        ),
         ".civic-tint": (
             f"background-color:{dark['surface-tint']} !important;border-color:{dark['border']} !important;"
+        ),
+        ".civic-footer": (
+            f"background-color:{dark['footer']} !important;border-color:{dark['divider']} !important;"
+        ),
+        ".civic-digit": (
+            f"background-color:{dark['surface']} !important;border-color:{dark['border']} !important;"
+            f"color:{dark['primary']} !important;"
+        ),
+        ".civic-chip": (
+            f"background-color:{dark['primary-soft']} !important;color:{dark['primary']} !important;"
         ),
         ".civic-ink": f"color:{dark['ink']} !important;",
         ".civic-muted": f"color:{dark['ink-muted']} !important;",
         ".civic-subtle": f"color:{dark['ink-subtle']} !important;",
         ".civic-link": f"color:{dark['primary']} !important;",
+        ".civic-eyebrow": f"color:{dark['saffron-text']} !important;",
         ".civic-rule": f"border-color:{dark['border']} !important;",
         ".civic-warning": (
-            f"background-color:{dark['warning-soft']} !important;color:{dark['warning-strong']} !important;"
+            f"background-color:{dark['saffron-soft']} !important;color:{dark['saffron-strong']} !important;"
         ),
     }
     media_rules = "".join(f"{selector}{{{body}}}" for selector, body in rules.items())
@@ -566,77 +653,103 @@ def _build_html_layout(
     *,
     title: str,
     preheader: str,
-    eyebrow: str,
     headline_html: str,
-    subtitle: str,
+    intro: str,
     body_html: str,
-    closing_note: str,
-    reason: str,
+    card_footer: str,
+    header_chip: str | None = None,
+    eyebrow: str | None = None,
+    is_automated: bool = True,
 ) -> str:
-    """Every Civic email: the brand header, one card, the closing note and the footer.
+    """Every Civic Seva email: the brand row, one card with the brand stripe, and the footer.
 
-    One column of tables with inline styles, so Gmail, Outlook and Apple Mail render it alike;
-    the <style> block only adds dark mode and the narrow-screen padding, and the email still
-    reads correctly where a client drops it. ``headline_html`` and ``body_html`` are already
-    escaped by the caller; the other strings are escaped here.
+    One 600px column of tables with inline styles, so Gmail, Outlook and Apple Mail render it
+    alike; the <style> block only adds dark mode and the narrow-screen sizes, and the email still
+    reads correctly where a client drops it. The logo tile is drawn in HTML: no image is loaded.
+    ``headline_html`` and ``body_html`` are already escaped by the caller; the other strings are
+    escaped here. ``is_automated`` is False for mail whose replies someone does read.
     """
     colors = EMAIL_COLORS
     help_url = html.escape(settings.APP_HELP_URL, quote=True)
     support_email = html.escape(settings.SUPPORT_EMAIL, quote=True)
+    chip_html = (
+        f"""<td align="right" valign="middle" style="padding-left:12px;"><span class="civic-chip" style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:{colors["primary-soft"]};font-size:12px;line-height:16px;font-weight:700;color:{colors["primary"]};white-space:nowrap;">{html.escape(header_chip)}</span></td>"""
+        if header_chip
+        else ""
+    )
+    eyebrow_html = (
+        f"""<div class="civic-eyebrow" style="padding-bottom:8px;font-size:13px;line-height:18px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;color:{colors["saffron-text"]};">{html.escape(eyebrow)}</div>"""
+        if eyebrow
+        else ""
+    )
+    if is_automated:
+        footer_html = (
+            f'Need help? Email <a href="mailto:{support_email}" class="civic-link" '
+            f'style="color:{colors["primary"]};text-decoration:none;">{support_email}</a> '
+            f'or visit the <a href="{help_url}" class="civic-link" '
+            f'style="color:{colors["primary"]};text-decoration:none;">help centre</a>.<br>'
+            "© Civic Seva · This is an automated message; replies are not monitored."
+        )
+    else:
+        footer_html = "© Civic Seva"
 
     return f"""<!DOCTYPE html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
 <meta name="color-scheme" content="light dark">
 <meta name="supported-color-schemes" content="light dark">
 <title>{html.escape(title)}</title>
+<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><style>body,table,td,div,p,a,span,h1,h2,strong{{font-family:{EMAIL_OUTLOOK_FONT} !important;}}.civic-mono{{font-family:Consolas,'Courier New',monospace !important;}}</style><![endif]-->
 <style>
 :root{{color-scheme:light dark;supported-color-schemes:light dark;}}
 body{{margin:0;padding:0;-webkit-text-size-adjust:100%;}}
-@media (max-width:600px){{.civic-pad{{padding-left:24px !important;padding-right:24px !important;}}.civic-headline{{font-size:24px !important;line-height:30px !important;}}}}
+@media (max-width:600px){{.civic-pad{{padding-left:24px !important;padding-right:24px !important;}}.civic-headline{{font-size:23px !important;line-height:29px !important;}}.civic-code-pad{{padding:16px 4px !important;}}.civic-digit{{width:32px !important;height:44px !important;line-height:44px !important;font-size:22px !important;margin:3px 2px !important;border-radius:10px !important;}}}}
 {_build_dark_mode_css()}
 </style>
 </head>
 <body class="civic-canvas" style="margin:0;padding:0;background-color:{colors["canvas"]};">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;">{html.escape(preheader)}&#8199;&#847;&#8199;&#847;&#8199;&#847;&#8199;&#847;</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="civic-canvas" style="background-color:{colors["canvas"]};">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="civic-canvas" bgcolor="{colors["canvas"]}" style="background-color:{colors["canvas"]};">
 <tr><td align="center" style="padding:32px 12px;font-family:{EMAIL_FONT};">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:580px;">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
 
-<tr><td class="civic-card" style="background-color:{colors["surface"]};border:1px solid {colors["border"]};border-radius:16px;overflow:hidden;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-
-<tr><td class="civic-pad" bgcolor="{colors["primary"]}" style="background-color:{colors["primary"]};background-image:linear-gradient(135deg,{colors["primary"]} 0%,{colors["primary-strong"]} 100%);padding:32px 40px 36px 40px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-<td width="34" height="34" align="center" valign="middle" style="width:34px;height:34px;border-radius:9px;background-color:{colors["on-primary"]};color:{colors["primary"]};font-size:18px;font-weight:800;">C</td>
-<td style="padding-left:10px;font-size:17px;font-weight:700;color:{colors["on-primary"]};">Civic</td>
+<tr><td style="padding:0 4px 16px 4px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+<td valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="34" height="34" align="center" valign="middle" bgcolor="{colors["primary"]}" style="width:34px;height:34px;border-radius:10px;background-color:{colors["primary"]};background-image:linear-gradient(135deg,{colors["primary-deep"]} 0%,{colors["primary"]} 55%,{colors["sky"]} 100%);color:{colors["on-primary"]};font-size:18px;line-height:34px;font-weight:800;">C</td>
+<td valign="middle" class="civic-ink" style="padding-left:10px;font-size:18px;line-height:24px;font-weight:800;letter-spacing:-0.3px;color:{colors["ink"]};">Civic Seva</td>
+</tr></table></td>
+{chip_html}
 </tr></table>
-<div style="padding-top:28px;font-size:12px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:{HERO_EYEBROW_COLOR};">{html.escape(eyebrow)}</div>
-<h1 class="civic-headline" style="margin:8px 0 0 0;font-size:28px;line-height:34px;font-weight:800;color:{colors["on-primary"]};">{headline_html}</h1>
-<p style="margin:10px 0 0 0;font-size:16px;line-height:23px;color:{HERO_SUBTITLE_COLOR};">{html.escape(subtitle)}</p>
 </td></tr>
 
-<tr><td class="civic-pad" style="padding:32px 40px 8px 40px;">
+<tr><td class="civic-card" bgcolor="{colors["surface"]}" style="background-color:{colors["surface"]};border:1px solid {colors["border"]};border-radius:20px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+
+<tr><td height="6" bgcolor="{colors["primary"]}" style="height:6px;font-size:0;line-height:0;border-radius:20px 20px 0 0;background-color:{colors["primary"]};background-image:linear-gradient(90deg,{colors["primary"]} 0%,{colors["sky"]} 55%,{colors["saffron"]} 100%);">&nbsp;</td></tr>
+
+<tr><td class="civic-pad" style="padding:36px 40px 36px 40px;">
+{eyebrow_html}<h1 class="civic-ink civic-headline" style="margin:0 0 10px 0;font-size:26px;line-height:32px;font-weight:800;letter-spacing:-0.5px;color:{colors["ink"]};">{headline_html}</h1>
+<p class="civic-muted" style="margin:0 0 24px 0;font-size:16px;line-height:25px;color:{colors["ink-muted"]};">{html.escape(intro)}</p>
 {body_html}
 </td></tr>
 
-<tr><td class="civic-pad" style="padding:8px 40px 32px 40px;">
-<div class="civic-rule civic-subtle" style="border-top:1px solid {colors["border"]};padding-top:20px;font-size:13px;line-height:20px;color:{colors["ink-subtle"]};">{html.escape(closing_note)}</div>
-</td></tr>
+<tr><td class="civic-pad civic-footer civic-subtle" bgcolor="{colors["footer"]}" style="padding:18px 40px;border-top:1px solid {colors["divider"]};border-radius:0 0 20px 20px;background-color:{colors["footer"]};font-size:12px;line-height:19px;color:{colors["ink-subtle"]};">{html.escape(card_footer)}</td></tr>
 
 </table>
 </td></tr>
 
-<tr><td align="center" class="civic-subtle" style="padding:24px 24px 0 24px;font-size:12px;line-height:19px;color:{colors["ink-subtle"]};">
-Need help? Email <a href="mailto:{support_email}" class="civic-link" style="color:{colors["primary"]};text-decoration:none;">{support_email}</a> or visit the <a href="{help_url}" class="civic-link" style="color:{colors["primary"]};text-decoration:none;">help centre</a>.<br>
-{html.escape(reason)}<br>
-© Civic Platform · This is an automated message; replies are not monitored.
+<tr><td align="center" class="civic-subtle" style="padding:20px 24px 0 24px;font-size:12px;line-height:19px;color:{colors["ink-subtle"]};">
+{footer_html}
 </td></tr>
 
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr>
 </table>
 </body>
