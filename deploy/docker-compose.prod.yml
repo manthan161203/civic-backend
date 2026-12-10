@@ -84,9 +84,10 @@ services:
     cpus: 1.0
     pids_limit: 256
 
-  # ── Mobile web app ──────────────────────────────────────────────────────────
-  # The Expo web build served by nginx (civic-frontend mobile/Dockerfile.web): the app for iPhone
-  # users and browsers, plus /privacy and /delete-account for Google Play.
+  # ── Mobile web app and public website ─────────────────────────────────────────
+  # nginx (civic-frontend mobile/Dockerfile.web) with two servers: on 8080 the Expo web build (the
+  # app for iPhone users and browsers, plus /privacy and /delete-account for Google Play), on 8081
+  # the public website (home page and contact form).
   web:
     image: ${IMAGE_PREFIX:-ghcr.io/manthan161203}/civic-web:${FRONTEND_VERSION:-unreleased}
     build:
@@ -113,6 +114,7 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
       API_DOMAIN: ${API_DOMAIN}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN}
       APP_DOMAIN: ${APP_DOMAIN}

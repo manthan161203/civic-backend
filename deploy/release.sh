@@ -101,15 +101,16 @@ write_versions() {
   mv "$1.tmp" "$1"
 }
 
-# The API answers /health/ready (database and Redis reachable), and the admin console and the
-# web app answer through the internal network. Up to two and a half minutes.
+# The API answers /health/ready (database and Redis reachable), and the admin console, the web
+# app and the website answer through the internal network. Up to two and a half minutes.
 is_healthy() {
   local port
   port="$(read_key PORT .env)"
   for _ in $(seq 1 30); do
     if curl -fsS --max-time 5 "http://127.0.0.1:${port:-8000}/health/ready" >/dev/null 2>&1 \
       && deploy/compose.sh exec -T caddy wget -q -T 5 -O /dev/null http://admin:3000/login \
-      && deploy/compose.sh exec -T caddy wget -q -T 5 -O /dev/null http://web:8080/; then
+      && deploy/compose.sh exec -T caddy wget -q -T 5 -O /dev/null http://web:8080/ \
+      && deploy/compose.sh exec -T caddy wget -q -T 5 -O /dev/null http://web:8081/; then
       return 0
     fi
     sleep 5

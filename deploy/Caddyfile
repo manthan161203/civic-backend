@@ -8,6 +8,26 @@
 	email {$ACME_EMAIL}
 }
 
+# The public website: home page, contact form and the ways in (app, admin). Static files from the
+# `web` container's second server. The only thing its pages may talk to is the API, for the
+# contact form, so the content security policy allows exactly that.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://{$API_DOMAIN}; form-action 'self'; frame-ancestors 'none'; base-uri 'self'"
+	}
+	reverse_proxy web:8081
+}
+
+www.{$SITE_DOMAIN} {
+	redir https://{$SITE_DOMAIN}{uri} permanent
+}
+
 # The API. It sets its own security headers and request-size limit.
 {$API_DOMAIN} {
 	encode zstd gzip
