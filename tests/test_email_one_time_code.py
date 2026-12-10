@@ -1,5 +1,7 @@
 """The sign-in and password-reset code emails."""
 
+import re
+
 import aiosmtplib
 import pytest
 
@@ -42,7 +44,23 @@ async def test_one_time_code_email_carries_the_code_in_both_parts(smtp, purpose,
     html_body = message.get_body(preferencelist=("html",)).get_content()
     assert CODE in text and CODE in html_body
     assert f"{OTP_EXPIRY_MINUTES} minutes" in text
-    assert "Civic will never ask you for this code" in html_body
+    assert "Civic Seva will never ask you for this code" in html_body
+
+
+@pytest.mark.parametrize("purpose", [OtpPurpose.LOGIN, OtpPurpose.PASSWORD_RESET])
+def test_one_time_code_html_shows_one_box_per_digit_that_copies_as_one_string(purpose):
+    message = email_service.build_one_time_code_message(EMAIL, CODE, purpose)
+
+    html_body = message.get_body(preferencelist=("html",)).get_content()
+    text = message.get_body(preferencelist=("plain",)).get_content()
+    digit_boxes = re.findall(r'<span class="civic-digit"[^>]*>([^<]*)</span>', html_body)
+    assert digit_boxes == list(CODE)
+    # Nothing between the boxes, so selecting the row copies the code without gaps.
+    assert re.search(r'</span>\s+<span class="civic-digit"', html_body) is None
+    # Outlook for Windows cannot size the boxes and shows the code as one string instead.
+    assert re.search(rf"<!--\[if mso\]><div[^>]*>{CODE}</div><!\[endif\]-->", html_body)
+    assert f"  {CODE}\n" in text
+    assert "Didn't ask for this?" in html_body and "Didn't ask for this?" in text
 
 
 @pytest.mark.asyncio
