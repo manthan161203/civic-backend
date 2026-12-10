@@ -1,10 +1,11 @@
-"""Email Service — Worker Invitations and One-Time Codes
-=====================================================
+"""Email Service — Worker Invitations, One-Time Codes and Contact Messages
+=======================================================================
 
-Sends two kinds of email over SMTP, each as plaintext + HTML in the Civic look:
+Sends three kinds of email over SMTP, each as plaintext + HTML in the Civic look:
 
     send_worker_invitation(to_email, worker_name, phone, temp_password) -> bool
     send_one_time_code(to_email, code, purpose) -> bool   # sign-in and password-reset codes
+    send_contact_message(contact) -> bool                 # the website's contact form, to support
 
 With ``EMAIL_BACKEND="console"`` the message is logged instead of sent. Both return True on
 success and False on failure; a missing SMTP configuration is a failure, not a success, because
@@ -28,9 +29,11 @@ from typing import Any
 
 import aiosmtplib
 
+from app.constants.contact import CONTACT_TOPIC_LABELS
 from app.core.config import settings
 from app.core.logger import get_logger
 from app.core.time import now_utc
+from app.schemas.contact_schemas import ContactMessageRequest
 from app.services.otp_service import OTP_EXPIRY_MINUTES, OtpPurpose
 from app.utils.email_masking import mask_email
 
@@ -184,6 +187,32 @@ async def send_one_time_code(to_email: str, code: str, purpose: OtpPurpose) -> b
     return await _deliver(message, mask_email(to_email), f"{purpose.value} code email")
 
 
+async def send_contact_message(contact: ContactMessageRequest) -> bool:
+    """Email a message from the website's contact form to SUPPORT_EMAIL.
+
+    The visitor's address is the Reply-To, so answering it is one click. Their message and phone
+    number are never logged, only a masked address.
+
+    Returns:
+        True if the email was sent (or logged by the console backend), False on failure.
+    """
+    if settings.EMAIL_BACKEND == "console":
+        logger.info(
+            "[console] contact message (not actually sent) from %s about %s",
+            mask_email(contact.email),
+            contact.topic.value,
+        )
+        return True
+
+    try:
+        message = build_contact_message(contact)
+    except ValueError:
+        # The schema refuses line breaks in single-line fields; this is the backstop.
+        logger.error("Refused to build a contact email from %s", mask_email(contact.email))
+        return False
+    return await _deliver(message, mask_email(settings.SUPPORT_EMAIL), "contact message")
+
+
 def build_smtp_options() -> dict[str, Any]:
     """Connection settings for aiosmtplib, from the SMTP_* settings."""
     uses_implicit_tls = settings.SMTP_PORT == IMPLICIT_TLS_PORT
@@ -222,6 +251,60 @@ def build_one_time_code_message(to_email: str, code: str, purpose: OtpPurpose) -
         copy["subject"].format(code=code),
         _build_code_text_email(code, copy),
         _build_code_html_email(code, copy),
+    )
+
+
+def build_contact_message(contact: ContactMessageRequest) -> EmailMessage:
+    """A contact-form message to SUPPORT_EMAIL, with the visitor as Reply-To."""
+    topic = CONTACT_TOPIC_LABELS[contact.topic]
+    message = _build_message(
+        settings.SUPPORT_EMAIL,
+        f"Website contact: {topic} — {contact.name}",
+        _build_contact_text_email(contact, topic),
+        _build_contact_html_email(contact, topic),
+    )
+    message["Reply-To"] = formataddr((contact.name, contact.email))
+    return message
+
+
+def _build_contact_text_email(contact: ContactMessageRequest, topic: str) -> str:
+    return (
+        "A message from the Civic website's contact form.\n\n"
+        f"Name:  {contact.name}\n"
+        f"Email: {contact.email}\n"
+        f"Phone: {contact.phone or '(not given)'}\n"
+        f"Topic: {topic}\n\n"
+        f"{contact.message}\n\n"
+        "Reply to this email to answer them directly.\n"
+    )
+
+
+def _build_contact_html_email(contact: ContactMessageRequest, topic: str) -> str:
+    """The HTML part: who wrote, then their message with its line breaks kept, all escaped."""
+    colors = EMAIL_COLORS
+    rows = [
+        ("Name", contact.name),
+        ("Email", contact.email),
+        ("Phone", contact.phone or "(not given)"),
+        ("Topic", topic),
+    ]
+    details_html = "".join(
+        f'<tr><td class="civic-subtle" style="padding:4px 12px 4px 0;font-size:13px;color:{colors["ink-subtle"]};">{label}</td>'
+        f'<td class="civic-ink" style="padding:4px 0;font-size:14px;color:{colors["ink"]};">{html.escape(value)}</td></tr>'
+        for label, value in rows
+    )
+    message_html = html.escape(contact.message).replace("\n", "<br>")
+    body_html = f"""<table role="presentation" cellpadding="0" cellspacing="0" border="0">{details_html}</table>
+<div class="civic-tint civic-ink" style="margin-top:16px;padding:16px 18px;background-color:{colors["surface-tint"]};border:1px solid {colors["border"]};border-radius:12px;font-size:15px;line-height:22px;color:{colors["ink"]};">{message_html}</div>"""
+    return _build_html_layout(
+        title=f"Website contact: {topic}",
+        preheader=f"{contact.name} wrote about: {topic}",
+        eyebrow="Website contact form",
+        headline_html=html.escape(f"Message from {contact.name}"),
+        subtitle="Reply to this email to answer them directly.",
+        body_html=body_html,
+        closing_note="Sent from the contact form on the Civic website.",
+        reason="You receive this because this address is the Civic support mailbox.",
     )
 
 
