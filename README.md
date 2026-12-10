@@ -176,6 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #100 | `feat/official-gujarat-locations` | `scripts/locations_gujarat.csv` is now official Local Government Directory data (34 districts, 310 talukas, every urban ward) built by `scripts/build_lgd_locations.py`; `seed_locations.py` accepts talukas with no wards; `seed_demo.py` import fixed; DEPLOY.md section 10 |
 | #98 | `fix/account-deletion-complete` | Deleting an account also deletes the profile photo file; `scripts/delete_account.py` runs the same deletion for requests sent by email (DEPLOY.md section 9); the Play privacy pages now live on the website |
 | #96 | `fix/release-lock` | One release at a time on the server: `ssh-release.sh` and `release.sh` take `deploy/.release.lock` with `flock` (from before the tag checkout until the release ends), so two approved releases can no longer overwrite each other's recorded versions |
 | #94 | `feat/email-templates-v2` | Sign-in code, worker invitation and contact-form emails redesigned to Civic Seva 2.0 (brand header, digit boxes for the code, soft notice boxes, reply button on contact mail); every email now says "Civic Seva"; new layout tests |

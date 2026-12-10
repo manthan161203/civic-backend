@@ -215,6 +215,25 @@ deploy/compose.sh run --rm api python scripts/delete_account.py --email someone@
 Reply to confirm. The admin console's "delete user" only deactivates an account; it does not
 erase the person's details, so it is not the tool for these requests.
 
+## 10. Refreshing districts, talukas and wards
+
+`scripts/locations_gujarat.csv` comes from the Government of India's Local Government Directory
+(lgdirectory.gov.in). To refresh it, download two reports from Download Directory → "one entity
+at a time", state Gujarat, XLS (each asks for a CAPTCHA): "All Sub-Districts of a State" and
+"Wards of Urban local bodies along with coverage details". Then, on a development machine:
+
+```bash
+uv run python scripts/build_lgd_locations.py --subdistricts <sub-districts.xlsx> \
+    --wards <wards.xlsx> --out scripts/locations_gujarat.csv --cache /tmp/lgd-geocode.json
+```
+
+LGD does not say which taluka a ward is in. The script places a town's wards in the taluka named
+after it, and wards of a city split into several talukas (Ahmedabad, Surat, Vadodara, Rajkot,
+Bhavnagar) in the nearest taluka by map position, so a ward near a taluka border can be filed in
+the neighbouring one. The app cannot move a ward to another taluka, so fix such a ward in the
+CSV (or by SQL) rather than in the admin console. Commit the new CSV, release, then run the seed command
+from section 4: it only adds what is missing and never renames or deletes.
+
 ## Limits to keep in mind
 
 - Brevo's free plan sends 300 emails a day; sign-in codes count against it.
