@@ -116,6 +116,27 @@ async def test_contact_email_goes_to_support_with_visitor_as_reply_to_and_escape
     assert "light<br>Near the school" in html_part
 
 
+async def test_contact_email_escapes_every_visitor_field_in_html():
+    contact = ContactMessageRequest(
+        **contact_body(
+            name="Asha <b>Mehta</b>",
+            email='asha"onmouseover="alert(1)@example.in',
+            message="Broken & dark <img src=x onerror=alert(1)> since Monday",
+        )
+    )
+
+    message = email_service.build_contact_message(contact)
+
+    html_part = message.get_body(preferencelist=("html",)).get_content()
+    assert "<b>" not in html_part
+    assert "Asha &lt;b&gt;Mehta&lt;/b&gt;" in html_part
+    assert '"onmouseover="' not in html_part
+    assert "asha&quot;onmouseover=&quot;alert(1)@example.in" in html_part
+    assert "<img" not in html_part
+    assert "Broken &amp; dark &lt;img src=x onerror=alert(1)&gt; since Monday" in html_part
+    assert "Reply to Asha" in html_part
+
+
 async def test_contact_schema_trims_name_and_drops_empty_phone():
     contact = ContactMessageRequest(**contact_body(name="  Asha   Mehta ", phone="  "))
 

@@ -99,7 +99,7 @@ async def test_worker_invitation_message_has_headers_and_both_parts(smtp_setting
 
     [(message, _)] = sent_messages
     assert message["To"] == WORKER_EMAIL
-    assert message["From"] == "Civic <sender@example.com>"
+    assert message["From"] == "Civic Seva <sender@example.com>"
     assert message["Subject"] == email_service.INVITATION_SUBJECT
     assert message["Date"]
     assert message["Message-ID"].endswith("@example.com>")
