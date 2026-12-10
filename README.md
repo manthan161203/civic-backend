@@ -176,7 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
-| — | `build/release-pipeline` | Tag-based releases: images built by the Release workflow and pushed to GHCR, deploy after approval through a restricted SSH command, `deploy/release.sh` with health check and automatic rollback, `deploy/compose.sh`; Postgres sized for an 8 GB Hostinger server; backups to Backblaze B2 and email through Brevo; runbook rewritten for Hostinger |
+| #87 | `build/release-pipeline` | Tag-based releases: images built by the Release workflow and pushed to GHCR, deploy after approval through a restricted SSH command, `deploy/release.sh` with health check and automatic rollback, `deploy/compose.sh`; Postgres sized for an 8 GB Hostinger server; backups to Backblaze B2 and email through Brevo; runbook rewritten for Hostinger |
 | #85 | `build/production-deploy` | One-server production deploy in `deploy/`: compose override (API on loopback, Caddy HTTPS, admin console, off-server backup copy), production settings template, nightly backup script and the runbook |
 | #86 | `fix/account-deletion-erases-personal-data` | Deleting an account also erases the name, phone, email, Google link, Aadhaar hash, password and photo on it, so the person is no longer identifiable and the number can open a new account (Google Play and DPDP) |
 | #84 | `fix/issue-ward-from-pin` | A report with no ward picked is filed in the ward nearest its pin (10 km); the reporter's home ward is never copied onto it, so the ward name and link always agree |
