@@ -9,7 +9,7 @@ memory limits in `production.env.example` are sized for it.
 |---|---|
 | `api.<domain>` | the API (`/api/v1`, `/health/*`, signed `/uploads`) |
 | `admin.<domain>` | the admin console (the `civic-admin` image) |
-| `app.<domain>` | the mobile app's web build (the `civic-web` image), plus `/privacy` and `/delete-account` for Google Play |
+| `app.<domain>` | the mobile app's web build (the `civic-web` image); its old `/privacy` and `/delete-account` addresses redirect to the website's |
 
 The files in this folder:
 
@@ -198,6 +198,22 @@ df -h && docker system df                    # disk; releases prune images older
 
 Errors go to Sentry. An uptime monitor (UptimeRobot, free) on `https://api.<domain>/health/ready`
 and `https://app.<domain>` emails you when either stops answering.
+
+## 9. Account deletion requests
+
+People who cannot delete their account in the app (field workers have no delete button; others
+lose access to their phone) ask by email, as the website's `/delete-account` page explains. First
+check the request comes from the owner: it was sent from the email on the account, or the person
+can read back a code sent to the account's phone. Then run the same deletion as `DELETE /api/v1/me`:
+
+```bash
+deploy/compose.sh run --rm api python scripts/delete_account.py --phone 9876543210         # check only
+deploy/compose.sh run --rm api python scripts/delete_account.py --phone 9876543210 --yes   # delete
+deploy/compose.sh run --rm api python scripts/delete_account.py --email someone@example.com --yes
+```
+
+Reply to confirm. The admin console's "delete user" only deactivates an account; it does not
+erase the person's details, so it is not the tool for these requests.
 
 ## Limits to keep in mind
 

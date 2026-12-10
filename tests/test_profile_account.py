@@ -164,6 +164,54 @@ async def test_account_deletion_removes_reward_rows(async_client, async_session)
     assert remaining == 0
 
 
+async def test_account_deletion_removes_the_profile_photo_file(
+    async_client, async_session, monkeypatch
+):
+    from app.services import profile_service
+
+    removed: list[str] = []
+    monkeypatch.setattr(profile_service, "delete_image", lambda url: removed.append(url) or True)
+    user = await make_async_user(async_session)
+    user.profile_photo_url = "/uploads/profiles/remove-me.jpg"
+    await async_session.flush()
+
+    response = await async_client.delete("/api/v1/me", headers=auth_header(user))
+
+    assert response.status_code == 200, response.text
+    assert removed == ["/uploads/profiles/remove-me.jpg"]
+
+
+async def test_account_deletion_on_request_erases_the_account_found_by_phone(async_session):
+    from app.services.profile_service import delete_account_on_request
+
+    user = await make_async_user(async_session)
+    user.name = "Asked By Email"
+    await async_session.flush()
+    local_number = user.phone.removeprefix("+91")
+
+    deleted_id = await delete_account_on_request(async_session, phone=local_number)
+
+    await async_session.refresh(user)
+    assert deleted_id == user.id
+    assert user.is_active is False
+    assert user.phone is None
+    assert user.name is None
+
+
+async def test_account_deletion_on_request_finds_nothing_for_an_unknown_or_deleted_account(
+    async_session,
+):
+    from app.services.profile_service import delete_account_on_request
+
+    user = await make_async_user(async_session)
+    user.email = f"gone-{uuid.uuid4().hex[:8]}@example.in"
+    user.is_active = False
+    await async_session.flush()
+
+    assert await delete_account_on_request(async_session, phone="+910000000000") is None
+    assert await delete_account_on_request(async_session, email=user.email) is None
+
+
 # ── Export and providers ──────────────────────────────────────────────────────
 
 

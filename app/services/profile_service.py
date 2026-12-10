@@ -31,9 +31,14 @@ from app.schemas.profile_schemas import (
     ExportedRewardTransaction,
     MyDataExport,
 )
-from app.services.auth_service import INVALID_CODE_MESSAGE, SentCode, send_phone_code
+from app.services.auth_service import (
+    INVALID_CODE_MESSAGE,
+    SentCode,
+    normalize_phone,
+    send_phone_code,
+)
 from app.services.otp_service import OtpPurpose, consume_otp
-from app.integrations.storage.storage_client import upload_image_or_raise
+from app.integrations.storage.storage_client import delete_image, upload_image_or_raise
 from app.services.token_service import end_all_sessions
 
 logger = get_logger(__name__)
@@ -145,8 +150,11 @@ async def delete_account(session: AsyncSession, user: User) -> None:
     Issues the user reported stay, for the audit trail; their unfinished work
     assignments go back to the open pool. The account row stays so those issues keep a
     reporter, but nothing on it identifies the person any more, and the phone number,
-    email and Google account are free to open a new account.
+    email and Google account are free to open a new account. The profile photo file is
+    deleted too, after the commit, so a failed commit never leaves an account pointing at a
+    missing photo.
     """
+    photo_url = user.profile_photo_url
     repository = AccountRepository(session)
     await end_all_sessions(session, user.id)
     deleted_counts = await repository.delete_personal_records(user.id)
@@ -170,6 +178,30 @@ async def delete_account(session: AsyncSession, user: User) -> None:
         deleted_counts,
         released_issue_count,
     )
+    if photo_url and not await asyncio.to_thread(delete_image, photo_url):
+        logger.warning("Account %s deleted, but its profile photo file was not removed", user.id)
+
+
+async def delete_account_on_request(
+    session: AsyncSession, *, phone: str | None = None, email: str | None = None
+) -> uuid.UUID | None:
+    """Delete the account a person asked support to delete, found by phone or email.
+
+    The same deletion as ``DELETE /api/v1/me`` (``delete_account``), for people who cannot
+    do it in the app: workers, who have no delete button, and anyone who lost access.
+    Returns the deleted account's id, or None when no active account matches.
+    """
+    repository = UserRepository(session)
+    user = None
+    if phone:
+        user = await repository.find_by_phone(normalize_phone(phone))
+    elif email:
+        user = await repository.find_by_email(email.strip())
+    if user is None or not user.is_active:
+        return None
+    user_id: uuid.UUID = user.id
+    await delete_account(session, user)
+    return user_id
 
 
 async def export_my_data(session: AsyncSession, user: User) -> MyDataExport:
