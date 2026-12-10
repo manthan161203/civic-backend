@@ -47,8 +47,8 @@ docker compose run --rm api python scripts/seed_locations.py
 ```
 
 Idempotent — safe to re-run. Gujarat data ships in
-`scripts/locations_gujarat.csv`: every district and taluka and every urban ward from the
-official Local Government Directory, rebuilt with `scripts/build_lgd_locations.py`
+`scripts/locations_gujarat.csv`: every district and taluka, every urban ward and every gram
+panchayat (the wards of rural talukas) from the official Local Government Directory, rebuilt with `scripts/build_lgd_locations.py`
 (see `deploy/DEPLOY.md` section 10). Pass `--file` for your own.
 
 ### A first admin
