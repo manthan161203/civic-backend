@@ -49,7 +49,9 @@ Backups and restore: [RESTORE.md](RESTORE.md), `scripts/backup.sh`.
 2. **Commits and PRs carry no attribution:** no `Co-Authored-By:`, no "Generated with Claude Code".
    Subjects use Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `test`, `build`, `ci`,
    `chore`, `perf`), the body is bullet points, and commits are small. Work happens on feature
-   branches off `development`.
+   branches off `development`, merged back by pull request. `production` is what is live: it changes
+   only through a release pull request from `development`, then a `vX.Y.Z` tag (deploy/DEPLOY.md).
+   Both branches are protected; never push to either directly.
 3. **Ask before:** adding or removing a dependency, any schema change or migration, changing
    `app/core/*`, changing the public API contract, or adding a top-level folder.
 4. Change only what the task needs. No unrelated refactors or reformatting.
