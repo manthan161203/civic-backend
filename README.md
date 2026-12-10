@@ -176,6 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #98 | `fix/account-deletion-complete` | Deleting an account also deletes the profile photo file; `scripts/delete_account.py` runs the same deletion for requests sent by email (DEPLOY.md section 9); the Play privacy pages now live on the website |
 | #96 | `fix/release-lock` | One release at a time on the server: `ssh-release.sh` and `release.sh` take `deploy/.release.lock` with `flock` (from before the tag checkout until the release ends), so two approved releases can no longer overwrite each other's recorded versions |
 | #94 | `feat/email-templates-v2` | Sign-in code, worker invitation and contact-form emails redesigned to Civic Seva 2.0 (brand header, digit boxes for the code, soft notice boxes, reply button on contact mail); every email now says "Civic Seva"; new layout tests |
 | #92 | `fix/offsite-backup-restricted-key` | Off-server backups work with a Backblaze key limited to one bucket: rclone no longer tries to create the bucket (`no_check_bucket`), which such a key may not do; env template notes the bucket lifecycle setting |

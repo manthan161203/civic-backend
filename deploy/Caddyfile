@@ -40,9 +40,9 @@ www.{$SITE_DOMAIN} {
 	reverse_proxy admin:3000
 }
 
-# The mobile app's web build, for iPhone users and everyone without the Android app, plus the
-# privacy policy and account-deletion pages that Google Play links to. The `web` container
-# serves the files and the single-page fallback.
+# The mobile app's web build, for iPhone users and everyone without the Android app. The `web`
+# container serves the files and the single-page fallback, and redirects the old /privacy and
+# /delete-account addresses to the website's pages, which Google Play links to.
 {$APP_DOMAIN} {
 	encode zstd gzip
 	header {
