@@ -17,8 +17,14 @@
 # taken here (RESTORE.md).
 #
 # The whole script is one function, so bash has read all of it before a step can change it.
+#
+# One release at a time: unless deploy/ssh-release.sh already holds it, the script runs itself
+# again under flock on deploy/.release.lock, waiting up to RELEASE_LOCK_WAIT_SECONDS for a release
+# in progress to finish.
 
 set -euo pipefail
+
+RELEASE_LOCK_WAIT_SECONDS=1800
 
 main() {
   local part="${1:-}" version="${2:-}"
@@ -28,6 +34,16 @@ main() {
   fi
 
   cd "$(dirname "$0")/.."
+  if [[ -z "${CIVIC_RELEASE_LOCKED:-}" ]]; then
+    local status=0
+    CIVIC_RELEASE_LOCKED=1 flock --wait "$RELEASE_LOCK_WAIT_SECONDS" --conflict-exit-code 75 \
+      deploy/.release.lock "$PWD/deploy/release.sh" "$part" "$version" || status=$?
+    if [[ "$status" -eq 75 ]]; then
+      log "another release still held the lock after ${RELEASE_LOCK_WAIT_SECONDS}s; nothing changed"
+    fi
+    exit "$status"
+  fi
+
   local versions=deploy/.versions.env
   local last_good=deploy/.versions.last-good.env
   touch "$versions"
