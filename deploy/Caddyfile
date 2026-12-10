@@ -21,7 +21,8 @@
 }
 
 # The mobile app's web build, for iPhone users and everyone without the Android app, plus the
-# privacy policy and account-deletion pages that Google Play links to.
+# privacy policy and account-deletion pages that Google Play links to. The `web` container
+# serves the files and the single-page fallback.
 {$APP_DOMAIN} {
 	encode zstd gzip
 	header {
@@ -30,7 +31,5 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Frame-Options "DENY"
 	}
-	root * /srv/app
-	try_files {path} {path}.html {path}/index.html /index.html
-	file_server
+	reverse_proxy web:8080
 }
