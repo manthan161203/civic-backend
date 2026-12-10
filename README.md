@@ -176,7 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
-| — | `feat/public-contact-form` | The public website's contact form: `POST /api/v1/public/contact` (5 an hour per address, honeypot for bots) emails the message to `SUPPORT_EMAIL` with the visitor as Reply-To; Caddy serves the website at the bare domain (`SITE_DOMAIN`, `www.` redirects) with a strict content security policy, and its origin is in `CORS_ORIGINS` |
+| #89 | `feat/public-contact-form` | The public website's contact form: `POST /api/v1/public/contact` (5 an hour per address, honeypot for bots) emails the message to `SUPPORT_EMAIL` with the visitor as Reply-To; Caddy serves the website at the bare domain (`SITE_DOMAIN`, `www.` redirects) with a strict content security policy, and its origin is in `CORS_ORIGINS` |
 | #88 | `fix/ci-test-tooling-check` | The CI check that the production image carries no test tools could never fail (a `!` line does not trip errexit); it now fails on pytest, ruff or mypy |
 | #87 | `build/release-pipeline` | Tag-based releases: images built by the Release workflow and pushed to GHCR, deploy after approval through a restricted SSH command, `deploy/release.sh` with health check and automatic rollback, `deploy/compose.sh`; Postgres sized for an 8 GB Hostinger server; backups to Backblaze B2 and email through Brevo; runbook rewritten for Hostinger |
 | #85 | `build/production-deploy` | One-server production deploy in `deploy/`: compose override (API on loopback, Caddy HTTPS, admin console, off-server backup copy), production settings template, nightly backup script and the runbook |
