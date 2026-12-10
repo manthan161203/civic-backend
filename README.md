@@ -176,7 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
-| #— | `fix/offsite-backup-restricted-key` | Off-server backups work with a Backblaze key limited to one bucket: rclone no longer tries to create the bucket (`no_check_bucket`), which such a key may not do; env template notes the bucket lifecycle setting |
+| #92 | `fix/offsite-backup-restricted-key` | Off-server backups work with a Backblaze key limited to one bucket: rclone no longer tries to create the bucket (`no_check_bucket`), which such a key may not do; env template notes the bucket lifecycle setting |
 | #90 | `chore/production-branch` | Branches: `main` renamed to `production` (what is live) and `development` made the default; both protected (pull requests only, CI must pass, no force-push or deletion, admins included); CI runs on both; releases are a pull request `development` → `production`, then a `vX.Y.Z` tag |
 | #89 | `feat/public-contact-form` | The public website's contact form: `POST /api/v1/public/contact` (5 an hour per address, honeypot for bots) emails the message to `SUPPORT_EMAIL` with the visitor as Reply-To; Caddy serves the website at the bare domain (`SITE_DOMAIN`, `www.` redirects) with a strict content security policy, and its origin is in `CORS_ORIGINS` |
 | #88 | `fix/ci-test-tooling-check` | The CI check that the production image carries no test tools could never fail (a `!` line does not trip errexit); it now fails on pytest, ruff or mypy |
