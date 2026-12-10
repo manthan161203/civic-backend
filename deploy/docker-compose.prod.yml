@@ -1,0 +1,178 @@
+# Production override for the single-server deploy (deploy/DEPLOY.md).
+#
+# Never call it directly: deploy/compose.sh adds the env files that hold the secrets and the
+# release versions.
+#
+#   deploy/compose.sh ps
+#
+# The app images are built by GitHub Actions and pulled from GHCR at the versions that
+# deploy/release.sh records in deploy/.versions.env, so a release is a tag and a rollback is the
+# previous tag. `build:` stays on each service as a fallback for building on the server.
+#
+# Paths below are relative to the repository root, the directory of the first file. Needs
+# Docker Compose 2.24.4 or newer for the `!override` tag.
+
+x-backend-image: &backend-image ${IMAGE_PREFIX:-ghcr.io/manthan161203}/civic-backend:${BACKEND_VERSION:-unreleased}
+
+services:
+  # ── Database, sized for an 8 GB server ──────────────────────────────────────
+  # About a quarter of the memory for shared buffers, and a planner told how much the OS caches.
+  # max_connections covers 2 API workers and the jobs process at their pool limits.
+  db:
+    command:
+      - postgres
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - max_connections=100
+    mem_limit: ${DB_MEM_LIMIT:-2560m}
+    cpus: 1.5
+
+  # ── API ─────────────────────────────────────────────────────────────────────
+  # Docker writes its own firewall rules, so a port published on 0.0.0.0 is reachable from the
+  # internet even when ufw blocks it. The API is published on loopback only, for health checks
+  # from the host; the public reaches it through Caddy.
+  api:
+    image: *backend-image
+    ports: !override
+      - "127.0.0.1:${PORT:-8000}:8000"
+    # FORWARDED_ALLOW_IPS (Caddy's fixed address below) is set in .env: docker-compose.yml puts
+    # it on the uvicorn command line, which compose fills in from .env, not from `environment:`.
+    environment:
+      ENVIRONMENT: production
+
+  jobs:
+    image: *backend-image
+    environment:
+      ENVIRONMENT: production
+
+  migrate:
+    image: *backend-image
+    environment:
+      ENVIRONMENT: production
+
+  # ── Admin console ───────────────────────────────────────────────────────────
+  # NEXT_PUBLIC_* values are compiled into the bundle when the frontend's release workflow
+  # builds the image. The build below is only the fallback, from civic-frontend cloned next to
+  # this repository.
+  admin:
+    image: ${IMAGE_PREFIX:-ghcr.io/manthan161203}/civic-admin:${FRONTEND_VERSION:-unreleased}
+    build:
+      context: ${FRONTEND_DIR:-../civic-frontend}
+      dockerfile: admin/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://${API_DOMAIN}
+        NEXT_PUBLIC_AUTH_MODE: cookie
+        NEXT_PUBLIC_GOOGLE_MAPS_API_KEY: ${NEXT_PUBLIC_GOOGLE_MAPS_API_KEY:-}
+        NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID: ${NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID:-}
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_CLIENT_ID:-}
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: production
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    mem_limit: ${ADMIN_MEM_LIMIT:-512m}
+    cpus: 1.0
+    pids_limit: 256
+
+  # ── Mobile web app and public website ─────────────────────────────────────────
+  # nginx (civic-frontend mobile/Dockerfile.web) with two servers: on 8080 the Expo web build (the
+  # app for iPhone users and browsers, plus /privacy and /delete-account for Google Play), on 8081
+  # the public website (home page and contact form).
+  web:
+    image: ${IMAGE_PREFIX:-ghcr.io/manthan161203}/civic-web:${FRONTEND_VERSION:-unreleased}
+    build:
+      context: ${FRONTEND_DIR:-../civic-frontend}
+      dockerfile: mobile/Dockerfile.web
+      args:
+        EXPO_PUBLIC_API_URL: https://${API_DOMAIN}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    mem_limit: 128m
+    cpus: 0.5
+    pids_limit: 128
+
+  # ── HTTPS front door ────────────────────────────────────────────────────────
+  # Caddy gets and renews Let's Encrypt certificates for the three names in deploy/Caddyfile.
+  caddy:
+    image: caddy:2.11.9-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN}
+      APP_DOMAIN: ${APP_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      default:
+        ipv4_address: 172.28.0.10
+    depends_on:
+      - api
+      - admin
+      - web
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    mem_limit: 256m
+    cpus: 0.5
+
+  # ── Off-server copy of the backups ──────────────────────────────────────────
+  # Copies the verified dumps and photo archives from the `backups` volume to S3-compatible
+  # storage (Backblaze B2; Cloudflare R2 works the same way), then removes remote copies older
+  # than OFFSITE_RETENTION_DAYS. Run by deploy/nightly-backup.sh after `backup`.
+  offsite-backup:
+    image: rclone/rclone:1.76.0
+    profiles: ["backup"]
+    environment:
+      RCLONE_CONFIG_OFFSITE_TYPE: s3
+      RCLONE_CONFIG_OFFSITE_PROVIDER: ${OFFSITE_S3_PROVIDER:-Other}
+      RCLONE_CONFIG_OFFSITE_ENDPOINT: ${OFFSITE_S3_ENDPOINT:-}
+      RCLONE_CONFIG_OFFSITE_REGION: ${OFFSITE_S3_REGION:-}
+      RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID: ${OFFSITE_S3_ACCESS_KEY_ID:-}
+      RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY: ${OFFSITE_S3_SECRET_ACCESS_KEY:-}
+      RCLONE_CONFIG_OFFSITE_FORCE_PATH_STYLE: "true"
+    volumes:
+      - backups:/backups:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        rclone copy /backups offsite:${OFFSITE_S3_BUCKET:-civic-backups} --max-age 48h --no-traverse
+        && rclone delete offsite:${OFFSITE_S3_BUCKET:-civic-backups} --min-age ${OFFSITE_RETENTION_DAYS:-14}d
+    restart: "no"
+
+  # The development and test services never run in production.
+  api-dev:
+    profiles: ["dev"]
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
+volumes:
+  caddy_data:
+  caddy_config:
