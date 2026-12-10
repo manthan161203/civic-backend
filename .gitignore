@@ -60,3 +60,4 @@ scripts/loadtest/.tokens.json
 deploy/.versions.env
 deploy/.versions.last-good.env
 deploy/.versions.env.tmp
+deploy/.release.lock

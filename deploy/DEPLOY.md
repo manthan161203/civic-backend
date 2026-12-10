@@ -35,7 +35,9 @@ The files in this folder:
    frontend).
 3. The deploy job waits for approval in the GitHub `production` environment. Once approved, it
    connects as `deploy` with the deploy key and sends `backend v1.2.0`. On the server,
-   `ssh-release.sh` checks out that tag (backend only) and runs `release.sh`.
+   `ssh-release.sh` checks out that tag (backend only) and runs `release.sh`. One release runs at
+   a time: both scripts take `deploy/.release.lock` with `flock` (from before the checkout until
+   the release ends), so a second approved release waits up to 30 minutes for the first.
 4. `release.sh` pulls the new images first; nothing running changes if a pull fails. For the
    backend it then takes a backup and runs the migration; a failed migration also leaves the
    running release untouched. It switches the containers, waits up to 2.5 minutes for
