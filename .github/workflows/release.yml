@@ -1,6 +1,6 @@
 name: Release
 
-# A release is a tag on main: v1.2.0. The image is built and pushed to GHCR, then the deploy job
+# A release is a tag on production: v1.2.0. The image is built and pushed to GHCR, then the deploy job
 # waits for approval in the `production` environment (Settings → Environments → production →
 # required reviewers) and runs deploy/ssh-release.sh on the server, which only accepts
 # "backend vX.Y.Z". Run it by hand with an existing tag to redeploy or roll back.

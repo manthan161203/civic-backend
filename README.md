@@ -57,7 +57,7 @@ mobile web app behind Caddy (automatic HTTPS for `api.`, `admin.` and `app.` und
 `deploy/production.env.example` lists every production setting; launch runs with sign-in codes by
 email, no SMS and no Aadhaar. Backups go off the server every night (`deploy/nightly-backup.sh`).
 
-Releases: merge `development` into `main`, then tag it (`v1.2.0`). The **Release** workflow
+Branches: `development` (default; feature branches start from it and return by pull request) and `production` (what is live). Both are protected: pull requests only, CI must pass. Releases: a pull request from `development` to `production`, then a tag on `production` (`v1.2.0`). The **Release** workflow
 pushes the image to GHCR and, once approved in the GitHub `production` environment, runs
 `deploy/release.sh` on the server: back up, migrate, switch, check health, and roll back to the
 previous version if the new one is unhealthy. Migrations must keep working with the previous
@@ -176,6 +176,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #90 | `chore/production-branch` | Branches: `main` renamed to `production` (what is live) and `development` made the default; both protected (pull requests only, CI must pass, no force-push or deletion, admins included); CI runs on both; releases are a pull request `development` → `production`, then a `vX.Y.Z` tag |
 | #89 | `feat/public-contact-form` | The public website's contact form: `POST /api/v1/public/contact` (5 an hour per address, honeypot for bots) emails the message to `SUPPORT_EMAIL` with the visitor as Reply-To; Caddy serves the website at the bare domain (`SITE_DOMAIN`, `www.` redirects) with a strict content security policy, and its origin is in `CORS_ORIGINS` |
 | #88 | `fix/ci-test-tooling-check` | The CI check that the production image carries no test tools could never fail (a `!` line does not trip errexit); it now fails on pytest, ruff or mypy |
 | #87 | `build/release-pipeline` | Tag-based releases: images built by the Release workflow and pushed to GHCR, deploy after approval through a restricted SSH command, `deploy/release.sh` with health check and automatic rollback, `deploy/compose.sh`; Postgres sized for an 8 GB Hostinger server; backups to Backblaze B2 and email through Brevo; runbook rewritten for Hostinger |

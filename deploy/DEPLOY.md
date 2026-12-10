@@ -25,8 +25,11 @@ The files in this folder:
 
 ## How a release works
 
-1. Features merge into `development`. A release is a pull request from `development` to `main`;
-   once CI is green and it is merged, tag `main`: `git tag v1.2.0 && git push origin v1.2.0`.
+1. Two long-lived branches, both protected (changes only through a pull request with green CI):
+   `development` (the default; every feature branch starts from it and merges back into it) and
+   `production` (what is live). A release is a pull request from `development` to `production`;
+   once CI is green and it is merged, tag `production`:
+   `git switch production && git pull && git tag v1.2.0 && git push origin v1.2.0`.
 2. The tag starts the **Release** workflow of that repository. It builds the image and pushes it
    to GHCR (`ghcr.io/manthan161203/civic-backend`, or `civic-admin` and `civic-web` for the
    frontend).
@@ -115,7 +118,7 @@ mkdir -p credentials && chmod 700 credentials
 
 ## 4. First release
 
-Tag `v1.0.0` on `main` in both repositories and let both Release workflows push their images
+Tag `v1.0.0` on `production` in both repositories and let both Release workflows push their images
 (approve or reject their deploy jobs; the first release is done by hand). Then:
 
 ```bash
