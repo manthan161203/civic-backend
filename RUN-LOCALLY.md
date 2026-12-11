@@ -76,7 +76,7 @@ with no account email gets a clear 400 asking the user to create an account with
 first, and phone-number changes answer 503 until SMS works. `OTP_DELIVERY=both` sends both.
 
 ```bash
-curl -s -X POST localhost:8000/auth/send-otp \
+curl -s -X POST localhost:8000/api/v1/auth/send-otp \
   -H 'Content-Type: application/json' -d '{"phone":"+919900000001"}'
 
 docker compose logs api --tail=30 | grep -i otp     # the code is here

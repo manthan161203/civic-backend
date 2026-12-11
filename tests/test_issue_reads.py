@@ -5,7 +5,7 @@ test_issue_read_scope, test_list_endpoint_errors and test_reporter_privacy when
 these routes moved onto the async session.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -272,6 +272,59 @@ async def test_issue_timeline_lists_steps_oldest_first_for_in_scope_admin(
     assert events[-1] == "resolved"
 
 
+async def test_issue_timeline_shows_each_step_at_its_own_time_when_resolved(
+    async_client, async_session, people
+):
+    """Assigned, started and blocked all showed the resolution time (updated_at)."""
+    reported = now_utc() - timedelta(hours=10)
+    step = {
+        name: reported + timedelta(hours=hours)
+        for name, hours in (
+            ("assigned", 1),
+            ("started", 2),
+            ("blocked", 3),
+            ("unblocked", 4),
+            ("resolved", 5),
+        )
+    }
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        created_at=reported,
+        status="resolved",
+        assigned_worker_id=people["worker"].id,
+        started_at=step["started"],
+        blocked_at=step["blocked"],
+        blocked_reason="Crane needed",
+        unblocked_at=step["unblocked"],
+        resolved_at=step["resolved"],
+    )
+    # The listener stamps assigned_at when the worker is set; pin it for the test.
+    issue.assigned_at = step["assigned"]
+    await async_session.flush()
+
+    response = await async_client.get(
+        f"/api/v1/issues/{issue.id}/timeline", headers=auth_header(people["super_admin"])
+    )
+
+    assert response.status_code == 200, response.text
+    timeline = {
+        item["event"]: datetime.fromisoformat(item["at"]) for item in response.json()["data"]
+    }
+    assert list(timeline) == [
+        "reported",
+        "assigned",
+        "in_progress",
+        "blocked",
+        "unblocked",
+        "resolved",
+    ]
+    assert timeline["assigned"] == step["assigned"]
+    assert timeline["in_progress"] == step["started"]
+    assert timeline["blocked"] == step["blocked"]
+    assert timeline["unblocked"] == step["unblocked"]
+
+
 # ── Reporter privacy (moved from test_reporter_privacy) ───────────────────────
 
 
@@ -327,23 +380,77 @@ async def test_sla_dashboard_counts_only_the_admins_ward(
 ):
     """The dashboard counted every open issue in the state for any admin."""
     overdue = now_utc() - timedelta(hours=200)
-    await make_async_issue(
-        async_session, people["citizen"], ward_id=async_hierarchy["ward"].id, created_at=overdue
-    )
-    await make_async_issue(
-        async_session,
-        people["citizen"],
-        ward_id=async_hierarchy["other_ward"].id,
-        created_at=overdue,
-    )
+    for ward in (async_hierarchy["ward"], async_hierarchy["other_ward"]):
+        await make_async_issue(
+            async_session, people["citizen"], ward_id=ward.id, created_at=overdue
+        )
+        await make_async_issue(
+            async_session,
+            people["citizen"],
+            ward_id=ward.id,
+            created_at=overdue,
+            status="resolved",
+            resolved_at=now_utc() - timedelta(hours=1),
+        )
 
     response = await async_client.get(
         "/api/v1/issues/sla/dashboard", headers=auth_header(people["ward_admin"])
     )
 
-    compliance = response.json()["data"]["compliance_by_priority"]
-    assert compliance["medium"]["total"] == 1
-    assert compliance["medium"]["violated"] == 1
+    data = response.json()["data"]
+    assert data["compliance_by_priority"]["medium"]["total"] == 1
+    assert data["compliance_by_priority"]["medium"]["violated"] == 1
+    assert data["open_overdue"] == 1
+
+
+async def test_sla_dashboard_excludes_open_issue_from_compliance_when_nothing_resolved(
+    async_client, async_session, people
+):
+    """One fresh open issue showed as "Medium 100% · 1/1" resolved within SLA."""
+    await make_async_issue(async_session, people["citizen"], priority="medium")
+
+    response = await async_client.get(
+        "/api/v1/issues/sla/dashboard", headers=auth_header(people["super_admin"])
+    )
+
+    data = response.json()["data"]
+    assert response.status_code == 200, response.text
+    assert data["compliance_by_priority"] == {}
+    assert (data["open_on_track"], data["open_overdue"]) == (1, 0)
+
+
+async def test_sla_dashboard_measures_compliance_from_resolutions_when_resolved_on_time_or_late(
+    async_client, async_session, people
+):
+    now = now_utc()
+    # Urgent SLA is 24 hours: one fixed in 10 hours, one in 30 hours.
+    for hours_taken in (10, 30):
+        created_at = now - timedelta(hours=40)
+        await make_async_issue(
+            async_session,
+            people["citizen"],
+            priority="urgent",
+            created_at=created_at,
+            status="resolved",
+            resolved_at=created_at + timedelta(hours=hours_taken),
+        )
+    # Resolved before the window: not counted.
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        priority="urgent",
+        created_at=now - timedelta(days=60),
+        status="resolved",
+        resolved_at=now - timedelta(days=59),
+    )
+
+    response = await async_client.get(
+        "/api/v1/issues/sla/dashboard", headers=auth_header(people["super_admin"])
+    )
+
+    urgent = response.json()["data"]["compliance_by_priority"]["urgent"]
+    assert (urgent["total"], urgent["compliant"], urgent["violated"]) == (2, 1, 1)
+    assert urgent["compliance_rate"] == 50.0
 
 
 async def test_issue_sla_returns_404_for_out_of_scope_admin(
@@ -369,13 +476,23 @@ async def test_sla_dashboard_is_for_admins_only(async_client, people):
 
 
 async def test_ward_health_formula_weights_and_neutral_parts():
-    nothing_resolved = calculate_ward_health(
+    nothing_resolved_all_overdue = calculate_ward_health(
         WardStats(
             total_issues=4,
             open_issues=4,
             resolved_issues=0,
             average_resolution_hours=None,
             average_rating=None,
+            open_overdue_issues=4,
+        )
+    )
+    slow_and_unhappy = calculate_ward_health(
+        WardStats(
+            total_issues=2,
+            open_issues=0,
+            resolved_issues=2,
+            average_resolution_hours=168,
+            average_rating=1,
         )
     )
     all_fast_and_happy = calculate_ward_health(
@@ -397,9 +514,80 @@ async def test_ward_health_formula_weights_and_neutral_parts():
         )
     )
 
-    assert nothing_resolved.score == 30.0  # 0 * 0.4 + 50 * 0.3 + 50 * 0.3
+    # Only handling has data: 100 * (1 - 4 / (4 + 3)).
+    assert nothing_resolved_all_overdue.score == 42.9
+    # Handling 100 at 50%, speed 0 and rating 0 at 25% each.
+    assert slow_and_unhappy.score == 50.0
     assert all_fast_and_happy.score == 100.0
     assert empty.score == 100.0
+
+
+async def test_ward_health_stays_good_when_one_fresh_report_is_open():
+    """One report filed five minutes ago turned a ward from 100 to 30, "Needs attention"."""
+    health = calculate_ward_health(
+        WardStats(
+            total_issues=1,
+            open_issues=1,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+            open_overdue_issues=0,
+        )
+    )
+
+    assert health.score == 97.5
+    assert health.score >= 80  # "Good" on the citizen home card
+
+
+async def test_ward_health_drops_to_red_when_many_overdue_issues_are_open():
+    one_overdue = calculate_ward_health(
+        WardStats(
+            total_issues=1,
+            open_issues=1,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+            open_overdue_issues=1,
+        )
+    )
+    ten_overdue = calculate_ward_health(
+        WardStats(
+            total_issues=10,
+            open_issues=10,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+            open_overdue_issues=10,
+        )
+    )
+
+    assert one_overdue.score == 75.0
+    assert ten_overdue.score < 50  # "Needs attention"
+
+
+async def test_ward_health_endpoint_counts_overdue_open_issues_when_past_sla(
+    async_client, async_session, people
+):
+    # Medium SLA is 72 hours.
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward="Overdue Ward",
+        created_at=now_utc() - timedelta(hours=80),
+    )
+    await make_async_issue(
+        async_session, people["citizen"], ward="Overdue Ward", created_at=now_utc()
+    )
+
+    response = await async_client.get(
+        "/api/v1/issues/ward-health",
+        params={"ward": "Overdue Ward"},
+        headers=auth_header(people["citizen"]),
+    )
+
+    data = response.json()["data"]
+    assert response.status_code == 200, response.text
+    assert (data["open_issues"], data["open_overdue_issues"]) == (2, 1)
 
 
 async def test_ward_health_endpoint_uses_the_shared_formula(async_client, async_session, people):
@@ -428,6 +616,7 @@ async def test_ward_health_endpoint_uses_the_shared_formula(async_client, async_
         resolved_issues=2,
         average_resolution_hours=55.0,
         average_rating=3.5,
+        open_overdue_issues=1,
     )
     assert health.json()["data"]["score"] == calculate_ward_health(stats).score
 

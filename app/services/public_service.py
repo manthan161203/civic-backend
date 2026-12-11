@@ -32,6 +32,7 @@ async def _rank_wards(session: AsyncSession, *, limit: int, days: int) -> list[d
             {
                 "ward": ward,
                 "score": health.score,
+                "handling_score": health.handling_score,
                 "total_issues": stats.total_issues,
                 "resolved_issues": stats.resolved_issues,
                 "resolution_rate": health.resolution_rate,

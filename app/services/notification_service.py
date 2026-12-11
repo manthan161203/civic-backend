@@ -32,6 +32,7 @@ from app.core.config import settings
 from app.core.logger import get_logger
 from app.models.notification_model import Notification
 from app.services.outbox_service import PushTokenGoneError, queue_push, queue_sms
+from app.utils.issue_type_label import build_issue_type_label, with_indefinite_article
 from app.utils.phone_masking import mask_phone
 
 logger = get_logger("notification")
@@ -47,7 +48,10 @@ DEFAULT_ISSUE_PUSH_ACTION = "open_issue"
 
 _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "assignment": {
-        "en": ("New task assigned", "A {issue_type} issue has been assigned to you in {ward}."),
+        "en": (
+            "New task assigned",
+            "{issue_type_with_article} issue has been assigned to you in {ward}.",
+        ),
         "hi": ("नया कार्य सौंपा गया", "{ward} में एक {issue_type} समस्या आपको सौंपी गई है।"),
         "gu": ("નવું કાર્ય સોંપાયું", "{ward} માં {issue_type} સમસ્યા તમને સોંપવામાં આવી છે।"),
     },
@@ -245,15 +249,15 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "reopened": {
         "en": (
             "Issue reopened",
-            "Issue #{issue_id_short} ({issue_type}, {ward}) was reopened by the citizen and needs reassignment.",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) was reopened and needs reassignment.",
         ),
         "hi": (
             "समस्या पुनः खोली गई",
-            "समस्या #{issue_id_short} ({issue_type}, {ward}) नागरिक द्वारा पुनः खोली गई और पुन: सौंपने की जरूरत है।",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) पुनः खोली गई और पुन: सौंपने की जरूरत है।",
         ),
         "gu": (
             "સમસ્યા ફરી ખોલવામાં આવી",
-            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) નાગરિક દ્વારા ફરી ખોલવામાં આવી, ફરી સોંપણી જરૂરી.",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) ફરી ખોલવામાં આવી, ફરી સોંપણી જરૂરી.",
         ),
     },
     "dispute_opened": {
@@ -451,6 +455,11 @@ def _localize(lang: Optional[str], key: str, **kwargs) -> tuple[str, str]:
         Tuple of (title, body) with placeholders filled in.
     """
     lang = lang if lang in ("en", "hi", "gu") else "en"
+    if "issue_type" in kwargs:
+        # Callers pass build_issue_type_label(...); English needs "A"/"An" before it.
+        kwargs["issue_type_with_article"] = with_indefinite_article(
+            str(kwargs["issue_type"]), is_sentence_start=True
+        )
     title_tpl, body_tpl = _MESSAGES.get(key, {}).get(lang) or _MESSAGES[key]["en"]
     return title_tpl.format(**kwargs), body_tpl.format(**kwargs)
 
@@ -908,7 +917,9 @@ def notify_bookmarkers(db: Session, issue, new_status: str) -> int:
                     issue_id=str(issue.id),
                     action_type="open_issue",
                     issue_id_short=str(issue.id)[:8],
-                    issue_type=issue.issue_type,
+                    issue_type=build_issue_type_label(
+                        issue.issue_type, issue.custom_issue_type_label
+                    ),
                     ward=issue.ward or "your area",
                     new_status=new_status,
                 )

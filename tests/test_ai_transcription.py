@@ -71,6 +71,26 @@ async def test_transcription_returns_the_text_in_the_envelope(
     assert "Hindi" in prompt
 
 
+async def test_transcription_holds_no_open_transaction_when_the_model_is_called(
+    async_client, async_session, fake_gemini
+):
+    citizen = await make_async_user(async_session)
+    open_during_call: list[bool] = []
+
+    def answer(**_):
+        open_during_call.append(async_session.in_transaction())
+        return text_answer("pothole")
+
+    fake_gemini.side_effect = answer
+
+    response = await async_client.post(
+        "/api/v1/ai/transcriptions", headers=auth_header(citizen), files=_audio_upload()
+    )
+
+    assert response.status_code == 200, response.text
+    assert open_during_call == [False]
+
+
 async def test_transcription_defaults_to_the_users_own_language(
     async_client, async_session, fake_gemini
 ):

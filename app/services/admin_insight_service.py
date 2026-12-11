@@ -23,6 +23,7 @@ from app.constants.ai import AiFeature
 from app.constants.cache import AI_NARRATIVE_CACHE_SECONDS
 from app.constants.issues import AI_LOW_CONFIDENCE
 from app.core.config import settings
+from app.core.database import end_read_transaction
 from app.core.exceptions import ResourceNotFoundError
 from app.core.logger import get_logger
 from app.core.time import local_tz, now_utc
@@ -241,6 +242,8 @@ async def get_insights(
     )
     if with_narrative and settings.GEMINI_API_KEY:
         payload = response.model_dump(mode="json")
+        # The model may take longer than Postgres lets a transaction sit idle.
+        await end_read_transaction(session)
         response.narrative, response.narrative_generated_at = await _cached_text(
             f"insights:{_scope_key(admin)}:{days}",
             lambda: insight_ai_service.summarise_insights(payload, user_id=admin.id),
@@ -286,6 +289,7 @@ async def get_ward_digest(
     summary, generated_at = None, None
     if settings.AI_WARD_DIGEST_ENABLED:
         facts = figures.model_dump(mode="json")
+        await end_read_transaction(session)
         summary, generated_at = await _cached_text(
             f"ward-digest:{ward_id}:{now.date()}",
             lambda: _write(AiFeature.WARD_DIGEST, WARD_DIGEST_SYSTEM_PROMPT, facts, admin.id),
@@ -339,6 +343,7 @@ async def get_sla_risks(session: AsyncSession, admin: User) -> SlaRiskResponse:
             for item in items[:SLA_RISK_EXPLAINED]
         ]
         ids = ",".join(item.id_short for item in items[:SLA_RISK_EXPLAINED])
+        await end_read_transaction(session)
         explanation, generated_at = await _cached_text(
             f"sla-risk:{_scope_key(admin)}:{ids}",
             lambda: _write(AiFeature.SLA_RISK, SLA_RISK_SYSTEM_PROMPT, facts, admin.id),

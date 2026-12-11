@@ -36,7 +36,7 @@ def chat_turn_limit() -> str:
     "",
     response_model=ApiResponse[ChatResponse],
     summary="Ask the civic assistant; it may look up the signed-in user's own data",
-    responses={**CHAT_ERRORS, 503: {"description": "The assistant is unavailable"}},
+    responses={**CHAT_ERRORS, 503: {"description": "The assistant is unavailable or busy"}},
 )
 @limiter.shared_limit(chat_turn_limit, scope=CHAT_RATE_LIMIT_SCOPE)
 async def send_chat_message(

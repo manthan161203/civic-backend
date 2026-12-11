@@ -399,6 +399,8 @@ class IssueResponse(BaseModel):
     is_escalated: bool
     escalated_at: Optional[datetime] = None
     escalation_level: int = 0
+    assigned_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
     is_blocked: bool
     blocked_reason: Optional[str] = None
     blocked_at: Optional[datetime] = None
@@ -451,11 +453,13 @@ class WardHealthResponse(BaseModel):
     ward: str
     window_days: int
     score: float
+    handling_score: float
     resolution_rate: float
     speed_score: float
     rating_score: float
     total_issues: int
     open_issues: int
+    open_overdue_issues: int
     resolved_issues: int
     avg_resolution_hours: Optional[float] = None
     avg_citizen_rating: Optional[float] = None
@@ -476,6 +480,9 @@ class SlaIssueSummary(BaseModel):
 
 
 class SlaCompliance(BaseModel):
+    """Issues of one priority resolved in the compliance window: ``total`` resolved,
+    ``compliant`` within their SLA, ``violated`` after it."""
+
     total: int
     compliant: int
     violated: int
@@ -483,13 +490,18 @@ class SlaCompliance(BaseModel):
 
 
 class SlaDashboardResponse(BaseModel):
-    """Open issues past or near their SLA, within the admin's scope."""
+    """Open issues past or near their SLA, and how many recent resolutions met it, within
+    the admin's scope. Open issues never count towards compliance: they are reported as
+    ``open_on_track`` (still inside their deadline) and ``open_overdue`` (past it)."""
 
     escalated_count: int
     escalated_issues: List[SlaIssueSummary]
     at_risk_count: int
     at_risk_issues: List[SlaIssueSummary]
     compliance_by_priority: dict[str, SlaCompliance]
+    compliance_period_days: int
+    open_on_track: int
+    open_overdue: int
     updated_at: datetime
 
 

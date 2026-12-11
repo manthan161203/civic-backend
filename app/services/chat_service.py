@@ -21,6 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.constants.ai import AiFeature
 from app.core.config import settings
+from app.core.database import end_read_transaction
+from app.core.exceptions import ServiceUnavailableError
 from app.core.logger import get_logger
 from app.integrations.ai import gemini_client
 from app.integrations.ai.prompts import CHATBOT_SYSTEM_PROMPT
@@ -34,6 +36,7 @@ MAX_TOOL_ROUNDS = 4
 MAX_TOOL_CALLS_PER_ROUND = 4
 
 UNAVAILABLE_REPLY = "The assistant is unavailable right now. Please try again later."
+BUSY_REPLY = "The assistant is busy right now. Please try again in a minute."
 NO_ANSWER_REPLY = "Sorry, I could not find an answer to that. Please try asking another way."
 TOOL_SKIPPED_RESULT = "Not looked up: ask for fewer things at once."
 TOOL_FAILED_RESULT = "That lookup failed."
@@ -124,6 +127,8 @@ async def answer_message(
     """The assistant's reply to ``message``; None when Gemini is unavailable or fails.
 
     ``issue_id`` adds that issue's detail to the context only when ``user`` may list it.
+    Raises ``ServiceUnavailableError`` with ``BUSY_REPLY`` when Gemini refuses for load
+    (quota used up or model overloaded), an expected 503 that is logged, not reported.
     """
     tools = {tool.name: tool for tool in build_tools(session.sync_session, user)}
     issue_context = None
@@ -138,13 +143,19 @@ async def answer_message(
     ]
     for round_number in range(MAX_TOOL_ROUNDS + 1):
         is_final_round = round_number == MAX_TOOL_ROUNDS
-        response = await gemini_client.generate(
-            AiFeature.CHAT,
-            settings.GEMINI_FAST_MODEL,
-            contents,
-            final if is_final_round else with_lookups,
-            user_id=user.id,
-        )
+        # The model may take longer than Postgres lets a transaction sit idle.
+        await end_read_transaction(session)
+        try:
+            response = await gemini_client.generate(
+                AiFeature.CHAT,
+                settings.GEMINI_FAST_MODEL,
+                contents,
+                final if is_final_round else with_lookups,
+                user_id=user.id,
+                raise_when_busy=True,
+            )
+        except gemini_client.GeminiBusyError as error:
+            raise ServiceUnavailableError(BUSY_REPLY) from error
         if response is None:
             return None
         calls = response.function_calls or []

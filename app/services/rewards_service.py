@@ -155,6 +155,60 @@ def reference_for_period(event: str, user_id: uuid.UUID, period: str) -> uuid.UU
     return uuid.uuid5(_PERIOD_NAMESPACE, f"{event}:{user_id}:{period}")
 
 
+def _insert_reward_row(
+    db: Session,
+    user_id: uuid.UUID,
+    event: str,
+    points: int,
+    reference_id: Optional[uuid.UUID],
+    note: Optional[str],
+) -> bool:
+    """Add one ledger row unless the same (user, event, reference) is already there.
+
+    Does not commit. True when the row was inserted.
+    """
+    from app.models.reward_model import RewardTransaction
+
+    stmt = (
+        pg_insert(RewardTransaction.__table__)
+        .values(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            points=points,
+            event_type=event,
+            reference_id=reference_id,
+            note=note or f"+{points} for {event}",
+        )
+        # Index inference, not `constraint=`. uq_reward_event_reference is a
+        # *partial* unique index, and Postgres only accepts ON CONFLICT ON
+        # CONSTRAINT for real constraints — a partial index has to be matched
+        # by repeating its columns and its WHERE predicate.
+        .on_conflict_do_nothing(
+            index_elements=["user_id", "event_type", "reference_id"],
+            index_where=sa_text("reference_id IS NOT NULL"),
+        )
+    )
+    return bool(cast(CursorResult, db.execute(stmt)).rowcount)
+
+
+# Badges that also pay a one-time bonus, under the POINT_VALUES key of the same name.
+BADGE_BONUS_KEYS = ("first_report", "first_resolution")
+
+# The reference_id period label of a one-time bonus: one payment per user, ever.
+ONE_TIME_BONUS_PERIOD = "once"
+
+
+def _pay_badge_bonus(db: Session, user_id: uuid.UUID, badge_key: str) -> None:
+    """Pay a badge's one-time bonus. Its reference is fixed per user and badge, so a
+    rerun or a race cannot pay it twice. Written straight to the ledger, not through
+    award_event, so it does not run the badge check again."""
+    points = POINT_VALUES[badge_key]
+    reference_id = reference_for_period(badge_key, user_id, ONE_TIME_BONUS_PERIOD)
+    if _insert_reward_row(db, user_id, badge_key, points, reference_id, None):
+        logger.info("Reward: user %s +%s pts (%s bonus)", user_id, points, badge_key)
+    db.commit()
+
+
 # ── Main public API ───────────────────────────────────────────────────────────
 
 
@@ -182,8 +236,6 @@ def award_event(
         reference_id: Optional related object UUID (issue, vote, etc.).
         note:         Optional human-readable note stored in the ledger.
     """
-    from app.models.reward_model import RewardTransaction
-
     points = POINT_VALUES.get(event)
     if points is None:
         logger.warning(f"Unknown reward event: {event}")
@@ -202,29 +254,10 @@ def award_event(
         # constraint entirely (NULLs do not collide in a Postgres unique index).
         # Callers that must not repeat pass a deterministic reference_id — see
         # reference_for_period below.
-        stmt = (
-            pg_insert(RewardTransaction.__table__)
-            .values(
-                id=uuid.uuid4(),
-                user_id=user_id,
-                points=points,
-                event_type=event,
-                reference_id=reference_id,
-                note=note or f"+{points} for {event}",
-            )
-            # Index inference, not `constraint=`. uq_reward_event_reference is a
-            # *partial* unique index, and Postgres only accepts ON CONFLICT ON
-            # CONSTRAINT for real constraints — a partial index has to be matched
-            # by repeating its columns and its WHERE predicate.
-            .on_conflict_do_nothing(
-                index_elements=["user_id", "event_type", "reference_id"],
-                index_where=sa_text("reference_id IS NOT NULL"),
-            )
-        )
-        result = cast(CursorResult, db.execute(stmt))
+        inserted = _insert_reward_row(db, user_id, event, points, reference_id, note)
         db.commit()
 
-        if result.rowcount == 0:
+        if not inserted:
             logger.debug(
                 "Reward already awarded: user %s (%s) for reference %s",
                 user_id,
@@ -428,6 +461,8 @@ def _check_badge_unlocks(db: Session, user_id: uuid.UUID, triggered_by_event: st
         earned.add(key)
         if inserted:
             logger.info(f"Badge unlocked: user {user_id} earned '{key}'")
+            if key in BADGE_BONUS_KEYS:
+                _pay_badge_bonus(db, user_id, key)
             # Send FCM notification for badge
             _notify_badge(db, user, key)
 
