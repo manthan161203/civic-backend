@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from app.constants.enums import UserRole
 from app.core.time import now_utc
+from app.models.issue_model import Issue
 from app.models.reward_model import RewardTransaction
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
@@ -30,7 +31,7 @@ NEW_ISSUE = {
 
 
 @pytest_asyncio.fixture
-async def people(async_session, async_hierarchy):
+async def people(async_session, async_hierarchy, covered_ward):
     return {
         "citizen": await make_async_user(async_session),
         "worker": await make_async_user(async_session, UserRole.WORKER),
@@ -71,7 +72,7 @@ async def test_report_sos_is_urgent_and_escalated(async_client, people):
     response = await async_client.post(
         "/api/v1/issues",
         headers=auth_header(people["citizen"]),
-        json={**NEW_ISSUE, "latitude": 21.5, "is_sos": True},
+        json={**NEW_ISSUE, "latitude": 23.05, "is_sos": True},
     )
 
     created = response.json()["data"]
@@ -411,9 +412,16 @@ async def test_report_without_a_ward_is_filed_in_the_ward_nearest_its_pin(
     assert (issue["ward_id"], issue["ward"]) == (str(near_pin.id), near_pin.name)
 
 
-async def test_report_far_from_every_ward_never_takes_the_reporters_home_ward(
-    async_client, async_session, async_hierarchy
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [(22.5589, 72.9115), (39.24, -123.15)],
+    ids=["60 km from the nearest ward", "California"],
+)
+async def test_report_returns_422_and_files_nothing_when_no_ward_is_near_the_pin(
+    async_client, async_session, async_hierarchy, latitude, longitude
 ):
+    """B4: such a report was filed with no ward, outside every admin's area, on the public map;
+    the reporter's home ward was never a fallback, and is not one now."""
     home = async_hierarchy["ward"]
     home.centroid_lat, home.centroid_lon = 23.02, 72.57
     await async_session.flush()
@@ -422,12 +430,18 @@ async def test_report_far_from_every_ward_never_takes_the_reporters_home_ward(
     response = await async_client.post(
         "/api/v1/issues",
         headers=auth_header(citizen),
-        json={**NEW_ISSUE, "latitude": 22.5589, "longitude": 72.9115},
+        json={**NEW_ISSUE, "latitude": latitude, "longitude": longitude, "ward": home.name},
+    )
+    filed = await async_session.scalar(
+        select(func.count()).select_from(Issue).where(Issue.reporter_id == citizen.id)
     )
 
-    assert response.status_code == 201
-    issue = response.json()["data"]
-    assert (issue["ward_id"], issue["ward"]) == (None, None)
+    assert response.status_code == 422, response.text
+    assert (
+        "outside the areas Civic Seva covers. Move the pin to your ward."
+        in (response.json()["message"])
+    )
+    assert filed == 0
 
 
 async def test_report_keeps_the_ward_the_citizen_picked_over_the_nearest(

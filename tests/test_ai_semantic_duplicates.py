@@ -23,7 +23,7 @@ from tests.support.fake_gemini import embedding_answer
 
 pytest_plugins = ["tests.support.async_db", "tests.support.fake_gemini"]
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("covered_ward")]
 
 LAT, LNG = 23.0225, 72.5714
 BURST_PIPE = [1.0, 0.0, 0.2]
@@ -86,6 +86,20 @@ async def test_a_report_meaning_the_same_nearby_is_a_duplicate_of_another_type(
     assert await _embedding(async_session, report.id) == pytest.approx(ALSO_BURST_PIPE)
     side_effects.assert_not_awaited()
     assert fake_gemini.embed_content.call_args.kwargs["model"] == settings.GEMINI_EMBEDDING_MODEL
+
+
+async def test_a_report_meaning_the_same_stands_alone_when_the_citizen_confirmed_it_differs(
+    async_client, async_session, fake_gemini, side_effects
+):
+    """B41: the citizen chose "It is a different problem", and the report was still linked."""
+    await _original(async_session, BURST_PIPE)
+    fake_gemini.embed_content.side_effect = [embedding_answer(ALSO_BURST_PIPE)]
+
+    report = await _report(async_client, async_session, confirmed_not_duplicate=True)
+
+    assert (report.is_duplicate, report.parent_issue_id) == (False, None)
+    assert await _embedding(async_session, report.id) is not None, "kept for later reports"
+    side_effects.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

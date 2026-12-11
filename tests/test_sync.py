@@ -36,7 +36,7 @@ SYNC = "/api/v1/sync"
 
 
 @pytest_asyncio.fixture
-async def people(async_session):
+async def people(async_session, covered_ward):
     return dict(
         citizen=await make_async_user(async_session),
         worker=await make_async_user(async_session, UserRole.WORKER),
@@ -99,6 +99,25 @@ async def test_offline_report_files_an_issue_dated_when_it_was_written(
     assert issue.reporter_id == people["citizen"].id
     assert issue.before_photos == []
     assert abs(issue.created_at - (now_utc() - timedelta(hours=2))) < timedelta(minutes=1)
+
+
+async def test_offline_report_confirmed_as_a_different_problem_is_not_a_duplicate(
+    async_client, async_session, people
+):
+    """B41: the offline path builds the same IssueCreate, so it carries the citizen's choice."""
+    await make_async_issue(
+        async_session, people["citizen"], latitude=23.0225, longitude=72.5714, issue_type="pothole"
+    )
+    linked = _report_action()
+    confirmed = _report_action(confirmed_not_duplicate=True)
+
+    results = await _sync(async_session, async_client, people["citizen"], linked, confirmed)
+
+    linked_issue, confirmed_issue = [
+        await async_session.get(Issue, uuid.UUID(result["resource_id"])) for result in results
+    ]
+    assert linked_issue.is_duplicate is True
+    assert (confirmed_issue.is_duplicate, confirmed_issue.parent_issue_id) == (False, None)
 
 
 async def test_offline_report_replay_returns_the_same_issue_and_pays_once(

@@ -60,6 +60,9 @@ FAST_RESOLUTION_WINDOW = timedelta(hours=24)
 SUBSCRIBER_PUSH_BODY_LENGTH = 120
 SHORT_ID_LENGTH = 8
 REOPENED_NOTE_PREFIX = "[REOPENED] "
+OUTSIDE_COVERED_AREA_MESSAGE = (
+    "This place is outside the areas Civic Seva covers. Move the pin to your ward."
+)
 
 
 class PhotoKind:
@@ -211,13 +214,14 @@ async def _remember_custom_type(session: AsyncSession, label: str, suggested_by:
 
 async def _resolve_report_ward(
     session: AsyncSession, request: IssueCreate
-) -> tuple[Optional[uuid.UUID], Optional[str]]:
+) -> tuple[uuid.UUID, str]:
     """The ward a new report is filed in: its id and name, which always agree.
 
     A ward the citizen picked wins. Otherwise the report goes to the ward nearest its pin. The
     reporter's home ward is never used: an issue is where its pin is, and a home ward's name
     with no ward behind it hid the issue from the local admins and sent routing state-wide.
-    With no ward near the pin, the issue keeps only the name the client sent, if any.
+    With no ward near the pin the report is refused (422): it used to be filed with no ward,
+    outside every admin's area and on the public map, even from another country (B4).
     """
     if request.ward_id:
         ward = await session.get(Ward, request.ward_id)
@@ -227,9 +231,9 @@ async def _resolve_report_ward(
     nearest = await find_nearest_ward(
         session, request.latitude, request.longitude, NEAREST_WARD_RADIUS_KM
     )
-    if nearest is not None:
-        return nearest.id, nearest.name
-    return None, request.ward
+    if nearest is None:
+        raise ValidationError("location", OUTSIDE_COVERED_AREA_MESSAGE)
+    return nearest.id, nearest.name
 
 
 async def report_issue(
@@ -292,11 +296,16 @@ async def report_issue(
     if reported_at is not None:
         issue.created_at = reported_at
 
-    duplicate = await repository.find_duplicate_nearby(
-        issue_type, request.latitude, request.longitude, now - NEARBY_DUPLICATE_WINDOW
-    ) or await repository.find_recent_in_same_ward(
-        issue_type, now - SAME_WARD_DUPLICATE_WINDOW, ward_id=ward_id, ward_name=ward_name
-    )
+    # A citizen who was warned of a nearby report and said theirs is a different problem has
+    # decided: the report was still linked as a duplicate, never assigned and announced to nobody.
+    should_check_duplicates = not request.confirmed_not_duplicate
+    duplicate = None
+    if should_check_duplicates:
+        duplicate = await repository.find_duplicate_nearby(
+            issue_type, request.latitude, request.longitude, now - NEARBY_DUPLICATE_WINDOW
+        ) or await repository.find_recent_in_same_ward(
+            issue_type, now - SAME_WARD_DUPLICATE_WINDOW, ward_id=ward_id, ward_name=ward_name
+        )
     if duplicate is not None:
         issue.is_duplicate = True
         issue.parent_issue_id = duplicate.id
@@ -307,6 +316,7 @@ async def report_issue(
     if not is_duplicate:
         from app.services.semantic_duplicate_service import find_duplicate_by_meaning
 
+        # Run even when the citizen confirmed: it stores the embedding later reports match.
         parent_id = await find_duplicate_by_meaning(
             session,
             issue_id,
@@ -316,7 +326,7 @@ async def report_issue(
             reported_at=reported_at or now,
             user_id=reporter.id,
         )
-        if parent_id is not None:
+        if parent_id is not None and should_check_duplicates:
             await _mark_duplicate(session, issue_id, parent_id)
             is_duplicate = True
     logger.info("Issue %s reported (duplicate: %s)", issue_id, is_duplicate)

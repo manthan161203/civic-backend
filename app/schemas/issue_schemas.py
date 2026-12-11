@@ -94,13 +94,12 @@ class IssueCreate(BaseModel):
     address: Optional[str] = Field(
         None, max_length=500, description="Human-readable address for display"
     )
-    ward: Optional[str] = Field(
-        None,
-        max_length=200,
-        description="Ward name, kept only when no ward is picked or near the pin",
-    )
     ward_id: Optional[UUID] = Field(
-        None, description="Structured ward UUID (from /locations/talukas/{id}/wards)"
+        None,
+        description=(
+            "Structured ward UUID (from /locations/talukas/{id}/wards). Without it the report "
+            "goes to the ward nearest the pin; with no ward near the pin it is refused (422)"
+        ),
     )
     severity: Optional[IssueSeverityEnum] = Field(
         IssueSeverityEnum.medium, description="high | medium | low"
@@ -114,6 +113,13 @@ class IssueCreate(BaseModel):
     is_sos: bool = Field(
         False,
         description="Emergency SOS flag — immediately broadcasts to nearby citizens within 500m",
+    )
+    confirmed_not_duplicate: bool = Field(
+        False,
+        description=(
+            "The citizen was warned of a similar report nearby and chose 'It is a different "
+            "problem': the report is filed as its own issue, never linked as a duplicate"
+        ),
     )
 
     @field_validator("description")

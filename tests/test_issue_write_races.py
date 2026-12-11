@@ -260,6 +260,8 @@ async def test_two_parallel_reports_cannot_both_pass_the_daily_limit(
     # Side effects (auto-assign, rewards) are not what this test is about.
     monkeypatch.setattr(issue_command_service, "_auto_assign_new_issue", _no_side_effect)
     monkeypatch.setattr(issue_command_service, "award_reward", _no_side_effect)
+    # Neither is the ward; the committed rows here have none, and a report needs one (B4).
+    monkeypatch.setattr(issue_command_service, "_resolve_report_ward", _no_ward)
 
     async def report() -> str:
         async with committing_session_factory() as session:
@@ -289,6 +291,10 @@ async def _no_side_effect(*args, **kwargs) -> None:
     return None
 
 
+async def _no_ward(*args, **kwargs) -> tuple[None, None]:
+    return None, None
+
+
 async def test_daily_limit_counts_from_midnight_in_india(async_client, async_session, monkeypatch):
     """At 07:30 IST on 4 December, a report sent at 01:30 IST the same day counts."""
     fixed_now = datetime(2026, 12, 4, 2, 0, tzinfo=timezone.utc)
@@ -313,6 +319,7 @@ async def test_daily_limit_counts_from_midnight_in_india(async_client, async_ses
     assert response.status_code == 422, response.text
 
 
+@pytest.mark.usefixtures("covered_ward")
 async def test_report_succeeds_when_a_reward_side_effect_rolls_the_session_back(
     async_client, async_session, monkeypatch
 ):
@@ -334,8 +341,8 @@ async def test_report_succeeds_when_a_reward_side_effect_rolls_the_session_back(
         json={
             "issue_type": "pothole",
             "description": "saved even when rewards fail",
-            "latitude": 23.6,
-            "longitude": 72.6,
+            "latitude": 23.03,
+            "longitude": 72.58,
         },
     )
     saved = await async_session.scalar(
@@ -346,6 +353,7 @@ async def test_report_succeeds_when_a_reward_side_effect_rolls_the_session_back(
     assert saved == 1
 
 
+@pytest.mark.usefixtures("covered_ward")
 async def test_report_succeeds_when_a_side_effect_leaves_the_transaction_broken(
     async_client, async_session, monkeypatch
 ):
@@ -365,8 +373,8 @@ async def test_report_succeeds_when_a_side_effect_leaves_the_transaction_broken(
         json={
             "issue_type": "pothole",
             "description": "saved even when a side effect breaks",
-            "latitude": 23.7,
-            "longitude": 72.7,
+            "latitude": 23.04,
+            "longitude": 72.59,
         },
     )
 

@@ -17,13 +17,13 @@ from tests.support.async_db import make_async_user
 
 pytest_plugins = ["tests.support.async_db"]
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("covered_ward")]
 
 NEW_ISSUE = {
     "issue_type": "pothole",
     "description": "deep pothole after the rain",
-    "latitude": 23.11,
-    "longitude": 72.61,
+    "latitude": 23.06,
+    "longitude": 72.6,
 }
 
 
