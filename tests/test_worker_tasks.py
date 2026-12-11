@@ -208,6 +208,22 @@ async def test_accepting_a_task_starts_it_and_tells_the_reporter(
     assert task.reporter_id in _alerted(notify, "in_progress")
 
 
+async def test_accepting_a_task_stamps_started_at_when_work_begins(
+    async_client, async_session, notify
+):
+    worker = await make_async_user(async_session, UserRole.WORKER)
+    task = await _task(async_session, worker)
+
+    response = await async_client.post(
+        f"/api/v1/workers/me/tasks/{task.id}/accept", headers=auth_header(worker)
+    )
+
+    assert response.status_code == 200, response.text
+    row = await _issue_row(async_session, task.id)
+    assert row.started_at is not None
+    assert response.json()["data"]["started_at"] is not None
+
+
 async def test_accepting_a_deleted_task_returns_404(async_client, async_session, notify):
     worker = await make_async_user(async_session, UserRole.WORKER)
     task = await _task(async_session, worker, is_deleted=True)

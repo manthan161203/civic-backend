@@ -155,6 +155,20 @@ async def run_in_sync_session(work: Callable[..., ResultT], *args: Any) -> Resul
             raise
 
 
+async def end_read_transaction(session: AsyncSession) -> None:
+    """End the request's open read transaction before it waits on a slow outside call.
+
+    Postgres ends a session left idle inside a transaction after
+    ``DB_IDLE_IN_TRANSACTION_TIMEOUT_MS``, and one Gemini call with its retries can take
+    longer. The request then failed while its session closed, after the response had
+    started (Sentry: "response already started"), and the connection sat unused meanwhile.
+    Only reads have happened, so the commit writes nothing; it returns the connection to
+    the pool, and ``expire_on_commit=False`` keeps every loaded object readable.
+    """
+    if session.in_transaction():
+        await session.commit()
+
+
 async def get_async_session() -> AsyncIterator[AsyncSession]:
     """FastAPI dependency: one AsyncSession per request, rolled back on error."""
     async with AsyncSessionLocal() as session:

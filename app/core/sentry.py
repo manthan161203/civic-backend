@@ -13,6 +13,12 @@ The logging integration turns ERROR records into events and keeps WARNING and ab
 breadcrumbs. INFO lines stay out of Sentry altogether, and log lines never carry phone numbers,
 codes or tokens (CLAUDE.md, section 7). Sentry's own log product is not used.
 
+sentry-sdk switches on its Google GenAI integration by itself when ``google-genai`` is
+installed. That integration reports every SDK error as an unhandled event before
+``app/integrations/ai/gemini_client.py`` catches it, so a used-up free-tier quota or an
+overloaded model filled Sentry. It is disabled: the client logs those at WARNING, and a
+real fault still reaches Sentry through the logging integration.
+
 An empty ``SENTRY_DSN`` turns the client off, so ``init_sentry`` is safe to call everywhere.
 """
 
@@ -21,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Optional, cast
 
 import sentry_sdk
 from sentry_sdk.integrations.fastapi import FastApiIntegration
+from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.integrations.sqlalchemy import SqlalchemyIntegration
 from sentry_sdk.types import Breadcrumb, BreadcrumbHint, Event, Hint
@@ -175,6 +182,7 @@ def init_sentry(process_name: str) -> None:
                 level=None, event_level=logging.ERROR, breadcrumb_level=logging.WARNING
             ),
         ],
+        disabled_integrations=[GoogleGenAIIntegration],
         traces_sample_rate=TRACES_SAMPLE_RATE,
         release=settings.APP_VERSION,
         environment=settings.ENVIRONMENT,

@@ -47,6 +47,58 @@ def test_logs_become_breadcrumbs_only_at_warning_and_events_at_error(monkeypatch
     assert logging_integration._logs_handler is None
 
 
+def test_sentry_init_disables_google_genai_integration_when_started(monkeypatch):
+    from sentry_sdk.integrations.google_genai import GoogleGenAIIntegration
+
+    options = captured_init_options(monkeypatch)
+
+    assert GoogleGenAIIntegration in options["disabled_integrations"]
+
+
+@pytest.mark.asyncio
+async def test_civic_exception_handler_logs_warning_without_stack_for_service_unavailable(
+    caplog,
+):
+    import logging
+
+    from starlette.requests import Request
+
+    from app.core.exceptions import ServiceUnavailableError
+    from app.main import civic_exception_handler
+
+    request = Request(
+        {"type": "http", "method": "POST", "path": "/api/v1/me/phone/send-otp", "headers": []}
+    )
+    caplog.set_level(logging.WARNING)
+
+    response = await civic_exception_handler(request, ServiceUnavailableError("SMS is off"))
+
+    assert response.status_code == 503
+    [record] = [r for r in caplog.records if "ServiceUnavailableError" in r.getMessage()]
+    assert record.levelno == logging.WARNING
+    assert not record.exc_info
+
+
+@pytest.mark.asyncio
+async def test_civic_exception_handler_logs_error_with_stack_for_real_server_fault(caplog):
+    import logging
+
+    from starlette.requests import Request
+
+    from app.core.exceptions import ProcessingError
+    from app.main import civic_exception_handler
+
+    request = Request({"type": "http", "method": "GET", "path": "/api/v1/issues", "headers": []})
+    caplog.set_level(logging.WARNING)
+
+    response = await civic_exception_handler(request, ProcessingError("export", "broken"))
+
+    assert response.status_code == 500
+    [record] = [r for r in caplog.records if "ProcessingError" in r.getMessage()]
+    assert record.levelno == logging.ERROR
+    assert record.exc_info
+
+
 def test_scrub_event_blanks_personal_fields_in_extra_and_contexts():
     event = {
         "extra": {"phone": "+919876543210", "issue_id": "abc", "nested": {"otp": "123456"}},

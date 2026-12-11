@@ -93,7 +93,6 @@ ignore = [
 "app/models/__init__.py" = ["F401"]
 # Scripts are CLIs; print() is their output.
 "scripts/*" = ["T20"]
-"create_admin.py" = ["T20", "F401"]
 "run.py" = ["T20"]
 
 [tool.mypy]

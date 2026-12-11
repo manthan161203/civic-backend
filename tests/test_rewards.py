@@ -223,3 +223,35 @@ def test_weekly_streak_skips_a_worker_who_rejected_a_task(db):
     check_weekly_streaks(db)
 
     assert _count(db, worker, "weekly_streak") == 0
+
+
+# ── One-time badge bonuses ────────────────────────────────────────────────────
+
+
+def test_first_report_pays_its_bonus_once_when_the_badge_is_granted(db, citizen):
+    """The first_report badge was granted, but its 25 points were never paid."""
+    award_event(db, citizen.id, "report_issue", reference_id=uuid.uuid4())
+    award_event(db, citizen.id, "report_issue", reference_id=uuid.uuid4())
+
+    assert _count(db, citizen, "first_report") == 1
+    assert _points(db, citizen) == 2 * POINT_VALUES["report_issue"] + POINT_VALUES["first_report"]
+
+
+def test_first_resolution_pays_its_bonus_once_when_the_badge_is_granted(db):
+    worker = make_user(db, role="worker")
+    award_event(db, worker.id, "resolve_issue", reference_id=uuid.uuid4())
+    award_event(db, worker.id, "resolve_issue", reference_id=uuid.uuid4())
+
+    assert _count(db, worker, "first_resolution") == 1
+    assert (
+        _points(db, worker) == 2 * POINT_VALUES["resolve_issue"] + POINT_VALUES["first_resolution"]
+    )
+
+
+def test_badge_bonus_is_not_paid_twice_when_the_bonus_runs_again(db, citizen):
+    from app.services import rewards_service
+
+    award_event(db, citizen.id, "report_issue", reference_id=uuid.uuid4())
+    rewards_service._pay_badge_bonus(db, citizen.id, "first_report")
+
+    assert _count(db, citizen, "first_report") == 1

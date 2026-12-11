@@ -65,20 +65,33 @@ async def test_worker_list_separates_invited_signed_in_and_deactivated(
     async_client, async_session, async_hierarchy, admins
 ):
     ward = async_hierarchy["ward"]
-    await _worker(async_session, ward, name="Never Signed In", must_change_password=True)
+    # An invited worker is inactive until the first sign-in (create_worker).
+    await _worker(
+        async_session,
+        ward,
+        name="Never Signed In",
+        must_change_password=True,
+        invitation_sent_at=now_utc(),
+        is_active=False,
+    )
     await _worker(async_session, ward, name="Signed In")
     await _worker(async_session, ward, name="Deactivated", is_active=False)
     await _worker(
         async_session, ward, name="Deactivated Invite", is_active=False, must_change_password=True
     )
     await _worker(
-        async_session, async_hierarchy["other_ward"], name="Theirs", must_change_password=True
+        async_session,
+        async_hierarchy["other_ward"],
+        name="Theirs",
+        must_change_password=True,
+        invitation_sent_at=now_utc(),
+        is_active=False,
     )
     admin = admins["ward_admin"]
 
     assert await _names(async_client, admin, pending_invite=True) == {"Never Signed In"}
     assert await _names(async_client, admin, pending_invite=False) == {"Signed In"}
-    assert await _names(async_client, admin) == {"Never Signed In", "Signed In"}
+    assert await _names(async_client, admin) == {"Signed In"}
     assert await _names(async_client, admin, "/api/v1/admin/workers", is_active=False) == {
         "Deactivated",
         "Deactivated Invite",
@@ -86,6 +99,41 @@ async def test_worker_list_separates_invited_signed_in_and_deactivated(
 
 
 # ── Creating and editing ──────────────────────────────────────────────────────
+
+
+async def test_created_worker_is_listed_as_pending_with_ward_name_when_invited(
+    async_client, async_session, async_hierarchy, admins
+):
+    """An invited worker was in no list but "Deactivated", with a blank ward name."""
+    admin = admins["ward_admin"]
+    response = await async_client.post(
+        "/api/v1/admin/workers",
+        headers=auth_header(admin),
+        json={"phone": "+919812300021", "email": "invited@example.com", "name": "Invited"},
+    )
+    assert response.status_code == 201, response.text
+
+    assert response.json()["data"]["user"]["ward"] == async_hierarchy["ward"].name
+    assert await _names(async_client, admin, pending_invite=True) == {"Invited"}
+    assert "Invited" not in await _names(async_client, admin, is_active=False)
+
+
+async def test_updating_a_worker_ward_id_sets_the_ward_name_when_moved(
+    async_client, async_session, async_hierarchy, admins
+):
+    worker = await make_async_user(
+        async_session, UserRole.WORKER, ward_id=async_hierarchy["ward"].id, ward="Old text"
+    )
+    other_ward = async_hierarchy["other_ward"]
+
+    response = await async_client.patch(
+        f"/api/v1/admin/workers/{worker.id}",
+        headers=auth_header(admins["super_admin"]),
+        json={"ward_id": str(other_ward.id)},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["ward"] == other_ward.name
 
 
 async def test_creating_a_worker_returns_the_password_when_no_email_is_sent(
@@ -214,6 +262,30 @@ async def test_profile_and_report_count_finished_live_work(
     body = report.json()["data"]
     assert (body["total_assigned"], body["resolved"], body["name"]) == (2, 2, "Assigned worker")
     assert sum(day["resolved"] for day in body["daily_resolved"]) == 2
+
+
+async def test_worker_report_counts_rejections_when_the_task_went_to_someone_else(
+    async_client, async_session, async_hierarchy, admins
+):
+    """reject_task clears assigned_worker_id, so the report always said Rejected 0."""
+    worker = await _worker(async_session, async_hierarchy["ward"])
+    other = await _worker(async_session, async_hierarchy["ward"])
+    reporter = await make_async_user(async_session)
+    await make_async_issue(async_session, reporter, rejected_by_ids=[str(worker.id)])
+    await make_async_issue(
+        async_session, reporter, assigned_worker_id=other.id, rejected_by_ids=[str(worker.id)]
+    )
+    await make_async_issue(async_session, reporter, rejected_by_ids=[str(other.id)])
+    await make_async_issue(
+        async_session, reporter, rejected_by_ids=[str(worker.id)], is_deleted=True
+    )
+
+    report = await async_client.get(
+        f"/api/v1/admin/workers/{worker.id}/report", headers=auth_header(admins["super_admin"])
+    )
+
+    assert report.status_code == 200, report.text
+    assert report.json()["data"]["rejected_count"] == 2
 
 
 async def test_the_map_never_shows_a_phone_for_an_unnamed_worker(

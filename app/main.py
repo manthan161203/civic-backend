@@ -203,15 +203,20 @@ async def civic_exception_handler(request: Request, exc: CivicException):
     transient storage failure, 404 for a missing resource, ...). Without this
     handler none of that was read: the exceptions escaped as unhandled errors
     and every one of them became a generic 500.
+
+    A ``ServiceUnavailableError`` is a deliberate, expected 503 (phone change while SMS is
+    off, the assistant busy): it is logged at WARNING without a stack, so the logging
+    integration keeps it out of Sentry. Every other 5xx is a fault and stays at ERROR.
     """
-    log = logger.warning if exc.status_code < 500 else logger.error
+    is_fault = exc.status_code >= 500 and not isinstance(exc, ServiceUnavailableError)
+    log = logger.error if is_fault else logger.warning
     log(
         "%s on %s %s: %s",
         exc.__class__.__name__,
         request.method,
         request.url.path,
         exc.message,
-        exc_info=exc.status_code >= 500,
+        exc_info=is_fault,
     )
     if _is_api_v1(request):
         field = exc.details.get("field") if isinstance(exc.details, dict) else None
@@ -239,6 +244,9 @@ async def database_error_handler(request: Request, exc: DBAPIError):
     """
     sqlstate = getattr(exc.orig, "sqlstate", None)
     if sqlstate == QUERY_CANCELED_SQLSTATE:
+        # The client gets the expected 503, but a statement this slow is a fault to look
+        # at, so it is still reported (civic_exception_handler logs 503s at WARNING).
+        logger.error("Statement timeout on %s %s", request.method, request.url.path, exc_info=exc)
         return await civic_exception_handler(
             request, ServiceUnavailableError("The server is busy. Try again in a moment.")
         )

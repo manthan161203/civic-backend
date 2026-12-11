@@ -4,7 +4,10 @@ A fake client stands in for Google, so these tests check what the service sends 
 runs the tools the model asks for, without any network call.
 """
 
+import logging
+
 import pytest
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.constants.enums import UserRole
@@ -208,3 +211,52 @@ async def test_chat_turns_are_limited_per_user_per_day(
 
     assert (first.status_code, second.status_code, third.status_code) == (200, 200, 429)
     assert fake_gemini.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        genai_errors.ClientError(
+            429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}
+        ),
+        genai_errors.ServerError(
+            503, {"error": {"code": 503, "message": "overloaded", "status": "UNAVAILABLE"}}
+        ),
+    ],
+)
+async def test_chat_answers_503_busy_without_an_error_log_when_gemini_refuses_for_load(
+    async_client, async_session, fake_gemini, caplog, error
+):
+    citizen = await make_async_user(async_session)
+    fake_gemini.side_effect = error
+    caplog.set_level(logging.WARNING)
+
+    response = await async_client.post(
+        "/api/v1/chat", headers=auth_header(citizen), json={"message": "Any news?"}
+    )
+
+    assert response.status_code == 503
+    assert response.json()["message"] == chat_service.BUSY_REPLY
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+async def test_chat_holds_no_open_transaction_when_the_model_is_called(
+    async_client, async_session, fake_gemini
+):
+    citizen = await make_async_user(async_session)
+    await make_async_issue(async_session, citizen, description="pothole by the school")
+    answers = iter([tool_request("list_issues"), text_answer("One open issue.")])
+    open_during_calls: list[bool] = []
+
+    def answer(**_):
+        open_during_calls.append(async_session.in_transaction())
+        return next(answers)
+
+    fake_gemini.side_effect = answer
+
+    response = await async_client.post(
+        "/api/v1/chat", headers=auth_header(citizen), json={"message": "My issues?"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert open_during_calls == [False, False]

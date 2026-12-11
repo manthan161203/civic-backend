@@ -12,6 +12,7 @@ class WardLeaderboardEntry(BaseModel):
     rank: int
     ward: str
     score: float
+    handling_score: float
     total_issues: int
     resolved_issues: int
     resolution_rate: float

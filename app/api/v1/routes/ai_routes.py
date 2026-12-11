@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import ADMIN_ROLES, Language, UserRole
 from app.core.config import settings
-from app.core.database import get_async_session
+from app.core.database import end_read_transaction, get_async_session
 from app.core.deps import get_current_user_async, require_role_async
 from app.core.rate_limit import limiter
 from app.models.user_model import User
@@ -62,8 +62,11 @@ async def create_transcription(
         None, description="The language spoken; the user's own language when left out"
     ),
     current_user: User = Depends(get_current_user_async),
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[TranscriptionResponse]:
     spoken_language = language or Language(current_user.language)
+    # The sign-in check's read must not sit open while the model works.
+    await end_read_transaction(session)
     text = await transcription_service.transcribe_audio(
         await audio.read(), spoken_language, user_id=current_user.id
     )
@@ -97,7 +100,10 @@ async def create_report_draft(
         None, description="The language to write the draft in; the user's own when left out"
     ),
     current_user: User = Depends(require_reporter),
+    session: AsyncSession = Depends(get_async_session),
 ) -> ApiResponse[ReportAssistResponse]:
+    # The sign-in check's read must not sit open while the model works.
+    await end_read_transaction(session)
     draft = await report_assist_service.suggest_report(
         user_id=current_user.id,
         language=language or Language(current_user.language),

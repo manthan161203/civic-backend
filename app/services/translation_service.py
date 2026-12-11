@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants.ai import AiFeature
 from app.constants.enums import Language
 from app.core.config import settings
+from app.core.database import end_read_transaction
 from app.integrations.ai.gemini_client import generate_structured
 from app.integrations.ai.prompts import build_translation_prompt
 from app.integrations.cache.redis_client import get_or_compute
@@ -82,6 +83,8 @@ async def translate_issue(
         json.dumps([language, sorted(texts.items())], ensure_ascii=False).encode()
     ).hexdigest()
     user_id = user.id
+    # The model may take longer than Postgres lets a transaction sit idle.
+    await end_read_transaction(session)
 
     async def compute() -> Optional[dict[str, Any]]:
         return await _translate(texts, language, user_id)
