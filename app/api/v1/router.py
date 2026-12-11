@@ -48,6 +48,8 @@ from app.api.v1.routes import (
 )
 
 from app.schemas.api_response_schemas import ApiResponse
+from app.schemas.meta_schemas import ApiMetaResponse
+from app.services.otp_delivery_service import is_phone_change_available
 
 API_V1_PREFIX = "/api/v1"
 API_VERSION = "1"
@@ -57,12 +59,14 @@ api_v1_router = APIRouter(prefix=API_V1_PREFIX)
 
 @api_v1_router.get(
     "/meta",
-    response_model=ApiResponse[dict],
-    summary="API version",
+    response_model=ApiResponse[ApiMetaResponse],
+    summary="API version, and whether a phone-number change can be offered",
     tags=["Meta"],
 )
-def get_api_meta() -> ApiResponse[dict]:
-    return ApiResponse[dict](data={"version": API_VERSION})
+def get_api_meta() -> ApiResponse[ApiMetaResponse]:
+    return ApiResponse(
+        data=ApiMetaResponse(version=API_VERSION, phone_change_enabled=is_phone_change_available())
+    )
 
 
 # Domain routers, in matching order (static paths before parameterised ones).
