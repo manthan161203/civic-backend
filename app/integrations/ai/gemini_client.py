@@ -12,6 +12,9 @@ Pydantic schema) or :func:`generate` (the raw response, for text and function ca
 - record tokens, cost, latency and outcome for every call, and log no prompt or answer.
 
 Without ``GEMINI_API_KEY`` every call returns None; callers treat that as "AI unavailable".
+A refusal for load (the quota is used up, or the model is overloaded) is an expected outside
+condition: it is logged at WARNING, and a caller that wants to say "busy" rather than
+"unavailable" passes ``raise_when_busy=True`` and catches :class:`GeminiBusyError`.
 """
 
 import time
@@ -20,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any, Optional, TypeVar
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, ValidationError
 
@@ -39,6 +43,18 @@ logger = get_logger("ai")
 SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 _client: Optional[genai.Client] = None
+
+# 429: the quota (per minute or per day) is used up. 503: the model is overloaded.
+BUSY_STATUS_CODES = frozenset({429, 503})
+
+
+class GeminiBusyError(Exception):
+    """Gemini refused the call for load, after the client's own retries."""
+
+
+def is_busy_error(error: Exception) -> bool:
+    """True when ``error`` is Gemini refusing for load rather than failing."""
+    return isinstance(error, genai_errors.APIError) and error.code in BUSY_STATUS_CODES
 
 
 def reset_client() -> None:
@@ -127,8 +143,12 @@ async def generate(
     config: types.GenerateContentConfig,
     *,
     user_id: Optional[uuid.UUID] = None,
+    raise_when_busy: bool = False,
 ) -> Optional[types.GenerateContentResponse]:
-    """One call to ``model`` with ``config``; None when AI is unavailable or the call fails."""
+    """One call to ``model`` with ``config``; None when AI is unavailable or the call fails.
+
+    With ``raise_when_busy``, a refusal for load raises :class:`GeminiBusyError` instead.
+    """
     client = await _available_client(feature)
     if client is None:
         return None
@@ -144,6 +164,8 @@ async def generate(
     except Exception as error:  # The SDK raises its own and httpx errors.
         outcome = "error"
         logger.warning("Gemini call for %s failed: %s", feature, type(error).__name__)
+        if raise_when_busy and is_busy_error(error):
+            raise GeminiBusyError(feature) from error
         return None
     finally:
         await _record_call(feature, model, user_id, response, started, outcome)
