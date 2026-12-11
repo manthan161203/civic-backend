@@ -5,7 +5,7 @@ test_issue_read_scope, test_list_endpoint_errors and test_reporter_privacy when
 these routes moved onto the async session.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -270,6 +270,59 @@ async def test_issue_timeline_lists_steps_oldest_first_for_in_scope_admin(
     events = [step["event"] for step in response.json()["data"]]
     assert events[0] == "reported"
     assert events[-1] == "resolved"
+
+
+async def test_issue_timeline_shows_each_step_at_its_own_time_when_resolved(
+    async_client, async_session, people
+):
+    """Assigned, started and blocked all showed the resolution time (updated_at)."""
+    reported = now_utc() - timedelta(hours=10)
+    step = {
+        name: reported + timedelta(hours=hours)
+        for name, hours in (
+            ("assigned", 1),
+            ("started", 2),
+            ("blocked", 3),
+            ("unblocked", 4),
+            ("resolved", 5),
+        )
+    }
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        created_at=reported,
+        status="resolved",
+        assigned_worker_id=people["worker"].id,
+        started_at=step["started"],
+        blocked_at=step["blocked"],
+        blocked_reason="Crane needed",
+        unblocked_at=step["unblocked"],
+        resolved_at=step["resolved"],
+    )
+    # The listener stamps assigned_at when the worker is set; pin it for the test.
+    issue.assigned_at = step["assigned"]
+    await async_session.flush()
+
+    response = await async_client.get(
+        f"/api/v1/issues/{issue.id}/timeline", headers=auth_header(people["super_admin"])
+    )
+
+    assert response.status_code == 200, response.text
+    timeline = {
+        item["event"]: datetime.fromisoformat(item["at"]) for item in response.json()["data"]
+    }
+    assert list(timeline) == [
+        "reported",
+        "assigned",
+        "in_progress",
+        "blocked",
+        "unblocked",
+        "resolved",
+    ]
+    assert timeline["assigned"] == step["assigned"]
+    assert timeline["in_progress"] == step["started"]
+    assert timeline["blocked"] == step["blocked"]
+    assert timeline["unblocked"] == step["unblocked"]
 
 
 # ── Reporter privacy (moved from test_reporter_privacy) ───────────────────────

@@ -368,6 +368,8 @@ class IssueResponse(BaseModel):
     is_escalated: bool
     escalated_at: Optional[datetime] = None
     escalation_level: int = 0
+    assigned_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
     is_blocked: bool
     blocked_reason: Optional[str] = None
     blocked_at: Optional[datetime] = None

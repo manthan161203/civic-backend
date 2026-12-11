@@ -202,36 +202,49 @@ async def get_issue(session: AsyncSession, issue_id: uuid.UUID, user: User) -> I
 async def get_issue_timeline(
     session: AsyncSession, issue_id: uuid.UUID, user: User
 ) -> list[IssueTimelineEvent]:
-    """The issue's steps, oldest first, from its timestamps (there is no event table)."""
+    """The issue's steps, oldest first, from its timestamps (there is no event table).
+
+    Each step reads its own timestamp. They all used ``updated_at``, which every later
+    change moves, so after a resolution every step showed the resolution time. A step
+    whose time was never recorded (issues from before ``started_at``) has no time.
+    """
     issue = await get_readable_issue(session, issue_id, user)
     events = [IssueTimelineEvent(event="reported", label="Issue reported", at=issue.created_at)]
     if issue.assigned_worker_id:
         events.append(
-            IssueTimelineEvent(event="assigned", label="Assigned to a worker", at=issue.updated_at)
+            IssueTimelineEvent(event="assigned", label="Assigned to a worker", at=issue.assigned_at)
         )
     if issue.status in (IssueStatus.IN_PROGRESS, *FINISHED_ISSUE_STATUSES):
         events.append(
             IssueTimelineEvent(
-                event="in_progress", label="Worker started working", at=issue.updated_at
+                event="in_progress", label="Worker started working", at=issue.started_at
             )
         )
     if issue.is_escalated and issue.escalated_at:
         events.append(
             IssueTimelineEvent(event="escalated", label="Issue escalated", at=issue.escalated_at)
         )
-    if issue.is_blocked:
+    if issue.blocked_at:
         events.append(
             IssueTimelineEvent(
-                event="blocked", label=f"Blocked: {issue.blocked_reason}", at=issue.updated_at
+                event="blocked", label=f"Blocked: {issue.blocked_reason}", at=issue.blocked_at
             )
+        )
+    if issue.unblocked_at:
+        events.append(
+            IssueTimelineEvent(event="unblocked", label="Unblocked", at=issue.unblocked_at)
         )
     if issue.status in FINISHED_ISSUE_STATUSES and issue.resolved_at:
         events.append(
             IssueTimelineEvent(event="resolved", label="Issue resolved", at=issue.resolved_at)
         )
-    created_at: datetime = issue.created_at
-    events.sort(key=lambda event: event.at or created_at)
-    return events
+    # A step with no time keeps its place after the step before it.
+    sort_times: list[datetime] = []
+    for event in events:
+        sort_times.append(event.at or (sort_times[-1] if sort_times else issue.created_at))
+    # sorted() is stable, so steps at the same time keep their logical order.
+    ordered = sorted(zip(sort_times, events, strict=True), key=lambda row: row[0])
+    return [event for _, event in ordered]
 
 
 # ── Ward health ───────────────────────────────────────────────────────────────

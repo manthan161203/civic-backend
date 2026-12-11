@@ -235,6 +235,9 @@ class Issue(Base):
     assigned_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+    # When work started: set when the issue moves to in progress, cleared when it opens
+    # again (``set_issue_status``). The timeline's "Worker started working" step.
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     # JSON list of worker UUIDs (as strings) who have rejected this issue — used to
     # exclude all prior rejecters when finding the next worker, not just the last one.
     # server_default must be a text() clause, not a plain string. As a string,

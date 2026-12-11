@@ -113,17 +113,23 @@ def validate_status_transition(current_status: str, new_status: str, role: str) 
 
 
 def set_issue_status(issue: Issue, new_status: str) -> None:
-    """Change the status and keep ``resolved_at`` in step with it.
+    """Change the status and keep ``resolved_at`` and ``started_at`` in step with it.
 
     PATCH never set ``resolved_at``, only the worker task route did, so issues
     resolved here had no resolution time: ward health had no speed for them and
-    the timeline had no "resolved" step.
+    the timeline had no "resolved" step. ``started_at`` is the timeline's "Worker
+    started working" step: stamped on the first move to in progress, and cleared
+    when the issue opens again so the next start is stamped afresh.
     """
     issue.status = new_status
     if new_status == IssueStatus.RESOLVED and issue.resolved_at is None:
         issue.resolved_at = now_utc()
     elif new_status in (IssueStatus.OPEN, IssueStatus.ASSIGNED, IssueStatus.IN_PROGRESS):
         issue.resolved_at = None
+    if new_status == IssueStatus.IN_PROGRESS and issue.started_at is None:
+        issue.started_at = now_utc()
+    elif new_status in (IssueStatus.OPEN, IssueStatus.ASSIGNED):
+        issue.started_at = None
 
 
 async def respond_with_issue(
