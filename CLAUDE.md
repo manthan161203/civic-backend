@@ -170,7 +170,8 @@ tests/                    pytest on real Postgres; helpers in tests/conftest.py 
   admin messages (`admin_message_service`), announcements admins post (`admin_announcement_service`; the place an
   admin targets is checked by `location_service.resolve_place_in_admin_scope`), flag moderation (`admin_flag_service`; AI moderation adds flags with `source` "ai" from the jobs process, `moderation_service`), the admin map: heatmap, time machine and SOS banner
   (`admin_map_service`), squads (`admin_squad_service`), the
-  admin CSV export (`issue_export_service`; formula-looking cells are neutralised), the admin auto-assign sweep
+  admin CSV export (`issue_export_service`; formula-looking cells are neutralised; the issue list's filters,
+  read once by `get_admin_issue_filters` in `admin/issue_routes.py`), the admin auto-assign sweep
   (`auto_assign_waiting_issue` in `issue_command_service`, also used after a reopen), geofences and geofence broadcasts
   (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), first-run setup
   (`setup_service`, under an advisory lock), the website's contact form (`contact_service`, sent by `email_service.send_contact_message`), the public leaderboard and map (`public_service`; the leaderboard
@@ -195,6 +196,13 @@ tests/                    pytest on real Postgres; helpers in tests/conftest.py 
   as "no restriction"; scope filters fail closed.
 - Phone numbers never appear in base response schemas, nor as a fallback for a missing name.
   `IssueResponse` omits the reporter phone, and only admin variants add it back (`tests/test_issue_reporter_privacy.py`).
+- What staff say to each other about a task (a reply to a block, a rejection reason) is an
+  internal comment (`comment_service.add_staff_note`), never `resolution_notes`, which every
+  citizen reads; `admin_unblock_note` is blanked for citizens in `to_issue_responses`.
+- A report is filed only in a ward: the one picked, or the nearest within `NEAREST_WARD_RADIUS_KM`;
+  with none, it is refused (422). Every reporter-facing assignment notice goes through
+  `_tell_reporter_assigned` in `issue_command_service`, and every push built by `notify` carries
+  `issue_id` and `action_type` (`notification_service.build_push_data`).
 - Use `now_utc()` from `app/core/time.py`; never naive datetimes.
 - A service that changes an existing issue loads it with `find_live_for_update` (a row lock held
   until commit), never read-then-write without a lock; a lock that times out becomes a 409. Jobs
