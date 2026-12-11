@@ -27,7 +27,10 @@ class IssueUnblockRequest(BaseModel):
 
 
 class BlockResponseRequest(BaseModel):
-    """A reply to the worker that leaves the task blocked."""
+    """A reply to the worker about a blocked task, kept as an internal comment.
+
+    ``can_proceed`` true clears the block, as unblocking does; false leaves it blocked.
+    """
 
     message: str = Field(..., min_length=1, max_length=ADMIN_NOTE_MAX_LENGTH)
     resources_provided: Optional[str] = Field(None, max_length=ADMIN_NOTE_MAX_LENGTH)

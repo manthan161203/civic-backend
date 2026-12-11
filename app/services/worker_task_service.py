@@ -33,6 +33,7 @@ from app.repositories.worker_task_repository import ACTIVE_TASK_STATUSES, Worker
 from app.schemas.api_response_schemas import PageResponse
 from app.schemas.issue_schemas import IssueResponse
 from app.schemas.worker_task_schemas import WorkerTaskStatsResponse
+from app.services.comment_service import add_staff_note
 from app.services.issue_command_service import (
     UploadedPhoto,
     alert_admins_over_issue,
@@ -137,12 +138,11 @@ async def reject_task(
     issue.assigned_worker_id = None
     set_issue_status(issue, IssueStatus.OPEN)
     issue.reassignment_count = (issue.reassignment_count or 0) + 1
-    rejection_note = f"[Rejected by worker {str(worker.id)[:SHORT_ID_LENGTH]}]"
-    if reason:
-        rejection_note = f"{rejection_note}: {reason}"
-    issue.resolution_notes = (
-        f"{issue.resolution_notes}\n{rejection_note}" if issue.resolution_notes else rejection_note
-    )
+    # Staff only: the reason went into resolution_notes, which every citizen reads (B52).
+    rejection_note = "Handed this task back."
+    if reason and reason.strip():
+        rejection_note = f"Handed this task back: {reason.strip()}"
+    add_staff_note(session, issue_id, worker.id, rejection_note)
     is_newly_escalated = (
         issue.reassignment_count >= REJECTIONS_BEFORE_ESCALATION and not issue.is_escalated
     )
@@ -158,7 +158,8 @@ async def reject_task(
         await alert_admins_over_issue(
             session, "escalation after rejections", issue_id, ward_id, "escalation"
         )
-    await reassign_reopened_issue(session, issue_id)
+    # The reporter hears of the handover once, from the "rejection" notice below.
+    await reassign_reopened_issue(session, issue_id, should_tell_reporter=False)
     await notify_about_issue(
         session, "rejection", reporter_id, "rejection", issue_id, notification_type="status_update"
     )

@@ -51,6 +51,21 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "hi": ("नया कार्य सौंपा गया", "{ward} में एक {issue_type} समस्या आपको सौंपी गई है।"),
         "gu": ("નવું કાર્ય સોંપાયું", "{ward} માં {issue_type} સમસ્યા તમને સોંપવામાં આવી છે।"),
     },
+    # To the reporter when a worker gets their issue; only an SMS was sent for this step (B43).
+    "issue_assigned": {
+        "en": (
+            "A worker has your issue",
+            "Your {issue_type} report in {ward} has been assigned to a worker.",
+        ),
+        "hi": (
+            "आपकी समस्या एक कर्मचारी को सौंपी गई",
+            "{ward} में आपकी {issue_type} रिपोर्ट एक कर्मचारी को सौंपी गई है।",
+        ),
+        "gu": (
+            "તમારી સમસ્યા કર્મચારીને સોંપાઈ",
+            "{ward} માં તમારી {issue_type} ફરિયાદ એક કર્મચારીને સોંપવામાં આવી છે.",
+        ),
+    },
     "in_progress": {
         "en": (
             "Work started on your issue",

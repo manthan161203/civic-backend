@@ -274,7 +274,7 @@ async def unblock_issue(
 @router.post(
     "/{issue_id}/block-responses",
     response_model=ApiResponse[IssueAdminResponse],
-    summary="Reply to the worker about the block; the issue stays blocked",
+    summary="Reply to the worker about the block (staff only); can_proceed clears it",
     responses={**ISSUE_CHANGE, 400: {"description": "The issue is not blocked"}},
 )
 async def respond_to_block(

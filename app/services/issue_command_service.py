@@ -342,7 +342,7 @@ async def report_issue(
     logger.info("Issue %s reported (duplicate: %s)", issue_id, is_duplicate)
 
     if not is_duplicate:
-        await _auto_assign_new_issue(session, issue_id, reporter)
+        await _auto_assign_new_issue(session, issue_id)
     if request.is_sos:
         await _broadcast_sos(session, issue)
     if not is_duplicate:
@@ -382,11 +382,66 @@ async def _tell_ward_subscribers(session: AsyncSession, issue_id: uuid.UUID) -> 
     await _run_side_effect(session, "ward subscriber push", push)
 
 
-async def _auto_assign_new_issue(
-    session: AsyncSession, issue_id: uuid.UUID, reporter: User
+def _tell_reporter_assigned(sync_session: Session, issue: Issue) -> None:
+    """The reporter's notice that a worker has their issue: in the app, and by SMS.
+
+    Only the SMS was sent, and SMS is off, so the reporter first heard of their issue when
+    work started (B43). Every path that gives a waiting issue its worker calls this once.
+    """
+    from app.services.notification_service import notify_localized, queue_status_sms
+
+    reporter = issue.reporter
+    if reporter is None:
+        return
+    notify_localized(
+        db=sync_session,
+        user=reporter,
+        key="issue_assigned",
+        notification_type="status_update",
+        issue_id=str(issue.id),
+        action_type="open_issue",
+        issue_type=issue.issue_type,
+        ward=issue.ward or "your area",
+    )
+    queue_status_sms(
+        sync_session,
+        phone=reporter.phone,
+        lang=reporter.language,
+        sms_key="assigned",
+        issue_type=issue.issue_type,
+        issue_id_short=str(issue.id)[:SHORT_ID_LENGTH],
+    )
+
+
+async def announce_assignment(
+    session: AsyncSession,
+    issue_id: uuid.UUID,
+    worker_id: Optional[uuid.UUID],
+    *,
+    is_first_assignment: bool,
 ) -> None:
+    """Tell the worker they have the issue and, when it had no worker before, its reporter.
+
+    For an admin's assignment by hand (assign, bulk assign, PATCH ``assigned_worker_id``). A
+    reassignment from one worker to another tells only the new worker.
+    """
+    await notify_about_issue(
+        session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+    )
+    if not is_first_assignment:
+        return
+
+    def tell_reporter(sync_session: Session) -> None:
+        issue = sync_session.get(Issue, issue_id)
+        if issue is not None:
+            _tell_reporter_assigned(sync_session, issue)
+
+    await _run_side_effect(session, "reporter assignment notice", tell_reporter)
+
+
+async def _auto_assign_new_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
     from app.services.geo_service import auto_assign
-    from app.services.notification_service import notify, queue_status_sms
+    from app.services.notification_service import notify
 
     def assign_and_tell(sync_session: Session) -> None:
         issue = sync_session.get(Issue, issue_id, with_for_update=True, populate_existing=True)
@@ -408,14 +463,7 @@ async def _auto_assign_new_issue(
             fcm_token=worker.fcm_token,
             action_type="view_task",
         )
-        queue_status_sms(
-            sync_session,
-            phone=reporter.phone,
-            lang=reporter.language,
-            sms_key="assigned",
-            issue_type=issue.issue_type,
-            issue_id_short=str(issue.id)[:SHORT_ID_LENGTH],
-        )
+        _tell_reporter_assigned(sync_session, issue)
 
     await _run_side_effect(session, "auto-assignment", assign_and_tell)
 
@@ -931,8 +979,8 @@ async def update_issue(
                 note="Citizen gave 5 stars",
             )
     if is_admin and request.assigned_worker_id is not None:
-        await notify_about_issue(
-            session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+        await announce_assignment(
+            session, issue_id, worker_id, is_first_assignment=resolving_worker_id is None
         )
     if request.status is not None and (user.role == UserRole.WORKER or is_admin):
         if request.status == IssueStatus.RESOLVED:
@@ -1014,8 +1062,15 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     return await respond_with_issue(session, issue_id, user)
 
 
-async def reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
-    await auto_assign_waiting_issue(session, issue_id, description="reassignment after reopen")
+async def reassign_reopened_issue(
+    session: AsyncSession, issue_id: uuid.UUID, *, should_tell_reporter: bool = True
+) -> None:
+    await auto_assign_waiting_issue(
+        session,
+        issue_id,
+        description="reassignment after reopen",
+        should_tell_reporter=should_tell_reporter,
+    )
 
 
 async def auto_assign_waiting_issue(
@@ -1024,10 +1079,12 @@ async def auto_assign_waiting_issue(
     *,
     description: str,
     notify_admins_if_unassigned: bool = True,
+    should_tell_reporter: bool = True,
 ) -> bool:
     """Route an open, unassigned issue to a worker and tell them; whether it was assigned.
 
-    The issue is locked first, so an admin who assigned someone in the meantime wins.
+    The issue is locked first, so an admin who assigned someone in the meantime wins. The
+    reporter is told too, unless the caller already tells them (a worker's rejection does).
     """
     from app.services.geo_service import auto_assign
     from app.services.notification_service import notify_localized
@@ -1055,6 +1112,8 @@ async def auto_assign_waiting_issue(
                 issue_type=issue.issue_type,
                 ward=issue.ward or "your area",
             )
+        if should_tell_reporter:
+            _tell_reporter_assigned(sync_session, issue)
 
     await _run_side_effect(session, description, assign)
     return assigned
