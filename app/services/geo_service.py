@@ -44,6 +44,7 @@ from sqlalchemy import func, select
 from app.core.time import now_local
 from app.core.logger import get_logger
 from app.utils.geo_math import haversine_km
+from app.utils.issue_type_label import build_issue_type_label
 
 if TYPE_CHECKING:
     from app.models.user_model import User
@@ -265,7 +266,9 @@ def auto_assign(issue, db: Session, *, notify_admins_if_unassigned: bool = True)
                     notification_type="system",
                     issue_id=str(issue.id),
                     issue_id_short=str(issue.id)[:8],
-                    issue_type=issue.issue_type,
+                    issue_type=build_issue_type_label(
+                        issue.issue_type, issue.custom_issue_type_label
+                    ),
                     ward=issue.ward or "unknown",
                     department=getattr(issue, "department", None) or "none",
                 )

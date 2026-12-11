@@ -49,6 +49,7 @@ from app.services.location_service import find_nearest_ward
 from app.services.manual_assignment_service import ensure_assignable
 from app.utils.photo_validation import validate_photo_file
 from app.utils.geo_math import bounding_box, haversine_km
+from app.utils.issue_type_label import build_issue_type_label, with_indefinite_article
 from app.utils.signed_uploads import is_same_photo
 
 logger = get_logger(__name__)
@@ -355,7 +356,10 @@ async def _tell_ward_subscribers(session: AsyncSession, issue_id: uuid.UUID) -> 
         notify_ward_subscribers(
             sync_session,
             issue,
-            title=f"New {issue.issue_type} issue in {issue.ward or 'a ward you follow'}",
+            title=(
+                f"New {build_issue_type_label(issue.issue_type, issue.custom_issue_type_label)}"
+                f" issue in {issue.ward or 'a ward you follow'}"
+            ),
             body=(issue.description or "")[:SUBSCRIBER_PUSH_BODY_LENGTH],
         )
 
@@ -378,11 +382,15 @@ async def _auto_assign_new_issue(
         worker = issue.assigned_worker
         if worker is None:
             return
+        type_label = build_issue_type_label(issue.issue_type, issue.custom_issue_type_label)
         notify(
             db=sync_session,
             user_id=str(worker.id),
             title="New task assigned",
-            body=f"A {issue.issue_type} issue has been assigned to you in {issue.ward or 'your area'}.",
+            body=(
+                f"{with_indefinite_article(type_label, is_sentence_start=True)}"
+                f" issue has been assigned to you in {issue.ward or 'your area'}."
+            ),
             notification_type="assignment",
             issue_id=str(issue.id),
             fcm_token=worker.fcm_token,
@@ -393,7 +401,7 @@ async def _auto_assign_new_issue(
             phone=reporter.phone,
             lang=reporter.language,
             sms_key="assigned",
-            issue_type=issue.issue_type,
+            issue_type=type_label,
             issue_id_short=str(issue.id)[:SHORT_ID_LENGTH],
         )
 
@@ -437,7 +445,7 @@ async def _broadcast_sos(session: AsyncSession, issue: Issue) -> None:
                 notification_type="system",
                 issue_id=str(issue_id),
                 issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
-                issue_type=issue.issue_type,
+                issue_type=build_issue_type_label(issue.issue_type, issue.custom_issue_type_label),
                 address=issue.address or "Unknown",
                 ward=issue.ward or "unknown",
             )
@@ -551,7 +559,7 @@ async def notify_about_issue(
             key=key,
             notification_type=notification_type,
             issue_id=str(issue_id),
-            issue_type=issue.issue_type,
+            issue_type=build_issue_type_label(issue.issue_type, issue.custom_issue_type_label),
             ward=issue.ward or "your area",
             **template_fields,
         )
@@ -618,7 +626,7 @@ async def _tell_reporter_and_followers(
                 phone=issue.reporter.phone,
                 lang=issue.reporter.language,
                 sms_key=new_status.value,
-                issue_type=issue.issue_type,
+                issue_type=build_issue_type_label(issue.issue_type, issue.custom_issue_type_label),
                 issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
             )
         notify_bookmarkers(sync_session, issue, new_status.value)
@@ -1029,7 +1037,7 @@ async def auto_assign_waiting_issue(
                 key="assignment",
                 notification_type="assignment",
                 issue_id=str(issue.id),
-                issue_type=issue.issue_type,
+                issue_type=build_issue_type_label(issue.issue_type, issue.custom_issue_type_label),
                 ward=issue.ward or "your area",
             )
 
