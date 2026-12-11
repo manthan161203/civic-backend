@@ -219,7 +219,8 @@ def auto_assign(issue, db: Session, *, notify_admins_if_unassigned: bool = True)
     Args:
         issue: Issue ORM object to assign.
         db:    SQLAlchemy database session.
-        notify_admins_if_unassigned: tell every super admin when no worker is found. An
+        notify_admins_if_unassigned: tell the admins over the issue's ward (its ward,
+            taluka and district admins) and the super admins when no worker is found. An
             admin's own sweep turns it off: they get the count, not one alert per issue.
 
     Returns:
@@ -249,10 +250,13 @@ def auto_assign(issue, db: Session, *, notify_admins_if_unassigned: bool = True)
         try:
             from app.services.notification_service import notify_localized
             from app.models.user_model import User as UserModel
+            from app.repositories.user_repository import admins_over_ward_filter
 
+            # Only the super admins were told, so the ward, taluka and district admins who
+            # assign by hand never saw it in their inbox (B26).
             admins = (
                 db.query(UserModel)
-                .filter(UserModel.role == "admin", UserModel.is_active == True)
+                .filter(UserModel.is_active.is_(True), admins_over_ward_filter(issue.ward_id))
                 .all()
             )
 

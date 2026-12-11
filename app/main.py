@@ -222,7 +222,9 @@ async def civic_exception_handler(request: Request, exc: CivicException):
         field = exc.details.get("field") if isinstance(exc.details, dict) else None
         return JSONResponse(
             status_code=exc.status_code,
-            content=build_error(exc.message, [ErrorDetail(field=field, message=exc.message)]),
+            content=build_error(
+                exc.message, [ErrorDetail(field=field, message=exc.message, code=exc.code)]
+            ),
         )
     return JSONResponse(
         status_code=exc.status_code,

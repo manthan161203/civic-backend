@@ -27,6 +27,9 @@ class OverrideResponse(BaseModel):
     admin_name: str
     scope_level: ScopeLevel
     target_scope_id: uuid.UUID
+    target_scope_name: Optional[str] = Field(
+        None, description="The granted ward, taluka or district's name; null if it is gone"
+    )
     reason: str
     override_until: Optional[datetime] = None
     revoked_at: Optional[datetime] = None
@@ -36,8 +39,12 @@ class OverrideResponse(BaseModel):
 class OverrideLogEntryResponse(BaseModel):
     id: uuid.UUID
     admin_id: uuid.UUID
+    admin_name: str = Field(..., description='"Unknown" when the account is gone')
     admin_role: str
-    target_scope: str
+    target_scope: str = Field(..., description="<level>:<id>, as stored")
+    target_scope_name: Optional[str] = Field(
+        None, description="The ward, taluka or district's name; null if it is gone"
+    )
     accessed_resource_type: str
     reason: str
     created_at: datetime

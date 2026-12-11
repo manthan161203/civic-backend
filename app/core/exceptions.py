@@ -37,6 +37,8 @@ class CivicException(Exception):
         details (dict): Additional context for debugging
         status_code (int): HTTP status code for API responses
         is_transient (bool): Whether the error is temporary/retryable
+        code (str | None): A stable, machine-readable name for the error, sent in
+            ``errors[].code`` so a client can react to it without matching the message
     """
 
     def __init__(
@@ -45,6 +47,7 @@ class CivicException(Exception):
         details: Optional[dict] = None,
         status_code: int = 500,
         is_transient: bool = False,
+        code: Optional[str] = None,
     ):
         """Initialize CivicException.
 
@@ -58,6 +61,7 @@ class CivicException(Exception):
         self.details = details or {}
         self.status_code = status_code
         self.is_transient = is_transient
+        self.code = code
         super().__init__(self.message)
 
     def to_dict(self) -> dict:
@@ -228,8 +232,8 @@ class ProcessingError(CivicException):
 class InvalidRequestError(CivicException):
     """400: the request is understood but cannot be done as asked (a wrong one-time code)."""
 
-    def __init__(self, message: str, details: Optional[dict] = None):
-        super().__init__(message, details or {}, status_code=400, is_transient=False)
+    def __init__(self, message: str, details: Optional[dict] = None, code: Optional[str] = None):
+        super().__init__(message, details or {}, status_code=400, is_transient=False, code=code)
 
 
 class ForbiddenError(CivicException):
@@ -255,5 +259,5 @@ class TooManyRequestsError(CivicException):
 class ServiceUnavailableError(CivicException):
     """503 with a message for the user; the provider's own error goes to the log, never here."""
 
-    def __init__(self, message: str, details: Optional[dict] = None):
-        super().__init__(message, details or {}, status_code=503, is_transient=True)
+    def __init__(self, message: str, details: Optional[dict] = None, code: Optional[str] = None):
+        super().__init__(message, details or {}, status_code=503, is_transient=True, code=code)
