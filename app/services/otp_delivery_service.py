@@ -63,10 +63,16 @@ class NoEmailForCodeError(InvalidRequestError):
         super().__init__(NO_EMAIL_FOR_CODE_MESSAGE, code=NO_EMAIL_FOR_CODE_CODE)
 
 
+def are_codes_email_only() -> bool:
+    """Whether sign-in and reset codes go only to the account's email, so an account needs an
+    email address to sign in with a code."""
+    return settings.OTP_DELIVERY == "email"
+
+
 def is_phone_change_available() -> bool:
     """Whether a phone-number change can send its code: only by SMS, so not while codes go
     by email only. ``GET /api/v1/meta`` tells the apps, so they can hide the option."""
-    return settings.OTP_DELIVERY != "email"
+    return not are_codes_email_only()
 
 
 async def plan_code_delivery(
