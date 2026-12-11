@@ -263,6 +263,24 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "gu": ("વિવાદ ઉકેલાયો", "સમસ્યા #{issue_id_short} પર તમારો વિવાદ {outcome} કરવામાં આવ્યો છે."),
     },
+    # The same decision with the admin's note to the citizen, which reached nobody (B67).
+    "dispute_resolved_with_note": {
+        "en": (
+            "Dispute resolved",
+            "Your dispute on issue #{issue_id_short} has been {outcome}. Note from the admin: "
+            "{admin_note}",
+        ),
+        "hi": (
+            "विवाद सुलझाया गया",
+            "समस्या #{issue_id_short} पर आपका विवाद {outcome} कर दिया गया है। एडमिन की टिप्पणी: "
+            "{admin_note}",
+        ),
+        "gu": (
+            "વિવાદ ઉકેલાયો",
+            "સમસ્યા #{issue_id_short} પર તમારો વિવાદ {outcome} કરવામાં આવ્યો છે. એડમિનની નોંધ: "
+            "{admin_note}",
+        ),
+    },
     "worker_complaint": {
         "en": (
             "Worker complaint received",

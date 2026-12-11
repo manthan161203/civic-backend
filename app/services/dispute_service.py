@@ -6,8 +6,11 @@
 - The admins over the issue's ward, taluka and district, and the super admins, are told;
   every admin in the state used to be.
 - An admin inside the issue's scope moves the dispute to ``under_review``, then accepts or
-  rejects it. Accepting frees the issue for a new worker. Rejecting puts the issue back to
-  resolved, with a resolution time, if nothing has happened to it since.
+  rejects it. Accepting frees the issue for a new worker and clears the citizen's rating of
+  the work that was undone. Rejecting puts the issue back to resolved, with a resolution
+  time, if nothing has happened to it since.
+- The decision reaches the citizen with the admin's note, in the notification and on the
+  issue (``IssueResponse.latest_dispute``).
 """
 
 import asyncio
@@ -16,7 +19,13 @@ import uuid
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants.enums import ACTIVE_DISPUTE_STATUSES, DisputeStatus, IssueStatus, UserRole
+from app.constants.enums import (
+    ACTIVE_DISPUTE_STATUSES,
+    DECIDED_DISPUTE_STATUSES,
+    DisputeStatus,
+    IssueStatus,
+    UserRole,
+)
 from app.core.config import settings
 from app.core.exceptions import (
     AuthorizationError,
@@ -37,6 +46,7 @@ from app.services.issue_command_service import (
     UploadedPhoto,
     lock_live_issue,
     notify_about_issue,
+    clear_resolution_feedback,
     reassign_reopened_issue,
     set_issue_status,
     take_back_resolution,
@@ -47,7 +57,6 @@ from app.utils.photo_validation import validate_photo_file
 logger = get_logger(__name__)
 
 SHORT_ID_LENGTH = 8
-DECIDED_STATUSES = (DisputeStatus.ACCEPTED, DisputeStatus.REJECTED)
 
 
 async def create_dispute(
@@ -173,12 +182,13 @@ async def review_dispute(
     citizen_id = dispute.citizen_id
     is_accepted = request.status == DisputeStatus.ACCEPTED
     resolving_worker_id = None
-    if request.status in DECIDED_STATUSES:
+    if request.status in DECIDED_DISPUTE_STATUSES:
         issue = await lock_live_issue(session, issue_id)
         if issue is not None and issue.status == IssueStatus.OPEN:
             if is_accepted:
                 resolving_worker_id = issue.assigned_worker_id
                 issue.assigned_worker_id = None
+                clear_resolution_feedback(issue)
             else:
                 set_issue_status(issue, IssueStatus.RESOLVED)
         dispute.resolved_by = admin.id
@@ -191,17 +201,21 @@ async def review_dispute(
     await session.commit()
     logger.info("Dispute %s moved to %s by admin %s", dispute_id, request.status, admin.id)
 
-    if request.status in DECIDED_STATUSES:
+    if request.status in DECIDED_DISPUTE_STATUSES:
+        # The admin's note to the citizen was saved and shown to nobody (B67).
+        admin_note = (response.admin_notes or "").strip()
+        note_fields = {"admin_note": admin_note} if admin_note else {}
         await notify_about_issue(
             session,
             "dispute decided",
             citizen_id,
-            "dispute_resolved",
+            "dispute_resolved_with_note" if admin_note else "dispute_resolved",
             issue_id,
             notification_type="system",
             action_type="open_issue",
             issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
             outcome=request.status.value,
+            **note_fields,
         )
     if is_accepted:
         # The resolution was not real: what it paid the worker and the reporter goes back.

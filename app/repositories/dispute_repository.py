@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Any, Optional
 
 from sqlalchemy import Select, func, select, type_coerce, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, distinct_on
 
 from app.constants.enums import ACTIVE_DISPUTE_STATUSES
 from app.models.dispute_model import Dispute
@@ -61,6 +61,20 @@ class DisputeRepository(BaseRepository[Dispute]):
             select(Dispute).where(Dispute.issue_id == issue_id).order_by(Dispute.created_at.desc())
         )
         return rows.all()
+
+    async def find_latest_for_issues(
+        self, issue_ids: Sequence[uuid.UUID]
+    ) -> dict[uuid.UUID, Dispute]:
+        """The newest dispute on each of ``issue_ids`` that has one, in one query."""
+        if not issue_ids:
+            return {}
+        rows = await self.session.scalars(
+            select(Dispute)
+            .where(Dispute.issue_id.in_(issue_ids))
+            .ext(distinct_on(Dispute.issue_id))
+            .order_by(Dispute.issue_id, Dispute.created_at.desc(), Dispute.id.desc())
+        )
+        return {dispute.issue_id: dispute for dispute in rows.all()}
 
     async def append_photos(
         self, dispute_id: uuid.UUID, urls: list[str], *, max_photos: int

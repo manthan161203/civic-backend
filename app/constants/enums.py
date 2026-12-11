@@ -64,6 +64,7 @@ class DisputeStatus(StrEnum):
 
 
 ACTIVE_DISPUTE_STATUSES = (DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW)
+DECIDED_DISPUTE_STATUSES = (DisputeStatus.ACCEPTED, DisputeStatus.REJECTED)
 
 
 class IssuePriority(StrEnum):

@@ -128,6 +128,16 @@ def set_issue_status(issue: Issue, new_status: str) -> None:
         issue.resolved_at = None
 
 
+def clear_resolution_feedback(issue: Issue) -> None:
+    """Forget the citizen's rating of a resolution that was undone.
+
+    After a reopen the stars stayed on the issue (B68), rating work that no longer counted,
+    and the citizen could not rate the next fix. The rating reward is keyed on the issue, so
+    rating again does not pay twice.
+    """
+    issue.citizen_rating = None
+
+
 async def respond_with_issue(
     session: AsyncSession, issue_id: uuid.UUID, user: User
 ) -> IssueResponse:
@@ -900,6 +910,8 @@ async def update_issue(
         set_issue_status(issue, IssueStatus.ASSIGNED)
 
     is_undoing_resolution = was_finished and issue.status == IssueStatus.OPEN
+    if is_undoing_resolution:
+        clear_resolution_feedback(issue)
     await session.commit()
     worker_id = issue.assigned_worker_id
     logger.info("Issue %s updated by user %s", issue_id, user.id)
@@ -983,6 +995,7 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     issue.ai_is_resolved = None
     issue.ai_resolution_quality = None
     issue.ai_resolution_notes = None
+    clear_resolution_feedback(issue)
     await session.commit()
     logger.info("Issue %s reopened by user %s", issue_id, user.id)
     await take_back_resolution(session, issue_id, resolving_worker_id, reporter_id)

@@ -274,3 +274,109 @@ async def test_evidence_photos_are_added_to_the_open_dispute(
         "https://img.example/one.png",
         "https://img.example/two.png",
     ]
+
+
+# ── The decision reaches the citizen (B67) ────────────────────────────────────
+
+ADMIN_NOTE = "The crew filled it on 9 December; photo attached to the issue."
+
+
+async def _decide(async_client, async_session, decision, *, admin_notes=ADMIN_NOTE):
+    super_admin = await make_async_user(async_session, UserRole.ADMIN)
+    reporter = await make_async_user(async_session)
+    issue = await _resolved_issue(async_session, reporter, citizen_rating=4)
+    filed = await async_client.post(
+        f"/api/v1/issues/{issue.id}/disputes",
+        headers=auth_header(reporter),
+        json={"reason": REASON},
+    )
+    decided = await async_client.patch(
+        f"/api/v1/admin/disputes/{filed.json()['data']['id']}",
+        headers=auth_header(super_admin),
+        json={"status": decision, "admin_notes": admin_notes},
+    )
+    assert decided.status_code == 200, decided.text
+    return reporter, issue, decided.json()["data"]
+
+
+@pytest.mark.parametrize("decision", ["accepted", "rejected"])
+async def test_dispute_decision_notification_carries_the_admins_note(
+    async_client, async_session, notifications, decision
+):
+    """The inbox said only "has been rejected"; the note to the citizen reached nobody."""
+    reporter, issue, _ = await _decide(async_client, async_session, decision)
+
+    notify, _ = notifications
+    [told] = [call for call in notify.await_args_list if call.args[2] == reporter.id]
+    assert told.args[3] == "dispute_resolved_with_note"
+    assert (told.kwargs["outcome"], told.kwargs["admin_note"]) == (decision, ADMIN_NOTE)
+
+
+async def test_dispute_decision_without_a_note_uses_the_plain_message(
+    async_client, async_session, notifications
+):
+    reporter, _, _ = await _decide(async_client, async_session, "rejected", admin_notes=None)
+
+    notify, _ = notifications
+    [told] = [call for call in notify.await_args_list if call.args[2] == reporter.id]
+    assert told.args[3] == "dispute_resolved"
+    assert "admin_note" not in told.kwargs
+
+
+async def test_dispute_note_templates_put_the_note_in_the_body(async_session):
+    from app.services.notification_service import _localize
+
+    for language in ("en", "hi", "gu"):
+        _, body = _localize(
+            language,
+            "dispute_resolved_with_note",
+            issue_id_short="fa600bbb",
+            outcome="rejected",
+            admin_note=ADMIN_NOTE,
+        )
+        assert body.endswith(ADMIN_NOTE)
+
+
+async def test_issue_shows_the_latest_dispute_to_its_disputer_and_staff_only(
+    async_client, async_session, notifications
+):
+    """The issue screen showed no dispute, decision or note at all."""
+    reporter, issue, decided = await _decide(async_client, async_session, "rejected")
+    stranger = await make_async_user(async_session)
+    super_admin = await make_async_user(async_session, UserRole.ADMIN)
+
+    async def latest_dispute_for(user):
+        response = await async_client.get(f"/api/v1/issues/{issue.id}", headers=auth_header(user))
+        assert response.status_code == 200, response.text
+        return response.json()["data"]["latest_dispute"]
+
+    for_reporter = await latest_dispute_for(reporter)
+    assert for_reporter["id"] == decided["id"]
+    assert (for_reporter["status"], for_reporter["admin_notes"]) == ("rejected", ADMIN_NOTE)
+    assert for_reporter["reviewed_at"] is not None
+    assert await latest_dispute_for(super_admin) == for_reporter
+    assert await latest_dispute_for(stranger) is None
+
+
+async def test_an_open_dispute_has_no_review_time_yet(async_client, async_session, notifications):
+    reporter = await make_async_user(async_session)
+    issue = await _resolved_issue(async_session, reporter)
+    await async_client.post(
+        f"/api/v1/issues/{issue.id}/disputes",
+        headers=auth_header(reporter),
+        json={"reason": REASON},
+    )
+
+    response = await async_client.get(f"/api/v1/issues/{issue.id}", headers=auth_header(reporter))
+
+    latest = response.json()["data"]["latest_dispute"]
+    assert (latest["status"], latest["admin_notes"], latest["reviewed_at"]) == ("open", None, None)
+
+
+async def test_accepting_a_dispute_clears_the_citizen_rating_of_the_undone_fix(
+    async_client, async_session, notifications
+):
+    """B68: the stars stayed on an issue whose resolution was undone."""
+    _, issue, _ = await _decide(async_client, async_session, "accepted")
+
+    assert (await _issue_row(async_session, issue.id)).citizen_rating is None

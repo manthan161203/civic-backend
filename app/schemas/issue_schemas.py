@@ -302,6 +302,27 @@ class IssueCommentResponse(BaseModel):
 IssueCommentResponse.model_rebuild()
 
 
+class IssueLatestDispute(BaseModel):
+    """The newest dispute on an issue and the admin's decision, as the issue shows it.
+
+    Shown to the citizen who filed it and to staff; null for every other citizen, since the
+    reason and the admin's note are between the disputer and the admins (B67).
+
+    Attributes:
+        id:          Dispute UUID.
+        status:      open | under_review | accepted | rejected.
+        admin_notes: The admin's note to the citizen, if any.
+        created_at:  When the citizen disputed the resolution.
+        reviewed_at: When an admin accepted or rejected it; null while it is undecided.
+    """
+
+    id: UUID
+    status: str
+    admin_notes: Optional[str] = None
+    created_at: datetime
+    reviewed_at: Optional[datetime] = None
+
+
 class IssueResponse(BaseModel):
     """Full issue response returned by most issue endpoints.
 
@@ -338,6 +359,10 @@ class IssueResponse(BaseModel):
         updated_at:              Last modification timestamp.
         resolved_at:             When the issue was resolved (null if not resolved).
         reporter:                Embedded reporter info (id, name, phone).
+        admin_unblock_note:      The admin's note when a block was cleared; staff only
+                                 (null for citizens).
+        latest_dispute:          The newest dispute and its decision; for the citizen who
+                                 filed it and for staff, null for everyone else.
     """
 
     id: UUID
@@ -391,6 +416,7 @@ class IssueResponse(BaseModel):
     updated_at: datetime
     resolved_at: Optional[datetime] = None
     reporter: Optional[IssueReporterInfo] = None
+    latest_dispute: Optional[IssueLatestDispute] = None
 
     comment_count: int = 0
     model_config = {"from_attributes": True}
