@@ -29,15 +29,20 @@ SIGNED_IN: dict[int | str, dict[str, Any]] = {401: {"description": "Not signed i
 PLACE_ERRORS: dict[int | str, dict[str, Any]] = {
     403: {"description": "The role or the place is outside what you may manage"},
     404: {"description": "No such ward, taluka or district"},
-    409: {"description": "The phone is already registered"},
-    422: {"description": "The place that matches the role is missing"},
+    409: {"description": "The phone or the email is already in use"},
+    422: {
+        "description": (
+            "The place that matches the role is missing, or the email while sign-in codes "
+            "go by email"
+        )
+    },
 }
 
 
 @router.get(
     "/admins",
     response_model=ApiResponse[PageResponse[UserResponse]],
-    summary="Admin accounts below you, in your area",
+    summary="Admin accounts below you, in your area; removed ones have is_active false",
     responses={**SIGNED_IN, 403: {"description": "Not a taluka, district or super admin"}},
 )
 async def list_sub_admins(
@@ -69,7 +74,7 @@ async def create_sub_admin(
 @router.patch(
     "/admins/{admin_id}",
     response_model=ApiResponse[UserResponse],
-    summary="Change an admin below you: name, phone, role or place",
+    summary="Change an admin below you: name, phone, email, role or place",
     responses={**SIGNED_IN, **PLACE_ERRORS, 404: {"description": "No such admin in your area"}},
 )
 async def update_sub_admin(
@@ -80,6 +85,28 @@ async def update_sub_admin(
 ) -> ApiResponse[UserResponse]:
     return ApiResponse(
         data=await admin_account_service.update_sub_admin(session, caller, admin_id, body)
+    )
+
+
+@router.post(
+    "/admins/{admin_id}/reactivate",
+    response_model=ApiResponse[UserResponse],
+    summary="Undo removing an admin: they may sign in again",
+    responses={
+        **SIGNED_IN,
+        403: {"description": "You may not remove this admin, so you may not reactivate them"},
+        404: {"description": "No such admin"},
+        409: {"description": "The admin is already active"},
+        422: {"description": "Your own account"},
+    },
+)
+async def reactivate_sub_admin(
+    admin_id: uuid.UUID,
+    caller: User = Depends(require_role_async(*ADMIN_ROLES)),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[UserResponse]:
+    return ApiResponse(
+        data=await admin_account_service.reactivate_sub_admin(session, caller, admin_id)
     )
 
 

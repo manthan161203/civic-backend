@@ -22,6 +22,7 @@ import hashlib
 import hmac
 from datetime import timedelta
 from enum import StrEnum
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,6 +96,32 @@ async def issue_otp(
     return code
 
 
+async def _find_matching_otp(
+    session: AsyncSession, phone: str, purpose: OtpPurpose, code: str
+) -> Optional[OTP]:
+    """The active code when ``code`` matches it. A wrong guess is counted (and the code
+    burned on the last one allowed) and committed, so the counter survives a failure later."""
+    repository = OtpRepository(session)
+    otp = await repository.find_active(phone, purpose.value, max_attempts=MAX_ATTEMPTS)
+    if otp is None:
+        return None
+    if not hmac.compare_digest(otp.code_hash, hash_otp_code(phone, purpose, code)):
+        await repository.record_wrong_guess(otp.id, max_attempts=MAX_ATTEMPTS)
+        await session.commit()
+        return None
+    return otp
+
+
+async def is_otp_correct(session: AsyncSession, phone: str, purpose: OtpPurpose, code: str) -> bool:
+    """Check ``code`` without using it up, for a screen that confirms the code before the
+    step that consumes it (the reset-password form).
+
+    A wrong code counts toward ``MAX_ATTEMPTS`` exactly as in ``consume_otp``, so checking
+    first gives no extra guesses: the five guesses are shared by both calls.
+    """
+    return await _find_matching_otp(session, phone, purpose, code) is not None
+
+
 async def consume_otp(session: AsyncSession, phone: str, purpose: OtpPurpose, code: str) -> bool:
     """Check ``code`` and mark it used. True only for the first correct attempt.
 
@@ -103,13 +130,8 @@ async def consume_otp(session: AsyncSession, phone: str, purpose: OtpPurpose, co
     cases, so the counter survives the request failing afterwards.
     """
     repository = OtpRepository(session)
-    otp = await repository.find_active(phone, purpose.value, max_attempts=MAX_ATTEMPTS)
+    otp = await _find_matching_otp(session, phone, purpose, code)
     if otp is None:
-        return False
-
-    if not hmac.compare_digest(otp.code_hash, hash_otp_code(phone, purpose, code)):
-        await repository.record_wrong_guess(otp.id, max_attempts=MAX_ATTEMPTS)
-        await session.commit()
         return False
 
     # Conditional on is_used still being false: of two concurrent requests with

@@ -256,7 +256,7 @@ async def report_issue(
     """Save a new issue, mark it a duplicate or auto-assign it, and send the alerts.
 
     An SOS is urgent and escalated at once, and warns citizens within 500 m and
-    the super admins. ``reported_at`` dates a report written offline (sync checks its
+    the admins over its ward. ``reported_at`` dates a report written offline (sync checks its
     range), so SLA hours count from when the citizen wrote it.
     """
     await _ensure_under_daily_limit(session, reporter)
@@ -469,7 +469,8 @@ async def _auto_assign_new_issue(session: AsyncSession, issue_id: uuid.UUID) -> 
 
 
 async def _broadcast_sos(session: AsyncSession, issue: Issue) -> None:
-    """Warn citizens whose home is within 500 m, and the super admins, once per issue."""
+    """Warn citizens whose home is within 500 m, and the admins over the issue's ward and the
+    super admins, once per issue."""
     from app.services.notification_service import notify, notify_localized
 
     users = UserRepository(session)
@@ -483,7 +484,8 @@ async def _broadcast_sos(session: AsyncSession, issue: Issue) -> None:
         and haversine_km(issue.latitude, issue.longitude, citizen.latitude, citizen.longitude)
         <= SOS_RADIUS_KM
     ]
-    super_admins = await users.list_active_super_admins()
+    # Only the super admins were warned; the ward, taluka and district admins never were (B26).
+    admins = await users.list_active_admins_over_ward(issue.ward_id)
     issue_id = issue.id
 
     def warn_everyone(sync_session: Session) -> None:
@@ -497,7 +499,7 @@ async def _broadcast_sos(session: AsyncSession, issue: Issue) -> None:
                 issue_id=str(issue_id),
                 fcm_token=citizen.fcm_token,
             )
-        for admin in super_admins:
+        for admin in admins:
             notify_localized(
                 db=sync_session,
                 user=admin,
@@ -519,7 +521,7 @@ async def _broadcast_sos(session: AsyncSession, issue: Issue) -> None:
         "SOS %s: warned %d citizens and %d admins",
         issue_id,
         len(nearby_citizens),
-        len(super_admins),
+        len(admins),
     )
 
 
@@ -1036,6 +1038,7 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
 
     resolving_worker_id = issue.assigned_worker_id
     reporter_id = issue.reporter_id
+    ward_id = issue.ward_id
     set_issue_status(issue, IssueStatus.OPEN)
     issue.assigned_worker_id = None
     if issue.resolution_notes:
@@ -1048,16 +1051,8 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     logger.info("Issue %s reopened by user %s", issue_id, user.id)
     await take_back_resolution(session, issue_id, resolving_worker_id, reporter_id)
 
-    for admin in await UserRepository(session).list_active_super_admins():
-        await notify_about_issue(
-            session,
-            "reopened",
-            admin.id,
-            "reopened",
-            issue_id,
-            notification_type="system",
-            issue_id_short=str(issue_id)[:SHORT_ID_LENGTH],
-        )
+    # Only the super admins were told; the admins over the ward now are too (B26).
+    await alert_admins_over_issue(session, "reopened", issue_id, ward_id, "reopened")
     await reassign_reopened_issue(session, issue_id)
     return await respond_with_issue(session, issue_id, user)
 

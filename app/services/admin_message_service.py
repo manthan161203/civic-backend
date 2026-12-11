@@ -1,27 +1,37 @@
-"""Messages between admins: send, inbox, sent, unread count, and read one.
+"""Messages between admins: recipients, send, inbox, sent, unread count, and read one.
 
-Messaging is not limited to an area; admins across the hierarchy coordinate through it. The
-type, urgency and related-resource fields take only their listed values (they were free text),
-and the receiver must be an active admin other than the sender.
+An admin writes up their chain (the admins of their taluka and district, and every super
+admin) and down to every admin in their area. Before, the composer read the list of admins
+below the caller, so a ward admin had nobody to write to and nobody could write upward,
+while the send itself accepted any admin in the state. A reply always reaches the admin who
+wrote. The type, urgency and related-resource fields take only their listed values, and the
+receiver must be an active admin other than the sender.
 """
 
 import uuid
+from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants.enums import ADMIN_ROLES
-from app.core.exceptions import ResourceNotFoundError, ValidationError
+from app.constants.enums import ADMIN_ROLES, UserRole
+from app.core.exceptions import AuthorizationError, ResourceNotFoundError, ValidationError
 from app.core.logger import get_logger
 from app.core.pagination import PageParams, build_page
 from app.models.admin_message_model import AdminMessage
+from app.models.location_model import Taluka
 from app.models.user_model import User
-from app.repositories.admin_message_repository import AdminMessageRepository
+from app.repositories.admin_message_repository import (
+    ADMIN_ROLES_TOP_DOWN,
+    AdminMessageRepository,
+)
+from app.repositories.location_repository import WardRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.admin_message_schemas import (
     PREVIEW_LENGTH,
     AdminMessageResponse,
     AdminMessageSendRequest,
     MessagePerson,
+    MessageRecipientResponse,
     RelatedResource,
 )
 from app.schemas.api_response_schemas import PageResponse
@@ -56,6 +66,52 @@ def to_message_response(message: AdminMessage) -> AdminMessageResponse:
     )
 
 
+async def _places_above(
+    session: AsyncSession, admin: User
+) -> tuple[Optional[uuid.UUID], Optional[uuid.UUID]]:
+    """The taluka and district over the admin's own place, read from the ward or taluka when
+    the admin's row does not record them."""
+    if admin.role == UserRole.WARD_ADMIN and admin.ward_id is not None:
+        place = await WardRepository(session).find_place_ids(admin.ward_id)
+        if place is not None:
+            return place
+    if admin.role == UserRole.TALUKA_ADMIN and admin.taluka_id is not None:
+        if admin.district_id is not None:
+            return admin.taluka_id, admin.district_id
+        taluka = await session.get(Taluka, admin.taluka_id)
+        return admin.taluka_id, taluka.district_id if taluka else None
+    if admin.role == UserRole.ADMIN:
+        return None, None
+    return admin.taluka_id, admin.district_id
+
+
+async def list_recipients(session: AsyncSession, admin: User) -> list[MessageRecipientResponse]:
+    """The admins the caller may write to, super admins first, then down the hierarchy."""
+    taluka_id, district_id = await _places_above(session, admin)
+    rows = await AdminMessageRepository(session).list_recipients(
+        admin, taluka_id=taluka_id, district_id=district_id
+    )
+    recipients = []
+    for recipient, ward_name, taluka_name, district_name in rows:
+        place_names = {
+            UserRole.WARD_ADMIN: ward_name,
+            UserRole.TALUKA_ADMIN: taluka_name,
+            UserRole.DISTRICT_ADMIN: district_name,
+        }
+        recipients.append(
+            MessageRecipientResponse(
+                id=recipient.id,
+                name=recipient.name,
+                role=recipient.role,
+                place_name=place_names.get(UserRole(recipient.role)),
+            )
+        )
+    # Stable: within a role the repository's order by name stays.
+    return sorted(
+        recipients, key=lambda recipient: ADMIN_ROLES_TOP_DOWN.index(UserRole(recipient.role))
+    )
+
+
 async def send_message(
     session: AsyncSession, sender: User, request: AdminMessageSendRequest
 ) -> AdminMessageResponse:
@@ -64,6 +120,11 @@ async def send_message(
     receiver = await UserRepository(session).find_active_by_id(request.receiver_id)
     if receiver is None or receiver.role not in ADMIN_ROLES:
         raise ResourceNotFoundError("Admin", request.receiver_id)
+    taluka_id, district_id = await _places_above(session, sender)
+    if not await AdminMessageRepository(session).may_write_to(
+        sender, receiver.id, taluka_id=taluka_id, district_id=district_id
+    ):
+        raise AuthorizationError("message", "an admin outside your chain or area")
     message = AdminMessage(
         sender_id=sender.id,
         receiver_id=receiver.id,

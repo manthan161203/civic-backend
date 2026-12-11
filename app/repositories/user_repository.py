@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Optional
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 
 from app.constants.auth import SETUP_LOCK_KEY, SETUP_LOCK_NAMESPACE
 
@@ -14,6 +14,30 @@ from app.models.location_model import Taluka, Ward
 from app.models.user_model import User
 from app.repositories.base_repository import BaseRepository
 from app.utils.geo_math import BoundingBox
+
+
+def admins_over_ward_filter(ward_id: Optional[uuid.UUID]) -> ColumnElement[bool]:
+    """Users who are admins over the ward: its ward admin, the admins of its taluka and
+    district, and the super admins; without a ward, only the super admins.
+
+    A plain condition, so the sync code of the jobs and of auto-assignment uses the same rule
+    as the async services.
+    """
+    covering: list[ColumnElement[bool]] = [User.role == UserRole.ADMIN]
+    if ward_id is not None:
+        taluka_id = select(Ward.taluka_id).where(Ward.id == ward_id).scalar_subquery()
+        district_id = (
+            select(Taluka.district_id)
+            .join(Ward, Ward.taluka_id == Taluka.id)
+            .where(Ward.id == ward_id)
+            .scalar_subquery()
+        )
+        covering += [
+            and_(User.role == UserRole.WARD_ADMIN, User.ward_id == ward_id),
+            and_(User.role == UserRole.TALUKA_ADMIN, User.taluka_id == taluka_id),
+            and_(User.role == UserRole.DISTRICT_ADMIN, User.district_id == district_id),
+        ]
+    return or_(*covering)
 
 
 class UserRepository(BaseRepository[User]):
@@ -79,37 +103,13 @@ class UserRepository(BaseRepository[User]):
             select(func.pg_advisory_xact_lock(SETUP_LOCK_NAMESPACE, SETUP_LOCK_KEY))
         )
 
-    async def list_active_super_admins(self) -> Sequence[User]:
-        rows = await self.session.scalars(
-            select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True))
-        )
-        return rows.all()
-
     async def list_active_admins_over_ward(self, ward_id: Optional[uuid.UUID]) -> Sequence[User]:
         """The ward's admin, its taluka's and district's admins, and the super admins.
 
         Without a ward only the super admins cover the place.
         """
-        covering = [User.role == UserRole.ADMIN]
-        if ward_id is not None:
-            place = (
-                await self.session.execute(
-                    select(Ward.taluka_id, Taluka.district_id)
-                    .join(Taluka, Taluka.id == Ward.taluka_id)
-                    .where(Ward.id == ward_id)
-                )
-            ).first()
-            covering.append(and_(User.role == UserRole.WARD_ADMIN, User.ward_id == ward_id))
-            if place is not None:
-                taluka_id, district_id = place
-                covering.append(
-                    and_(User.role == UserRole.TALUKA_ADMIN, User.taluka_id == taluka_id)
-                )
-                covering.append(
-                    and_(User.role == UserRole.DISTRICT_ADMIN, User.district_id == district_id)
-                )
         rows = await self.session.scalars(
-            select(User).where(User.is_active.is_(True), or_(*covering))
+            select(User).where(User.is_active.is_(True), admins_over_ward_filter(ward_id))
         )
         return rows.all()
 

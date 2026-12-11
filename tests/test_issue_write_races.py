@@ -401,7 +401,7 @@ async def test_reopen_reassignment_keeps_a_worker_an_admin_chose_meanwhile(
 
     from app.repositories.user_repository import UserRepository
 
-    async def admin_assigns_while_admins_are_listed(self):
+    async def admin_assigns_while_admins_are_listed(self, ward_id):
         # Another request assigns a worker between the reopen commit and the reassignment.
         await self.session.execute(
             update(Issue)
@@ -411,7 +411,7 @@ async def test_reopen_reassignment_keeps_a_worker_an_admin_chose_meanwhile(
         return []
 
     monkeypatch.setattr(
-        UserRepository, "list_active_super_admins", admin_assigns_while_admins_are_listed
+        UserRepository, "list_active_admins_over_ward", admin_assigns_while_admins_are_listed
     )
 
     response = await async_client.post(

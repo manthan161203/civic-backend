@@ -88,7 +88,9 @@ tests/                     pytest against a real Postgres, each test rolled back
 
 Every route is under `/api/v1` except the health probes, and every response uses one envelope:
 `{"success", "data", "message", "errors", "request_id"}`; lists put `{items, total, page, size}`
-in `data`. Routes are async and go route → service → repository. A signed-in write that sends
+in `data`. Each entry of `errors` is `{field, message, code}`; `code` is set where a client must
+react to the error (for example `phone_change_unavailable`). `GET /api/v1/meta` returns the API
+version and `phone_change_enabled`. Routes are async and go route → service → repository. A signed-in write that sends
 `Idempotency-Key` is done once: a retry with the same key gets the first response back
 (`Idempotent-Replayed: true`), the same key with a different request gets 422, and a key whose
 first request is still running gets 409. The original unversioned paths (`/issues`,
@@ -176,6 +178,7 @@ it merges, newest first.
 
 | PR | Branch | What changed |
 |---|---|---|
+| #104 | `fix/build6-auth-people` | Build 6 fixes: sub-admins get a vouched email (required while codes go by email) and a removed admin can be reactivated; message recipients up the chain and down the area for every admin role, enforced on send; override grants and audit log show names; changing the password keeps the caller signed in with new tokens and an account with none can set its first (`/me` says whether it has one); `verify-reset-code` checks a reset code without using it; `errors[].code` and `phone_change_enabled` in meta; needs-a-worker, SOS and reopened alerts reach every admin over the ward |
 | #102 | `feat/gram-panchayat-wards` | Rural talukas get wards: 14,607 gram panchayats from LGD's PRI report (`build_lgd_locations.py --panchayats`), 16,034 wards in all; a taluka with no LGD ward gets one "(whole taluka)" ward; Godhra and Porbandar wards moved to their City talukas |
 | #100 | `feat/official-gujarat-locations` | `scripts/locations_gujarat.csv` is now official Local Government Directory data (34 districts, 310 talukas, every urban ward) built by `scripts/build_lgd_locations.py`; `seed_locations.py` accepts talukas with no wards; `seed_demo.py` import fixed; DEPLOY.md section 10 |
 | #98 | `fix/account-deletion-complete` | Deleting an account also deletes the profile photo file; `scripts/delete_account.py` runs the same deletion for requests sent by email (DEPLOY.md section 9); the Play privacy pages now live on the website |

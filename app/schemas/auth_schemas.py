@@ -215,6 +215,7 @@ class UserResponse(BaseModel):
         aadhar_verified: Whether the user has completed Aadhaar verification.
         profile_photo_url: URL to the user's profile photo (null if not set).
         must_change_password: True if user must change password before using the app (workers on first login).
+        has_password:    True if the account has a password (never the hash itself).
         created_at:      Timestamp when the user account was created.
     """
 
@@ -236,6 +237,13 @@ class UserResponse(BaseModel):
     aadhar_verified: bool = False
     profile_photo_url: OptionalSignedUploadUrl = None
     must_change_password: bool = False
+    has_password: bool = Field(
+        False,
+        description=(
+            "Whether the account has a password; false for code-only and Google accounts, "
+            "which set a first one with change-password and no current password"
+        ),
+    )
     latitude: Optional[float] = None
     longitude: Optional[float] = None
     created_at: datetime
@@ -528,26 +536,53 @@ class ResetPasswordRequest(BaseModel):
         return v
 
 
+class VerifyResetCodeRequest(BaseModel):
+    """Request body for ``POST /auth/verify-reset-code``: the phone the reset code was sent for
+    and the code. The code is checked, not used; ``/auth/reset-password`` uses it."""
+
+    phone: str = Field(
+        ..., examples=["+919876543210"], description="Phone number that received the OTP"
+    )
+    code: str = Field(..., examples=["123456"], description="6-digit OTP code")
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, v: str) -> str:
+        v = v.strip()
+        if not re.match(r"^\+?[1-9]\d{9,14}$", v):
+            raise ValueError("Invalid phone number")
+        return v
+
+    @field_validator("code")
+    @classmethod
+    def validate_code(cls, v: str) -> str:
+        if not v.isdigit() or len(v) != 6:
+            raise ValueError("OTP must be exactly 6 digits")
+        return v
+
+
 class ChangePasswordRequest(BaseModel):
     """Request body for ``POST /auth/change-password`` (authenticated).
 
-    Changes the password for the currently authenticated user.
+    ``current_password`` is required only when the account already has a password of the
+    user's own. It is left out by a worker on their first sign-in (``must_change_password``)
+    and by an account that has no password yet (``has_password`` false on ``/me``: it signs
+    in with a code or Google), which sets its first one here.
 
-    When ``must_change_password`` is True (worker's first login):
-        - ``current_password`` should be None or empty (the temp password was already verified).
-        - The endpoint will not ask for the current password.
-
-    When ``must_change_password`` is False (voluntary password change):
-        - ``current_password`` is required for security verification.
+    The answer is a ``TokenResponse``: every other session ends and this one gets new tokens
+    (in cookies for ``X-Auth-Mode: cookie``).
 
     Attributes:
-        current_password: Current password (required for voluntary changes, optional for forced).
+        current_password: Current password (only when the account has one of the user's own).
         new_password: The new password (minimum 8 characters).
         confirm_password: Must match new_password.
     """
 
     current_password: Optional[str] = Field(
-        None, description="Current password (skip for first-time workers)"
+        None,
+        description=(
+            "Current password; leave out on a worker's first sign-in or when has_password is false"
+        ),
     )
     new_password: str = Field(
         ...,

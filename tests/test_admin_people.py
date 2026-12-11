@@ -17,6 +17,7 @@ import pytest_asyncio
 from sqlalchemy import select
 
 from app.constants.enums import UserRole
+from app.core.config import settings
 from app.core.time import now_utc
 from app.models.issue_model import Issue
 from app.models.user_model import User
@@ -188,6 +189,175 @@ async def test_an_admin_cannot_edit_their_own_record_or_move_a_subordinate_outsi
     assert own.status_code == 403
     assert outside.status_code == 403
     assert (await _row(async_session, subordinate.id)).ward_id == place["ward"].id
+
+
+def _ward_admin_body(place, **fields) -> dict:
+    return {
+        "phone": "+919812300031",
+        "name": "Email Admin",
+        "role": "ward_admin",
+        "ward_id": str(place["ward"].id),
+        **fields,
+    }
+
+
+async def test_create_sub_admin_stores_a_verified_email_when_given(
+    async_client, async_session, place, admins
+):
+    """B79: admins made in the console had no email, and codes go only by email."""
+    response = await async_client.post(
+        "/api/v1/admin/admins",
+        headers=auth_header(admins["taluka_admin"]),
+        json=_ward_admin_body(place, email="ward.one@example.com"),
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json()["data"]["email"] == "ward.one@example.com"
+    row = await _row(async_session, response.json()["data"]["id"])
+    assert row.email_verified_at is not None
+
+
+async def test_create_sub_admin_returns_422_without_email_when_codes_go_by_email(
+    async_client, async_session, place, admins, monkeypatch
+):
+    monkeypatch.setattr(settings, "OTP_DELIVERY", "email")
+
+    response = await async_client.post(
+        "/api/v1/admin/admins",
+        headers=auth_header(admins["taluka_admin"]),
+        json=_ward_admin_body(place),
+    )
+
+    assert response.status_code == 422
+    assert response.json()["errors"][0]["field"] == "email"
+
+
+async def test_new_sub_admin_receives_a_sign_in_code_by_email_when_codes_go_by_email(
+    async_client, async_session, place, admins, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from app.services import otp_delivery_service
+
+    monkeypatch.setattr(settings, "OTP_DELIVERY", "email")
+    sent_email = AsyncMock(return_value=True)
+    monkeypatch.setattr(otp_delivery_service.email_service, "send_one_time_code", sent_email)
+    created = await async_client.post(
+        "/api/v1/admin/admins",
+        headers=auth_header(admins["taluka_admin"]),
+        json=_ward_admin_body(place, email="ward.one@example.com"),
+    )
+
+    response = await async_client.post(
+        "/api/v1/auth/send-otp", json={"phone": created.json()["data"]["phone"]}
+    )
+
+    assert response.status_code == 200, response.text
+    assert sent_email.await_args.args[0] == "ward.one@example.com"
+
+
+async def test_create_and_update_sub_admin_return_409_for_a_taken_email(
+    async_client, async_session, place, admins
+):
+    await make_async_user(async_session, email="taken@example.com")
+    subordinate = await make_async_user(
+        async_session, UserRole.WARD_ADMIN, ward_id=place["ward"].id, taluka_id=place["taluka"].id
+    )
+    headers = auth_header(admins["taluka_admin"])
+
+    created = await async_client.post(
+        "/api/v1/admin/admins",
+        headers=headers,
+        json=_ward_admin_body(place, email="taken@example.com"),
+    )
+    updated = await async_client.patch(
+        f"/api/v1/admin/admins/{subordinate.id}",
+        headers=headers,
+        json={"email": "taken@example.com"},
+    )
+
+    assert created.status_code == 409
+    assert updated.status_code == 409
+
+
+async def test_update_sub_admin_sets_a_new_email_as_verified(
+    async_client, async_session, place, admins
+):
+    subordinate = await make_async_user(
+        async_session,
+        UserRole.WARD_ADMIN,
+        ward_id=place["ward"].id,
+        taluka_id=place["taluka"].id,
+        email="old@example.com",
+        email_verified_at=None,
+    )
+
+    response = await async_client.patch(
+        f"/api/v1/admin/admins/{subordinate.id}",
+        headers=auth_header(admins["taluka_admin"]),
+        json={"email": "new@example.com"},
+    )
+
+    assert response.status_code == 200, response.text
+    row = await _row(async_session, subordinate.id)
+    assert (row.email, row.email_verified_at is not None) == ("new@example.com", True)
+
+
+async def test_reactivate_sub_admin_restores_a_removed_admin_shown_inactive_in_the_list(
+    async_client, async_session, place, admins
+):
+    """B71: removing an admin only deactivated them, with no way back."""
+    subordinate = await make_async_user(
+        async_session, UserRole.WARD_ADMIN, ward_id=place["ward"].id, taluka_id=place["taluka"].id
+    )
+    headers = auth_header(admins["taluka_admin"])
+    removed = await async_client.delete(f"/api/v1/admin/users/{subordinate.id}", headers=headers)
+    listed = await async_client.get("/api/v1/admin/admins", headers=headers)
+
+    response = await async_client.post(
+        f"/api/v1/admin/admins/{subordinate.id}/reactivate", headers=headers
+    )
+    again = await async_client.post(
+        f"/api/v1/admin/admins/{subordinate.id}/reactivate", headers=headers
+    )
+
+    assert removed.status_code == 204
+    [listed_row] = [
+        row for row in listed.json()["data"]["items"] if row["id"] == str(subordinate.id)
+    ]
+    assert listed_row["is_active"] is False
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["is_active"] is True
+    assert (await _row(async_session, subordinate.id)).is_active is True
+    assert again.status_code == 409
+
+
+async def test_reactivate_sub_admin_returns_403_for_an_admin_outside_the_callers_rules(
+    async_client, async_session, place, admins
+):
+    elsewhere = await make_async_user(
+        async_session, UserRole.WARD_ADMIN, ward_id=place["other_ward"].id, is_active=False
+    )
+    taluka_admin = await make_async_user(
+        async_session, UserRole.TALUKA_ADMIN, taluka_id=place["taluka"].id, is_active=False
+    )
+
+    outside = await async_client.post(
+        f"/api/v1/admin/admins/{elsewhere.id}/reactivate",
+        headers=auth_header(admins["taluka_admin"]),
+    )
+    by_ward_admin = await async_client.post(
+        f"/api/v1/admin/admins/{taluka_admin.id}/reactivate",
+        headers=auth_header(admins["ward_admin"]),
+    )
+    by_super_admin = await async_client.post(
+        f"/api/v1/admin/admins/{elsewhere.id}/reactivate",
+        headers=auth_header(admins["super_admin"]),
+    )
+
+    assert outside.status_code == 403
+    assert by_ward_admin.status_code == 403
+    assert by_super_admin.status_code == 200, by_super_admin.text
 
 
 # ── Deleting and roles ────────────────────────────────────────────────────────
