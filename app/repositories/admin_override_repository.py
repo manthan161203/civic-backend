@@ -3,7 +3,7 @@
 import uuid
 from typing import Any, Optional
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import func, or_, select
 
 from app.models.admin_override_log_model import AdminOverrideLog
 from app.models.admin_override_model import AdminOverride
@@ -46,8 +46,24 @@ class AdminOverrideRepository(BaseRepository[AdminOverride]):
             .execution_options(populate_existing=True)
         )
 
-    def select_log(self, *, admin_id: Optional[uuid.UUID] = None) -> Select[Any]:
-        statement = select(AdminOverrideLog)
+    async def find_place_names(
+        self, place_ids_by_model: dict[Any, set[uuid.UUID]]
+    ) -> dict[uuid.UUID, str]:
+        """The names of the wards, talukas and districts asked for, by id; one query per level."""
+        names: dict[uuid.UUID, str] = {}
+        for model, place_ids in place_ids_by_model.items():
+            if place_ids:
+                rows = await self.session.execute(
+                    select(model.id, model.name).where(model.id.in_(place_ids))
+                )
+                names.update({place_id: name for place_id, name in rows.all()})
+        return names
+
+    def select_log(self, *, admin_id: Optional[uuid.UUID] = None) -> AnySelect:
+        """Audit entries, newest first, with the admin's name."""
+        statement = select(AdminOverrideLog, User.name).outerjoin(
+            User, User.id == AdminOverrideLog.admin_id
+        )
         if admin_id is not None:
             statement = statement.where(AdminOverrideLog.admin_id == admin_id)
         return statement.order_by(AdminOverrideLog.created_at.desc(), AdminOverrideLog.id)

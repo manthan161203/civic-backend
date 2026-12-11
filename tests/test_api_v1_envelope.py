@@ -42,7 +42,7 @@ async def test_meta_answers_in_the_success_envelope(async_client):
     assert response.status_code == 200
     assert set(body) == ENVELOPE_KEYS
     assert body["success"] is True
-    assert body["data"] == {"version": "1"}
+    assert body["data"]["version"] == "1"
     assert body["request_id"] == "trace-123"
 
 

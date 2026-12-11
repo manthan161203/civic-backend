@@ -36,7 +36,13 @@ from app.services.otp_delivery_service import (
     is_email_proven_by_code,
     plan_code_delivery,
 )
-from app.services.otp_service import OtpCooldownError, OtpPurpose, consume_otp, issue_otp
+from app.services.otp_service import (
+    OtpCooldownError,
+    OtpPurpose,
+    consume_otp,
+    is_otp_correct,
+    issue_otp,
+)
 from app.services.token_service import (
     TokenPair,
     claim_refresh_token,
@@ -278,6 +284,16 @@ async def request_password_reset(session: AsyncSession, identifier: str) -> None
         logger.exception("Password-reset request failed")
 
 
+async def verify_reset_code(session: AsyncSession, phone: str, code: str) -> None:
+    """Confirm a reset code before the new password is typed; the code stays usable.
+
+    A wrong code counts toward the same five guesses as ``reset_password``. Raises 400 for a
+    wrong, expired or burned code, the same answer for a number with no account.
+    """
+    if not await is_otp_correct(session, normalize_phone(phone), OtpPurpose.PASSWORD_RESET, code):
+        raise InvalidRequestError(INVALID_CODE_MESSAGE)
+
+
 async def reset_password(
     session: AsyncSession, phone: str, code: str, new_password: str
 ) -> TokenResponse:
@@ -307,27 +323,33 @@ async def reset_password(
 
 async def change_password(
     session: AsyncSession, user: User, current_password: Optional[str], new_password: str
-) -> None:
-    """Change the password and end every session, the caller's included.
+) -> TokenResponse:
+    """Change (or set a first) password, end every other session, and sign this one in again.
 
-    A worker on their first sign-in (``must_change_password``) needs no current password.
+    No current password is asked for from a worker on their first sign-in
+    (``must_change_password``), nor from an account that has none yet (it signs in by code or
+    Google); the caller is already signed in. Every session ends, then a fresh pair is
+    issued for this one: the app stays signed in, and only other devices are signed out.
     """
-    if not user.must_change_password:
-        if not user.password_hash:
-            raise InvalidRequestError(
-                "This account does not have a password. Please use OTP or another login method."
-            )
+    if not user.must_change_password and user.password_hash:
         if not current_password or not await is_password_correct(
             current_password, user.password_hash
         ):
             logger.warning("Wrong current password for user %s", user.id)
             raise InvalidRequestError("Current password is incorrect")
+    is_first_password = not user.password_hash
     user.password_hash = await hash_password_off_loop(new_password)
     user.must_change_password = False
     user.invitation_sent_at = None
     await end_all_sessions(session, user.id)
-    await session.commit()
-    logger.info("User %s changed their password; every session ended", user.id)
+    logger.info(
+        "User %s %s their password; every other session ended",
+        user.id,
+        "set" if is_first_password else "changed",
+    )
+    return await _finish_sign_in(
+        session, user, method="password change", include_must_change_password=False
+    )
 
 
 # ── Tokens ────────────────────────────────────────────────────────────────────

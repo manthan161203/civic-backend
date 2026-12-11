@@ -8,6 +8,12 @@ from pydantic import BaseModel, Field
 from app.constants.enums import Language, UserRole
 
 PHONE_PATTERN = r"^\+91\d{10}$"
+EMAIL_PATTERN = r"^[^\s@]+@[^\s@]+\.[^\s@]+$"
+EMAIL_MAX_LENGTH = 254
+EMAIL_DESCRIPTION = (
+    "Where sign-in codes go while OTP_DELIVERY is email (then required on create); unique. "
+    "The admin entering it vouches for it, so it counts as verified."
+)
 
 SubAdminRole = Literal[UserRole.WARD_ADMIN, UserRole.TALUKA_ADMIN, UserRole.DISTRICT_ADMIN]
 
@@ -18,6 +24,9 @@ class SubAdminCreateRequest(BaseModel):
 
     phone: str = Field(..., pattern=PHONE_PATTERN)
     name: str = Field(..., min_length=2)
+    email: Optional[str] = Field(
+        None, pattern=EMAIL_PATTERN, max_length=EMAIL_MAX_LENGTH, description=EMAIL_DESCRIPTION
+    )
     role: SubAdminRole
     ward_id: Optional[uuid.UUID] = None
     taluka_id: Optional[uuid.UUID] = None
@@ -30,6 +39,9 @@ class SubAdminUpdateRequest(BaseModel):
 
     name: Optional[str] = None
     phone: Optional[str] = Field(None, pattern=PHONE_PATTERN)
+    email: Optional[str] = Field(
+        None, pattern=EMAIL_PATTERN, max_length=EMAIL_MAX_LENGTH, description=EMAIL_DESCRIPTION
+    )
     role: Optional[SubAdminRole] = None
     ward_id: Optional[uuid.UUID] = None
     taluka_id: Optional[uuid.UUID] = None

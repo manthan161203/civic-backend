@@ -167,6 +167,73 @@ async def test_tokens_from_password_reset_work_immediately(async_client, async_s
     assert me.json()["data"]["id"] == str(user.id)
 
 
+async def _reset_code_for(async_session, phone: str = PHONE) -> str:
+    from app.services.otp_service import OtpPurpose, issue_otp
+
+    return await issue_otp(async_session, phone, OtpPurpose.PASSWORD_RESET, enforce_cooldown=False)
+
+
+async def test_verify_reset_code_accepts_the_right_code_without_using_it(
+    async_client, async_session
+):
+    """B83: the app's Verify step said "verified" for any six digits; nothing was checked."""
+    await make_async_user(async_session, phone=PHONE, password_hash=hash_password(PASSWORD))
+    code = await _reset_code_for(async_session)
+
+    verified = await async_client.post(
+        "/api/v1/auth/verify-reset-code", json={"phone": PHONE, "code": code}
+    )
+    reset = await async_client.post(
+        "/api/v1/auth/reset-password",
+        json={
+            "phone": PHONE,
+            "code": code,
+            "new_password": NEW_PASSWORD,
+            "confirm_password": NEW_PASSWORD,
+        },
+    )
+
+    assert verified.status_code == 200, verified.text
+    assert reset.status_code == 200, reset.text
+
+
+async def test_verify_reset_code_returns_400_for_a_wrong_code_and_counts_the_guess(
+    async_client, async_session
+):
+    from app.services.otp_service import MAX_ATTEMPTS
+
+    await make_async_user(async_session, phone=PHONE, password_hash=hash_password(PASSWORD))
+    code = await _reset_code_for(async_session)
+    wrong_code = "000000" if code != "000000" else "111111"
+
+    answers = [
+        await async_client.post(
+            "/api/v1/auth/verify-reset-code", json={"phone": PHONE, "code": wrong_code}
+        )
+        for _ in range(MAX_ATTEMPTS)
+    ]
+    # Five wrong guesses burn the code: the right one no longer works anywhere.
+    right_after = await async_client.post(
+        "/api/v1/auth/verify-reset-code", json={"phone": PHONE, "code": code}
+    )
+
+    assert {answer.status_code for answer in answers} == {400}
+    assert answers[0].json()["message"] == "Invalid or expired OTP"
+    assert right_after.status_code == 400
+
+
+async def test_verify_reset_code_returns_400_for_a_sign_in_code(async_client, async_session):
+    await make_async_user(async_session, phone=PHONE)
+    sent = await async_client.post("/api/v1/auth/send-otp", json={"phone": PHONE})
+
+    response = await async_client.post(
+        "/api/v1/auth/verify-reset-code",
+        json={"phone": PHONE, "code": sent.json()["data"]["dev_otp"]},
+    )
+
+    assert response.status_code == 400
+
+
 async def test_forgot_password_answers_the_same_for_unknown_accounts(async_client):
     response = await async_client.post(
         "/api/v1/auth/forgot-password", json={"identifier": "nobody@example.com"}

@@ -9,6 +9,11 @@
   a worker recorded only by ward. Deleting ends every session and stops pushes.
 - A worker who stops being a worker, by deletion or a role change, has their open tasks put
   back in the pool in one statement.
+- A sub-admin has an email address: while sign-in codes go by email only it is required, or
+  the new admin could never sign in. The admin who enters it vouches for it, as for an
+  invited worker, so it counts as verified.
+- Removing an admin deactivates them; ``reactivate_sub_admin`` undoes it, under the same
+  rules as removing.
 """
 
 import uuid
@@ -26,6 +31,7 @@ from app.core.exceptions import (
 )
 from app.core.logger import get_logger
 from app.core.pagination import PageParams, build_page
+from app.core.time import now_utc
 from app.models.location_model import District, Taluka
 from app.models.user_model import User
 from app.repositories.account_repository import AccountRepository
@@ -39,11 +45,14 @@ from app.schemas.admin_account_schemas import (
 )
 from app.schemas.api_response_schemas import PageResponse
 from app.schemas.auth_schemas import UserResponse
+from app.services.otp_delivery_service import are_codes_email_only
 from app.services.token_service import end_all_sessions
 
 logger = get_logger(__name__)
 
 PHONE_TAKEN_MESSAGE = "Phone number already registered"
+EMAIL_TAKEN_MESSAGE = "Email address already in use by another account"
+ACCOUNT_TAKEN_MESSAGE = "Phone number or email address already in use"
 
 # The admin roles each role may create, move or edit.
 MANAGEABLE_ADMIN_ROLES: dict[str, frozenset[str]] = {
@@ -101,6 +110,20 @@ async def _resolve_places(
     return None, None, district_id
 
 
+async def _ensure_email_is_free(
+    session: AsyncSession, email: str, *, except_user_id: Optional[uuid.UUID] = None
+) -> None:
+    if await UserRepository(session).is_email_taken(email, except_user_id=except_user_id):
+        raise ConflictError(EMAIL_TAKEN_MESSAGE)
+
+
+def _set_vouched_email(admin: User, email: str) -> None:
+    """The address a higher admin typed counts as confirmed, as for an invited worker (the
+    user's decision, 2026-12-07); so Google sign-in may join this account by it."""
+    admin.email = email
+    admin.email_verified_at = now_utc()
+
+
 def _ensure_may_manage(caller: User, role: str) -> None:
     if role not in MANAGEABLE_ADMIN_ROLES.get(caller.role, frozenset()):
         raise AuthorizationError("manage", f"a {role} account")
@@ -121,8 +144,13 @@ async def create_sub_admin(
         taluka_id=request.taluka_id,
         district_id=request.district_id,
     )
+    if request.email is None and are_codes_email_only():
+        # Sign-in codes go only to the account's email, so without one nobody could sign in.
+        raise ValidationError("email", "is required while sign-in codes are sent by email")
     if await UserRepository(session).is_phone_taken(request.phone):
         raise ConflictError(PHONE_TAKEN_MESSAGE)
+    if request.email is not None:
+        await _ensure_email_is_free(session, request.email)
     sub_admin = User(
         phone=request.phone,
         name=request.name,
@@ -133,8 +161,10 @@ async def create_sub_admin(
         district_id=district_id,
         is_active=True,
     )
+    if request.email is not None:
+        _set_vouched_email(sub_admin, request.email)
     session.add(sub_admin)
-    await flush_or_conflict(session, PHONE_TAKEN_MESSAGE)
+    await flush_or_conflict(session, ACCOUNT_TAKEN_MESSAGE)
     await session.refresh(sub_admin)
     await session.commit()
     logger.info("Admin %s created %s %s", caller.id, request.role, sub_admin.id)
@@ -180,9 +210,31 @@ async def update_sub_admin(
         if await UserRepository(session).is_phone_taken(request.phone, except_user_id=admin_id):
             raise ConflictError("Phone number already in use")
         target.phone = request.phone
-    await flush_or_conflict(session, "Phone number already in use")
+    if request.email is not None and request.email != target.email:
+        await _ensure_email_is_free(session, request.email, except_user_id=admin_id)
+        _set_vouched_email(target, request.email)
+    await flush_or_conflict(session, ACCOUNT_TAKEN_MESSAGE)
     await session.commit()
     logger.info("Admin %s updated admin %s", caller.id, admin_id)
+    return UserResponse.model_validate(target)
+
+
+async def reactivate_sub_admin(
+    session: AsyncSession, caller: User, admin_id: uuid.UUID
+) -> UserResponse:
+    """Undo removing an admin: the account may sign in again. Who may do it is who may remove
+    them (``delete_user``). Their old sessions stay ended; they sign in afresh."""
+    if admin_id == caller.id:
+        raise ValidationError("admin_id", "Cannot reactivate your own account")
+    target = await AdminAccountRepository(session).find_for_update(admin_id, roles=SUB_ADMIN_ROLES)
+    if target is None:
+        raise ResourceNotFoundError("Admin", admin_id)
+    await _ensure_may_remove(session, caller, target, action="reactivate")
+    if target.is_active:
+        raise ConflictError("This admin is already active")
+    target.is_active = True
+    await session.commit()
+    logger.info("Admin %s reactivated admin %s", caller.id, admin_id)
     return UserResponse.model_validate(target)
 
 
@@ -210,6 +262,19 @@ async def change_role(
     return UserResponse.model_validate(user)
 
 
+async def _ensure_may_remove(
+    session: AsyncSession, caller: User, user: User, *, action: str
+) -> None:
+    """The super admin may remove anyone; a scoped admin only the roles in ``DELETABLE_ROLES``,
+    inside their area."""
+    if caller.role == UserRole.ADMIN:
+        return
+    if user.role not in DELETABLE_ROLES.get(caller.role, frozenset()):
+        raise AuthorizationError(action, f"a {user.role} account")
+    if not await UserRepository(session).is_inside_scope_of(user.id, caller):
+        raise AuthorizationError(action, "a user outside your area")
+
+
 async def delete_user(session: AsyncSession, caller: User, user_id: uuid.UUID) -> None:
     """Deactivate the account for good: sessions end, pushes stop, a worker's tasks reopen."""
     if user_id == caller.id:
@@ -219,11 +284,7 @@ async def delete_user(session: AsyncSession, caller: User, user_id: uuid.UUID) -
     user = await AdminAccountRepository(session).find_for_update(user_id)
     if user is None:
         raise ResourceNotFoundError("User", user_id)
-    if caller.role != UserRole.ADMIN:
-        if user.role not in DELETABLE_ROLES.get(caller.role, frozenset()):
-            raise AuthorizationError("delete", f"a {user.role} account")
-        if not await UserRepository(session).is_inside_scope_of(user_id, caller):
-            raise AuthorizationError("delete", "a user outside your area")
+    await _ensure_may_remove(session, caller, user, action="delete")
     user.is_active = False
     # A pending invitation would let the account sign in and undo this.
     user.must_change_password = False
