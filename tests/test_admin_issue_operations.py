@@ -406,3 +406,103 @@ async def test_squad_read_returns_404_for_an_issue_outside_the_area(
     )
 
     assert response.status_code == 404
+
+
+# ── Telling the reporter (B43) ────────────────────────────────────────────────
+
+REPORTER_ASSIGNED_TITLE = "A worker has your issue"
+
+
+async def _reporter_notices(async_session, people):
+    rows = await async_session.scalars(
+        select(Notification.title).where(Notification.user_id == people["citizen"].id)
+    )
+    return rows.all()
+
+
+async def test_bulk_assign_tells_the_reporter_once_for_an_issue_with_no_worker(
+    async_client, async_session, people
+):
+    """The reporter was never told their issue had a worker; only an SMS was queued."""
+    worker = await _worker(async_session, people)
+    other_worker = await _worker(async_session, people)
+    waiting = await _issue(async_session, people)
+    reassigned = await _issue(
+        async_session, people, assigned_worker_id=other_worker.id, status=IssueStatus.ASSIGNED
+    )
+
+    response = await _bulk(
+        async_client,
+        people["ward_admin"],
+        [waiting, reassigned],
+        "assign",
+        worker_id=str(worker.id),
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _reporter_notices(async_session, people) == [REPORTER_ASSIGNED_TITLE]
+
+
+async def test_auto_assign_sweep_tells_the_reporter_when_it_assigns(
+    async_client, async_session, people, monkeypatch
+):
+    from app.services import geo_service
+
+    worker = await _worker(async_session, people)
+
+    def assign_to_worker(issue, db, *, notify_admins_if_unassigned=True):
+        issue.assigned_worker_id = worker.id
+        issue.status = IssueStatus.ASSIGNED
+        return True
+
+    monkeypatch.setattr(geo_service, "auto_assign", assign_to_worker)
+    await _issue(async_session, people)
+
+    response = await async_client.post(
+        f"{ISSUES}/auto-assign-open", headers=auth_header(people["ward_admin"])
+    )
+
+    assert response.status_code == 200, response.text
+    assert await _reporter_notices(async_session, people) == [REPORTER_ASSIGNED_TITLE]
+
+
+# ── Export filters (C22) ──────────────────────────────────────────────────────
+
+
+async def test_export_applies_priority_ai_flag_and_search_like_the_issue_list(
+    async_client, async_session, people
+):
+    """The export took only status, type and ward, so it held issues the filtered list hid."""
+    await _issue(
+        async_session,
+        people,
+        description="burst main near the school",
+        priority="urgent",
+        ai_confidence=0.2,
+    )
+    await _issue(async_session, people, description="burst main by the temple", priority="low")
+    await _issue(async_session, people, description="pothole near the school", priority="urgent")
+    filters = {"priority": "urgent", "ai_flag": "low_confidence", "search": "burst"}
+    headers = auth_header(people["ward_admin"])
+
+    listed = await async_client.get(ISSUES, headers=headers, params=filters)
+    exported = await async_client.get(f"{ISSUES}/export", headers=headers, params=filters)
+
+    assert listed.status_code == exported.status_code == 200, exported.text
+    listed_ids = {item["id"] for item in listed.json()["data"]["items"]}
+    exported_ids = {line.split(",")[0] for line in exported.text.strip().splitlines()[1:]}
+    assert len(exported_ids) == 1
+    assert exported_ids == listed_ids
+
+
+async def test_export_returns_422_for_an_unknown_priority_or_ai_flag(async_client, people):
+    headers = auth_header(people["ward_admin"])
+
+    priority = await async_client.get(
+        f"{ISSUES}/export", headers=headers, params={"priority": "whenever"}
+    )
+    ai_flag = await async_client.get(
+        f"{ISSUES}/export", headers=headers, params={"ai_flag": "suspicious"}
+    )
+
+    assert (priority.status_code, ai_flag.status_code) == (422, 422)

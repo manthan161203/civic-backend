@@ -22,7 +22,9 @@ from sqlalchemy import select
 from app.constants.enums import UserRole
 from app.core.time import now_utc
 from app.models.issue_model import Issue
-from app.services import admin_issue_service
+from app.models.issue_comment_model import IssueComment
+from app.models.notification_model import Notification
+from app.services import admin_issue_service, issue_command_service
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
 
@@ -37,6 +39,8 @@ REPORTER_PHONE = "+919812345678"
 def notify(monkeypatch):
     captured = AsyncMock()
     monkeypatch.setattr(admin_issue_service, "notify_about_issue", captured)
+    # Assigning tells the worker through issue_command_service.announce_assignment.
+    monkeypatch.setattr(issue_command_service, "notify_about_issue", captured)
     return captured
 
 
@@ -307,7 +311,149 @@ async def test_replying_to_a_block_keeps_it_blocked(async_client, async_session,
 
     assert response.status_code == 200, response.text
     assert response.json()["data"]["is_blocked"] is True
-    assert "Crane arrives tomorrow" in response.json()["data"]["resolution_notes"]
+    assert response.json()["data"]["resolution_notes"] is None
+    assert notify.await_args.args[2:4] == (area["worker"].id, "block_response")
+
+
+async def _blocked_task(async_session, area):
+    return await _issue(
+        async_session,
+        area,
+        status="in_progress",
+        assigned_worker_id=area["worker"].id,
+        is_blocked=True,
+        blocked_at=now_utc(),
+        blocked_reason="Need a crane",
+    )
+
+
+async def test_block_reply_that_lets_the_worker_proceed_clears_the_block(
+    async_client, async_session, area, notify
+):
+    """B46: "Yes, they can proceed" saved a note and left the task blocked."""
+    issue = await _blocked_task(async_session, area)
+
+    response = await async_client.post(
+        f"/api/v1/admin/issues/{issue.id}/block-responses",
+        headers=auth_header(area["admin"]),
+        json={"message": "Use the cold mix", "resources_provided": "cold mix", "can_proceed": True},
+    )
+
+    assert response.status_code == 200, response.text
+    row = await _row(async_session, issue.id)
+    assert row.is_blocked is False
+    assert row.unblocked_at is not None
+    assert row.unblocked_by_id == area["admin"].id
+    assert row.block_resolved_by == "block_response"
+    assert row.admin_unblock_note == "Use the cold mix\nResources provided: cold mix"
+    assert notify.await_count == 1
+    assert notify.await_args.args[2:4] == (area["worker"].id, "block_response")
+    assert notify.await_args.kwargs["proceed_note"] == " You can proceed with the task."
+
+
+@pytest.mark.parametrize("can_proceed", [False, True])
+async def test_block_reply_is_an_internal_comment_citizens_cannot_read(
+    async_client, async_session, area, notify, can_proceed
+):
+    """B52: the reply was appended to resolution_notes, which every citizen reads."""
+    issue = await _blocked_task(async_session, area)
+    stranger = await make_async_user(async_session)
+    reply = "Private: the contractor owes us money"
+
+    response = await async_client.post(
+        f"/api/v1/admin/issues/{issue.id}/block-responses",
+        headers=auth_header(area["admin"]),
+        json={"message": reply, "can_proceed": can_proceed},
+    )
+    assert response.status_code == 200, response.text
+
+    comments = (
+        await async_session.scalars(select(IssueComment).where(IssueComment.issue_id == issue.id))
+    ).all()
+    assert [(comment.body, comment.is_internal) for comment in comments] == [(reply, True)]
+    assert (await _row(async_session, issue.id)).resolution_notes is None
+    for citizen in (area["reporter"], stranger):
+        shown = await async_client.get(f"/api/v1/issues/{issue.id}", headers=auth_header(citizen))
+        thread = await async_client.get(
+            f"/api/v1/issues/{issue.id}/comments", headers=auth_header(citizen)
+        )
+        assert shown.status_code == thread.status_code == 200
+        assert reply not in shown.text
+        assert reply not in thread.text
+    worker_thread = await async_client.get(
+        f"/api/v1/issues/{issue.id}/comments", headers=auth_header(area["worker"])
+    )
+    assert reply in worker_thread.text
+
+
+# ── Telling the reporter (B43) ────────────────────────────────────────────────
+
+
+async def test_assigning_an_issue_with_no_worker_tells_the_reporter_once(
+    async_client, async_session, area
+):
+    """The reporter was never told; only an SMS was queued, and SMS is off."""
+    issue = await _issue(async_session, area)
+    second_worker = await make_async_user(
+        async_session, UserRole.WORKER, ward_id=area["ward"].id, is_online=True, is_available=True
+    )
+
+    first = await async_client.post(
+        f"/api/v1/admin/issues/{issue.id}/assign",
+        headers=auth_header(area["admin"]),
+        json={"worker_id": str(area["worker"].id)},
+    )
+    reassigned = await async_client.post(
+        f"/api/v1/admin/issues/{issue.id}/assign",
+        headers=auth_header(area["admin"]),
+        json={"worker_id": str(second_worker.id)},
+    )
+
+    assert first.status_code == reassigned.status_code == 200, reassigned.text
+    notices = (
+        await async_session.execute(
+            select(Notification.title, Notification.issue_id, Notification.action_type).where(
+                Notification.user_id == area["reporter"].id
+            )
+        )
+    ).all()
+    assert notices == [("A worker has your issue", issue.id, "open_issue")]
+
+
+# ── One issue (C19) ───────────────────────────────────────────────────────────
+
+
+async def test_admin_issue_returns_200_in_scope_and_404_outside_it(
+    async_client, async_session, area
+):
+    """The console could open only an issue on the list page it had loaded."""
+    mine = await _issue(async_session, area, description="mine")
+    elsewhere = await _issue(async_session, area, ward_id=area["other_ward"].id)
+    deleted = await _issue(async_session, area, is_deleted=True)
+    headers = auth_header(area["admin"])
+
+    found = await async_client.get(f"/api/v1/admin/issues/{mine.id}", headers=headers)
+    outside = await async_client.get(f"/api/v1/admin/issues/{elsewhere.id}", headers=headers)
+    gone = await async_client.get(f"/api/v1/admin/issues/{deleted.id}", headers=headers)
+    as_worker = await async_client.get(
+        f"/api/v1/admin/issues/{mine.id}", headers=auth_header(area["worker"])
+    )
+
+    assert found.status_code == 200, found.text
+    listed = await _list(async_client, area["admin"])
+    [same_in_list] = [item for item in listed["items"] if item["id"] == str(mine.id)]
+    assert found.json()["data"] == same_in_list
+    assert found.json()["data"]["reporter"]["phone"] == REPORTER_PHONE
+    assert (outside.status_code, gone.status_code, as_worker.status_code) == (404, 404, 403)
+
+
+async def test_admin_issue_static_paths_still_win_over_the_issue_id(async_client, area):
+    headers = auth_header(area["admin"])
+
+    blocked = await async_client.get("/api/v1/admin/issues/blocked", headers=headers)
+    exported = await async_client.get("/api/v1/admin/issues/export", headers=headers)
+
+    assert (blocked.status_code, exported.status_code) == (200, 200)
 
 
 async def test_bulk_unblock_stays_in_the_area_and_tells_each_worker(

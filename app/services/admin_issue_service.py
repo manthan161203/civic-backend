@@ -52,6 +52,7 @@ from app.services.manual_assignment_service import (
     was_refused_by,
 )
 from app.services.comment_service import add_staff_note
+from app.services.issue_query_service import find_visible_latest_disputes
 from app.services.issue_command_service import (
     announce_assignment,
     auto_assign_waiting_issue,
@@ -101,6 +102,18 @@ async def list_issues(
         repository.select_in_scope(admin, filters), offset=page.offset, limit=page.size
     )
     return build_page([_to_admin_response(issue) for issue in issues], total, page)
+
+
+async def get_issue(session: AsyncSession, admin: User, issue_id: uuid.UUID) -> IssueAdminResponse:
+    """One issue as the admin list shows it, with its latest dispute; 404 outside the admin's
+    area. The console could open only an issue on the list page it had loaded (C19)."""
+    issue = await AdminIssueRepository(session).find_in_scope(admin, issue_id)
+    if issue is None:
+        raise ResourceNotFoundError("Issue", issue_id)
+    response = _to_admin_response(issue)
+    disputes = await find_visible_latest_disputes(session, [issue_id], admin)
+    response.latest_dispute = disputes.get(issue_id)
+    return response
 
 
 async def list_blocked(

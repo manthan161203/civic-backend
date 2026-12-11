@@ -50,31 +50,20 @@ ISSUE_CHANGE: dict[int | str, dict[str, Any]] = {
 }
 
 
-@router.get(
-    "",
-    response_model=ApiResponse[PageResponse[IssueAdminResponse]],
-    summary="Live issues in your area, newest first, with filters and search",
-    responses={
-        **ADMIN_ONLY,
-        422: {"description": "An unknown status, severity, priority or AI flag"},
-    },
-)
-async def list_issues(
+def get_admin_issue_filters(
     status_filter: Optional[IssueStatus] = Query(None, alias="status"),
-    issue_type: Optional[str] = Query(None),
-    ward: Optional[str] = Query(None),
+    issue_type: Optional[str] = Query(None, max_length=100),
+    ward: Optional[str] = Query(None, max_length=200),
     severity: Optional[IssueSeverity] = Query(None),
     priority: Optional[IssuePriority] = Query(None),
-    department: Optional[str] = Query(None),
+    department: Optional[str] = Query(None, max_length=100),
     is_escalated: Optional[bool] = Query(None),
     is_blocked: Optional[bool] = Query(None),
     ai_flag: Optional[AiFlag] = Query(None, description="The insights screen's drill-down"),
     search: Optional[str] = Query(None, max_length=200, description="Description, address or ward"),
-    page: PageParams = Depends(get_page_params),
-    admin: User = Depends(require_admin),
-    session: AsyncSession = Depends(get_async_session),
-) -> ApiResponse[PageResponse[IssueAdminResponse]]:
-    filters = AdminIssueFilters(
+) -> AdminIssueFilters:
+    """The issue list's filters, read the same way by the list and the CSV export."""
+    return AdminIssueFilters(
         status=status_filter,
         issue_type=issue_type,
         ward=ward,
@@ -86,6 +75,23 @@ async def list_issues(
         ai_flag=ai_flag,
         search=search,
     )
+
+
+@router.get(
+    "",
+    response_model=ApiResponse[PageResponse[IssueAdminResponse]],
+    summary="Live issues in your area, newest first, with filters and search",
+    responses={
+        **ADMIN_ONLY,
+        422: {"description": "An unknown status, severity, priority or AI flag"},
+    },
+)
+async def list_issues(
+    filters: AdminIssueFilters = Depends(get_admin_issue_filters),
+    page: PageParams = Depends(get_page_params),
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[PageResponse[IssueAdminResponse]]:
     return ApiResponse(data=await admin_issue_service.list_issues(session, admin, filters, page))
 
 
@@ -168,20 +174,18 @@ async def auto_assign_open_issues(
             "content": {"text/csv": {}},
             "description": "X-Export-Truncated: true when there were more rows",
         },
-        422: {"description": "An unknown status, or days outside 1-365"},
+        422: {
+            "description": "An unknown status, severity, priority or AI flag, or days outside 1-365"
+        },
     },
 )
 async def export_issues(
-    status_filter: Optional[IssueStatus] = Query(None, alias="status"),
-    issue_type: Optional[str] = Query(None, max_length=100),
-    ward: Optional[str] = Query(None, max_length=200),
+    filters: AdminIssueFilters = Depends(get_admin_issue_filters),
     days: int = Query(30, ge=1, le=365),
     admin: User = Depends(require_admin),
     session: AsyncSession = Depends(get_async_session),
 ) -> Response:
-    export = await issue_export_service.export_issues(
-        session, admin, days=days, status=status_filter, issue_type=issue_type, ward=ward
-    )
+    export = await issue_export_service.export_issues(session, admin, filters, days=days)
     return csv_response(export)
 
 
@@ -194,6 +198,21 @@ def csv_response(export: issue_export_service.IssueExport) -> Response:
             "X-Export-Truncated": "true" if export.is_truncated else "false",
         },
     )
+
+
+# Registered after every static GET path above ("/blocked", "/export"), which it would swallow.
+@router.get(
+    "/{issue_id}",
+    response_model=ApiResponse[IssueAdminResponse],
+    summary="One live issue in your area, in the shape the issue list uses",
+    responses={**ADMIN_ONLY, 404: {"description": "No live issue with this id in your area"}},
+)
+async def get_issue(
+    issue_id: uuid.UUID,
+    admin: User = Depends(require_admin),
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[IssueAdminResponse]:
+    return ApiResponse(data=await admin_issue_service.get_issue(session, admin, issue_id))
 
 
 @router.post(
