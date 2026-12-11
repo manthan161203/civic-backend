@@ -21,6 +21,7 @@ from app.core.time import now_utc
 from app.models.issue_model import Issue
 from app.models.reward_model import RewardTransaction, UserBadge
 from app.services import dispute_service, issue_command_service
+from app.services.rewards_service import POINT_VALUES
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
 
@@ -244,7 +245,8 @@ async def test_reopening_takes_back_the_resolution_and_a_new_one_pays_again(
         f"/api/v1/issues/{issue.id}/reopen", headers=auth_header(reporter)
     )
     assert reopened.status_code == 200, reopened.text
-    assert await _points(async_session, worker) == 0
+    # The first_resolution badge and its one-time bonus are kept; the resolution is not.
+    assert await _points(async_session, worker) == POINT_VALUES["first_resolution"]
     assert await _points(async_session, reporter) == 0
 
     row = await async_session.get(Issue, issue.id, populate_existing=True)
@@ -275,4 +277,4 @@ async def test_an_accepted_dispute_takes_back_the_resolution(
         json={"status": "accepted"},
     )
 
-    assert await _points(async_session, worker) == 0
+    assert await _points(async_session, worker) == POINT_VALUES["first_resolution"]

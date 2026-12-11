@@ -14,12 +14,11 @@ from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.constants.enums import IssueStatus
 from app.core.logger import get_logger
 from app.core.time import now_utc
 from app.models.issue_model import Issue
 from app.models.user_model import User
-from app.repositories.admin_issue_repository import AdminIssueRepository
+from app.repositories.admin_issue_repository import AdminIssueFilters, AdminIssueRepository
 
 logger = get_logger(__name__)
 
@@ -82,20 +81,12 @@ def _row(issue: Issue) -> list[Any]:
 
 
 async def export_issues(
-    session: AsyncSession,
-    admin: User,
-    *,
-    days: int,
-    status: Optional[IssueStatus] = None,
-    issue_type: Optional[str] = None,
-    ward: Optional[str] = None,
+    session: AsyncSession, admin: User, filters: AdminIssueFilters, *, days: int
 ) -> IssueExport:
+    """The issues the admin's list shows with the same ``filters``, reported in the last
+    ``days`` days."""
     statement = AdminIssueRepository(session).select_for_export(
-        admin,
-        since=now_utc() - timedelta(days=days),
-        status=status,
-        issue_type=issue_type,
-        ward=ward,
+        admin, filters, since=now_utc() - timedelta(days=days)
     )
     output = io.StringIO()
     writer = csv.writer(output)

@@ -28,3 +28,9 @@ REFRESH_COOKIE_PATH = "/api/v1/auth"
 # Password length limits for sign-up, reset and change.
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 128
+
+# Machine-readable error codes sent in ``errors[].code``, so the apps can react without reading
+# the message: a phone-number change while codes cannot be texted, and a code-by-email sign-in
+# for a number whose account has no email address.
+PHONE_CHANGE_UNAVAILABLE_CODE = "phone_change_unavailable"
+NO_EMAIL_FOR_CODE_CODE = "no_email_for_code"

@@ -57,4 +57,4 @@ async def test_async_client_reaches_the_v1_router(async_client):
     response = await async_client.get("/api/v1/meta")
 
     assert response.status_code == 200
-    assert response.json()["data"] == {"version": "1"}
+    assert response.json()["data"]["version"] == "1"

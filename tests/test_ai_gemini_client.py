@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
+from google.genai import errors as genai_errors
 from google.genai import types
 from sqlalchemy import delete, select
 
@@ -111,6 +112,40 @@ async def test_a_provider_failure_degrades_and_is_recorded(monkeypatch, isolated
     assert result == issue_ai_service.EMPTY_VERIFICATION
     [event] = await _ledger(user_id)
     assert event.outcome == "error"
+
+
+async def test_generate_raises_busy_when_gemini_quota_is_used_up_and_caller_asks(
+    monkeypatch, isolated_client_and_ledger
+):
+    user_id = isolated_client_and_ledger
+    quota = genai_errors.ClientError(
+        429, {"error": {"code": 429, "message": "quota", "status": "RESOURCE_EXHAUSTED"}}
+    )
+    _fake_client(monkeypatch, error=quota)
+    config = types.GenerateContentConfig()
+
+    with pytest.raises(gemini_client.GeminiBusyError):
+        await gemini_client.generate(
+            AiFeature.CHAT, "model", ["hi"], config, user_id=user_id, raise_when_busy=True
+        )
+    assert await gemini_client.generate(AiFeature.CHAT, "model", ["hi"], config) is None
+    events = await _ledger(user_id)
+    assert [event.outcome for event in events] == ["error"]
+
+
+async def test_generate_returns_none_without_raising_when_failure_is_not_load(
+    monkeypatch, isolated_client_and_ledger
+):
+    bad_request = genai_errors.ClientError(
+        400, {"error": {"code": 400, "message": "bad", "status": "INVALID_ARGUMENT"}}
+    )
+    _fake_client(monkeypatch, error=bad_request)
+
+    result = await gemini_client.generate(
+        AiFeature.CHAT, "model", ["hi"], types.GenerateContentConfig(), raise_when_busy=True
+    )
+
+    assert result is None
 
 
 async def test_without_a_key_nothing_is_called_or_recorded(monkeypatch, isolated_client_and_ledger):

@@ -170,17 +170,20 @@ tests/                    pytest on real Postgres; helpers in tests/conftest.py 
   admin messages (`admin_message_service`), announcements admins post (`admin_announcement_service`; the place an
   admin targets is checked by `location_service.resolve_place_in_admin_scope`), flag moderation (`admin_flag_service`; AI moderation adds flags with `source` "ai" from the jobs process, `moderation_service`), the admin map: heatmap, time machine and SOS banner
   (`admin_map_service`), squads (`admin_squad_service`), the
-  admin CSV export (`issue_export_service`; formula-looking cells are neutralised), the admin auto-assign sweep
+  admin CSV export (`issue_export_service`; formula-looking cells are neutralised; the issue list's filters,
+  read once by `get_admin_issue_filters` in `admin/issue_routes.py`), the admin auto-assign sweep
   (`auto_assign_waiting_issue` in `issue_command_service`, also used after a reopen), geofences and geofence broadcasts
   (`admin_geofence_service`; recipients limited to the admin's area, queued in one transaction), first-run setup
   (`setup_service`, under an advisory lock), the website's contact form (`contact_service`, sent by `email_service.send_contact_message`), the public leaderboard and map (`public_service`; the leaderboard
   shares `ward_health_service.list_ward_stats`), health probes (`health_service`, `app/api/health_routes.py`), offline sync (`sync_service`: each action
   goes through the online service, claimed in `synced_actions` in the same transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
-  push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
+  push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`; the same deadline in SQL is `issue_repository.sla_deadline`), and how an issue's type reads in a notification (`build_issue_type_label` in `app/utils/issue_type_label.py`).
 - **Database:** one engine, asyncpg (`app/core/database.py`). `AsyncSession` per request,
   `expire_on_commit=False`, load relationships with `selectinload`, never call blocking code inside
   `async def` (wrap it in `asyncio.to_thread`; argon2 and the storage and Google clients are
-  blocking). Code written for a sync `Session` (the outbox, notifications, rewards, the jobs, the
+  blocking). A request that has read the database and then waits on Gemini calls
+  `end_read_transaction(session)` first, so Postgres's idle-in-transaction timeout cannot end its
+  connection mid-call. Code written for a sync `Session` (the outbox, notifications, rewards, the jobs, the
   seed scripts) runs through `AsyncSession.run_sync` or `run_in_sync_session`; there is no sync
   engine and no `psycopg2`. Never copy such code into an async twin; move it to async when its
   domain is next changed.
@@ -195,6 +198,13 @@ tests/                    pytest on real Postgres; helpers in tests/conftest.py 
   as "no restriction"; scope filters fail closed.
 - Phone numbers never appear in base response schemas, nor as a fallback for a missing name.
   `IssueResponse` omits the reporter phone, and only admin variants add it back (`tests/test_issue_reporter_privacy.py`).
+- What staff say to each other about a task (a reply to a block, a rejection reason) is an
+  internal comment (`comment_service.add_staff_note`), never `resolution_notes`, which every
+  citizen reads; `admin_unblock_note` is blanked for citizens in `to_issue_responses`.
+- A report is filed only in a ward: the one picked, or the nearest within `NEAREST_WARD_RADIUS_KM`;
+  with none, it is refused (422). Every reporter-facing assignment notice goes through
+  `_tell_reporter_assigned` in `issue_command_service`, and every push built by `notify` carries
+  `issue_id` and `action_type` (`notification_service.build_push_data`).
 - Use `now_utc()` from `app/core/time.py`; never naive datetimes.
 - A service that changes an existing issue loads it with `find_live_for_update` (a row lock held
   until commit), never read-then-write without a lock; a lock that times out becomes a 409. Jobs
@@ -273,6 +283,8 @@ Markdown docs are named in UPPER-KEBAB-CASE (`docs/PRODUCTION-READINESS.md`, `RU
   backstop (`PersonalNumberFilter`), and Sentry gets breadcrumbs only from WARNING up. No
   `print()` (ruff T20).
 - Raise `CivicException` subclasses from `app/core/exceptions.py` instead of building errors in routes.
+  When a client must react to an error, pass `code=` (a constant, e.g. in `app/constants/auth.py`);
+  the global handler sends it as `errors[].code`.
 - Every new route has a typed response model, a `summary`, and its error codes in `responses=`.
 - Comments explain why, in plain full sentences, on their own line. No commented-out code.
 

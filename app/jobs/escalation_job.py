@@ -3,6 +3,7 @@
 from app.core.logger import get_logger
 from app.core.time import now_utc
 from app.constants.sla import DEFAULT_SLA_HOURS, SLA_HOURS_BY_PRIORITY
+from app.utils.issue_type_label import build_issue_type_label
 
 logger = get_logger("jobs")
 
@@ -30,7 +31,12 @@ def run_escalation_pass(db, now=None) -> int:
     escalated_count = 0
 
     open_issues = (
-        db.query(Issue).filter(Issue.status.in_(["open", "assigned", "in_progress"])).all()
+        db.query(Issue)
+        .filter(
+            Issue.status.in_(["open", "assigned", "in_progress"]),
+            Issue.is_deleted.is_(False),
+        )
+        .all()
     )
     if not open_issues:
         return 0
@@ -73,7 +79,7 @@ def run_escalation_pass(db, now=None) -> int:
         hours_overdue = round(age_hours - sla_hours, 1)
         tpl_kwargs = dict(
             issue_id_short=str(issue.id)[:8],
-            issue_type=issue.issue_type,
+            issue_type=build_issue_type_label(issue.issue_type, issue.custom_issue_type_label),
             ward=issue.ward or "unknown",
             sla_hours=sla_hours,
             hours_overdue=hours_overdue,
@@ -103,13 +109,16 @@ def run_escalation_pass(db, now=None) -> int:
             )
 
         logger.warning(
-            f"ESCALATION L{target_level}: Issue {str(issue.id)[:8]} "
-            f"({issue.priority.upper()}, SLA={sla_hours}h) "
-            f"overdue by {hours_overdue}h"
+            "ESCALATION L%s: Issue %s (%s, SLA=%sh) overdue by %sh",
+            target_level,
+            str(issue.id)[:8],
+            issue.priority.upper(),
+            sla_hours,
+            hours_overdue,
         )
 
     if escalated_count > 0:
         db.commit()
-        logger.info(f"Tiered escalation: {escalated_count} issue(s) escalated")
+        logger.info("Tiered escalation: %s issue(s) escalated", escalated_count)
 
     return escalated_count

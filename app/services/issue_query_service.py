@@ -15,23 +15,25 @@ from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.cache import WARD_HEALTH_CACHE_SECONDS
-from app.constants.enums import IssuePriority, IssueStatus
+from app.constants.enums import DECIDED_DISPUTE_STATUSES, IssuePriority, IssueStatus
 from app.constants.issues import (
     FINISHED_ISSUE_STATUSES,
     NEARBY_MAX_CANDIDATES,
     NEARBY_MAX_RESULTS,
     SLA_DASHBOARD_MAX_LISTED,
 )
-from app.constants.sla import AT_RISK_HOURS, sla_hours_for
+from app.constants.sla import AT_RISK_HOURS, SLA_COMPLIANCE_WINDOW_DAYS, sla_hours_for
 from app.core.exceptions import ResourceNotFoundError
 from app.core.pagination import PageParams, build_page
 from app.core.time import now_utc
 from app.models.issue_model import Issue
 from app.models.user_model import User
 from app.repositories.bookmark_repository import BookmarkRepository
+from app.repositories.dispute_repository import DisputeRepository
 from app.repositories.issue_repository import IssueRepository, matches_search_text
 from app.schemas.api_response_schemas import PageResponse
 from app.schemas.issue_schemas import (
+    IssueLatestDispute,
     IssueResponse,
     IssueSlaResponse,
     IssueTimelineEvent,
@@ -103,14 +105,45 @@ async def to_issue_responses(
     bookmarked_ids = await BookmarkRepository(repository.session).find_bookmarked_ids(
         user.id, issue_ids
     )
+    latest_disputes = await find_visible_latest_disputes(repository.session, issue_ids, user)
+    is_staff = can_read_internal_comments(user)
     responses = []
     for issue in issues:
         response = IssueResponse.model_validate(issue)
         response.comment_count = comment_counts.get(issue.id, 0)
         response.user_upvoted = issue.id in upvoted_ids
         response.user_bookmarked = issue.id in bookmarked_ids
+        response.latest_dispute = latest_disputes.get(issue.id)
+        if not is_staff:
+            # Staff only, like the internal comment the same note is kept in (B52).
+            response.admin_unblock_note = None
         responses.append(response)
     return responses
+
+
+async def find_visible_latest_disputes(
+    session: AsyncSession, issue_ids: Sequence[uuid.UUID], user: User
+) -> dict[uuid.UUID, IssueLatestDispute]:
+    """The newest dispute on each issue that ``user`` may see on the issue itself.
+
+    The citizen who filed it sees it, with the admin's note (B67: the note reached nobody);
+    staff who may read the issue see it too. Other citizens, who may open any issue, do not.
+    """
+    disputes = await DisputeRepository(session).find_latest_for_issues(issue_ids)
+    is_staff = can_read_internal_comments(user)
+    return {
+        issue_id: IssueLatestDispute(
+            id=dispute.id,
+            status=dispute.status,
+            admin_notes=dispute.admin_notes,
+            created_at=dispute.created_at,
+            reviewed_at=(
+                dispute.updated_at if dispute.status in DECIDED_DISPUTE_STATUSES else None
+            ),
+        )
+        for issue_id, dispute in disputes.items()
+        if is_staff or dispute.citizen_id == user.id
+    }
 
 
 # ── Lists ─────────────────────────────────────────────────────────────────────
@@ -202,36 +235,49 @@ async def get_issue(session: AsyncSession, issue_id: uuid.UUID, user: User) -> I
 async def get_issue_timeline(
     session: AsyncSession, issue_id: uuid.UUID, user: User
 ) -> list[IssueTimelineEvent]:
-    """The issue's steps, oldest first, from its timestamps (there is no event table)."""
+    """The issue's steps, oldest first, from its timestamps (there is no event table).
+
+    Each step reads its own timestamp. They all used ``updated_at``, which every later
+    change moves, so after a resolution every step showed the resolution time. A step
+    whose time was never recorded (issues from before ``started_at``) has no time.
+    """
     issue = await get_readable_issue(session, issue_id, user)
     events = [IssueTimelineEvent(event="reported", label="Issue reported", at=issue.created_at)]
     if issue.assigned_worker_id:
         events.append(
-            IssueTimelineEvent(event="assigned", label="Assigned to a worker", at=issue.updated_at)
+            IssueTimelineEvent(event="assigned", label="Assigned to a worker", at=issue.assigned_at)
         )
     if issue.status in (IssueStatus.IN_PROGRESS, *FINISHED_ISSUE_STATUSES):
         events.append(
             IssueTimelineEvent(
-                event="in_progress", label="Worker started working", at=issue.updated_at
+                event="in_progress", label="Worker started working", at=issue.started_at
             )
         )
     if issue.is_escalated and issue.escalated_at:
         events.append(
             IssueTimelineEvent(event="escalated", label="Issue escalated", at=issue.escalated_at)
         )
-    if issue.is_blocked:
+    if issue.blocked_at:
         events.append(
             IssueTimelineEvent(
-                event="blocked", label=f"Blocked: {issue.blocked_reason}", at=issue.updated_at
+                event="blocked", label=f"Blocked: {issue.blocked_reason}", at=issue.blocked_at
             )
+        )
+    if issue.unblocked_at:
+        events.append(
+            IssueTimelineEvent(event="unblocked", label="Unblocked", at=issue.unblocked_at)
         )
     if issue.status in FINISHED_ISSUE_STATUSES and issue.resolved_at:
         events.append(
             IssueTimelineEvent(event="resolved", label="Issue resolved", at=issue.resolved_at)
         )
-    created_at: datetime = issue.created_at
-    events.sort(key=lambda event: event.at or created_at)
-    return events
+    # A step with no time keeps its place after the step before it.
+    sort_times: list[datetime] = []
+    for event in events:
+        sort_times.append(event.at or (sort_times[-1] if sort_times else issue.created_at))
+    # sorted() is stable, so steps at the same time keep their logical order.
+    ordered = sorted(zip(sort_times, events, strict=True), key=lambda row: row[0])
+    return [event for _, event in ordered]
 
 
 # ── Ward health ───────────────────────────────────────────────────────────────
@@ -256,11 +302,13 @@ async def get_ward_health(
         ward=ward_name,
         window_days=days,
         score=health.score,
+        handling_score=health.handling_score,
         resolution_rate=health.resolution_rate,
         speed_score=health.speed_score,
         rating_score=health.rating_score,
         total_issues=stats.total_issues,
         open_issues=stats.open_issues,
+        open_overdue_issues=stats.open_overdue_issues,
         resolved_issues=stats.resolved_issues,
         avg_resolution_hours=(
             round(stats.average_resolution_hours, 1)
@@ -299,33 +347,46 @@ def summarize_sla(issue: Issue, now: datetime) -> SlaIssueSummary:
 
 
 async def get_sla_dashboard(session: AsyncSession, admin: User) -> SlaDashboardResponse:
-    """Escalated and at-risk open issues, and SLA compliance by priority, in the admin's scope."""
+    """Escalated and at-risk open issues, and SLA compliance by priority, in the admin's scope.
+
+    Compliance is "resolved within SLA": issues resolved in the last
+    ``SLA_COMPLIANCE_WINDOW_DAYS`` days, on time or late. An open issue has not been
+    resolved at all, so it is never counted as compliant; open issues are reported apart,
+    as on track or overdue.
+    """
     now = now_utc()
-    open_issues = await IssueRepository(session).list_open_listable(admin)
+    repository = IssueRepository(session)
+    open_issues = await repository.list_open_listable(admin)
     summaries = [summarize_sla(issue, now) for issue in open_issues]
     escalated = sorted((s for s in summaries if s.is_escalated), key=lambda s: s.created_at)
     at_risk = sorted(
         (s for s in summaries if not s.is_escalated and s.hours_remaining < AT_RISK_HOURS),
         key=lambda s: s.hours_remaining,
     )
+    resolved_by_priority = await repository.count_resolved_by_priority(
+        admin, now - timedelta(days=SLA_COMPLIANCE_WINDOW_DAYS)
+    )
     compliance: dict[str, SlaCompliance] = {}
     for priority in IssuePriority:
-        in_priority = [s for s in summaries if s.priority == priority]
-        if not in_priority:
+        resolved, on_time = resolved_by_priority.get(priority.value, (0, 0))
+        if not resolved:
             continue
-        compliant = sum(1 for s in in_priority if s.hours_remaining >= 0)
         compliance[priority.value] = SlaCompliance(
-            total=len(in_priority),
-            compliant=compliant,
-            violated=len(in_priority) - compliant,
-            compliance_rate=round(compliant / len(in_priority) * 100, 1),
+            total=resolved,
+            compliant=on_time,
+            violated=resolved - on_time,
+            compliance_rate=round(on_time / resolved * 100, 1),
         )
+    open_overdue = sum(1 for s in summaries if s.hours_remaining < 0)
     return SlaDashboardResponse(
         escalated_count=len(escalated),
         escalated_issues=escalated[:SLA_DASHBOARD_MAX_LISTED],
         at_risk_count=len(at_risk),
         at_risk_issues=at_risk[:SLA_DASHBOARD_MAX_LISTED],
         compliance_by_priority=compliance,
+        compliance_period_days=SLA_COMPLIANCE_WINDOW_DAYS,
+        open_on_track=len(summaries) - open_overdue,
+        open_overdue=open_overdue,
         updated_at=now,
     )
 

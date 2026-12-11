@@ -106,6 +106,35 @@ async def async_hierarchy(async_session: AsyncSession) -> dict:
     }
 
 
+COVERED_WARD_CENTRE = (23.02, 72.57)
+
+
+@pytest_asyncio.fixture
+async def covered_ward(async_session: AsyncSession):
+    """A ward centred on Ahmedabad (``COVERED_WARD_CENTRE``), so a report pinned within 10 km
+    of it is filed there. A report with no ward near its pin is refused (B4)."""
+    from app.models.location_model import District, Taluka, Ward
+
+    district = District(id=uuid.uuid4(), name="Covered District", state_name="Gujarat")
+    async_session.add(district)
+    await async_session.flush()
+    taluka = Taluka(id=uuid.uuid4(), name="Covered Taluka", district_id=district.id)
+    async_session.add(taluka)
+    await async_session.flush()
+    latitude, longitude = COVERED_WARD_CENTRE
+    ward = Ward(
+        id=uuid.uuid4(),
+        name="Covered Ward",
+        ward_number=1,
+        taluka_id=taluka.id,
+        centroid_lat=latitude,
+        centroid_lon=longitude,
+    )
+    async_session.add(ward)
+    await async_session.flush()
+    return ward
+
+
 async def make_async_issue(async_session: AsyncSession, reporter: User, **fields):
     """A flushed issue reported by ``reporter``; ``fields`` override the defaults."""
     from app.models.issue_model import Issue

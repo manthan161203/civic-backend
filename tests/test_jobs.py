@@ -105,6 +105,15 @@ def test_urgent_issues_escalate_sooner_than_low(db, citizen):
     assert low.is_escalated in (False, None)
 
 
+def test_escalation_pass_skips_issue_when_deleted(db, citizen):
+    """A deleted issue must never escalate or alert admins, however overdue it is."""
+    issue = _make_issue(db, citizen, age_hours=250, priority="medium", is_deleted=True)
+    assert run_escalation_pass(db) == 0
+    db.refresh(issue)
+    assert issue.is_escalated in (False, None)
+    assert (issue.escalation_level or 0) == 0
+
+
 def test_cleanup_purges_expired_otps(db):
     """The OTP table grew without bound because this code was never reached."""
     from app.models.otp_model import OTP

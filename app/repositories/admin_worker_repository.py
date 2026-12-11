@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, cast, func, not_, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.constants.enums import IssueStatus, UserRole
 from app.constants.issues import FINISHED_ISSUE_STATUSES
@@ -45,17 +46,25 @@ class AdminWorkerRepository(BaseRepository[User]):
         return select(User).where(User.role == UserRole.WORKER, *user_scope_filter(admin))
 
     def select_workers(self, admin: User, filters: WorkerFilters) -> Select[Any]:
+        """Workers in the admin's area matching ``filters``.
+
+        ``pending_invite=True`` lists the invited workers who have not signed in yet, the
+        rule of ``auth_service.is_pending_worker_invitation``. They stay inactive until
+        their first sign-in, so ``is_active`` does not apply to them; deactivation clears
+        ``invitation_sent_at``, so a deactivated worker is never listed as pending. The
+        other lists leave pending invitations out: "active" and "deactivated" are about
+        workers who have signed in.
+        """
         statement = self._select_in_scope(admin)
-        if filters.is_active is not None:
-            statement = statement.where(User.is_active.is_(filters.is_active))
+        is_pending_invitation = and_(
+            User.must_change_password.is_(True), User.invitation_sent_at.is_not(None)
+        )
         if filters.pending_invite is True:
-            # Only a usable account waits on an invitation; resending to a deactivated
-            # worker would hand a disabled account a working sign-in.
-            statement = statement.where(
-                User.must_change_password.is_(True), User.is_active.is_(True)
-            )
-        elif filters.pending_invite is False:
-            statement = statement.where(User.must_change_password.is_(False))
+            statement = statement.where(is_pending_invitation)
+        else:
+            statement = statement.where(not_(is_pending_invitation))
+            if filters.is_active is not None:
+                statement = statement.where(User.is_active.is_(filters.is_active))
         if filters.is_online is not None:
             statement = statement.where(User.is_online.is_(filters.is_online))
         if filters.ward:
@@ -109,7 +118,6 @@ class AdminWorkerRepository(BaseRepository[User]):
                     func.count(),
                     func.count().filter(is_finished),
                     func.count().filter(Issue.status == IssueStatus.IN_PROGRESS),
-                    func.count().filter(Issue.reassignment_count > 0),
                     func.avg(resolution_seconds).filter(
                         is_finished, Issue.resolved_at.is_not(None)
                     ),
@@ -122,13 +130,27 @@ class AdminWorkerRepository(BaseRepository[User]):
             "total_assigned": int(row[0]),
             "resolved": int(row[1]),
             "in_progress": int(row[2]),
-            "rejected_count": int(row[3]),
+            "rejected_count": await self.count_rejected(worker_id, since),
             "avg_resolution_hours": (
-                round(float(row[4]) / SECONDS_PER_HOUR, 1) if row[4] is not None else None
+                round(float(row[3]) / SECONDS_PER_HOUR, 1) if row[3] is not None else None
             ),
-            "avg_citizen_rating": round(float(row[5]), 2) if row[5] is not None else None,
-            "five_star_count": int(row[6]),
+            "avg_citizen_rating": round(float(row[4]), 2) if row[4] is not None else None,
+            "five_star_count": int(row[5]),
         }
+
+    async def count_rejected(self, worker_id: uuid.UUID, since: datetime) -> int:
+        """Live issues the worker refused, last changed since ``since``.
+
+        A rejection takes the issue off the worker (``assigned_worker_id`` is cleared),
+        so it is found through ``rejected_by_ids``, the JSON list of refusers' ids. The
+        issue's ``updated_at`` dates it: a rejection changes the issue, and an issue
+        created in the period was also changed in it.
+        """
+        refused = cast(Issue.rejected_by_ids, JSONB).contains([str(worker_id)])
+        count = await self.session.scalar(
+            select(func.count()).where(refused, Issue.updated_at >= since, *_live())
+        )
+        return int(count or 0)
 
     async def count_finished_by(
         self, worker_id: uuid.UUID, since: datetime, column: Any, *, by_resolution: bool

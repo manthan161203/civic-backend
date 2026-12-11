@@ -213,3 +213,31 @@ async def test_otp_delivery_email_password_reset_without_an_email_answers_the_sa
     assert await _codes_stored_for(async_session, user.phone) == 0
     channels["email"].assert_not_awaited()
     channels["sms"].assert_not_awaited()
+
+
+async def test_phone_change_returns_phone_change_unavailable_code_when_codes_go_by_email(
+    async_client, async_session, channels, monkeypatch
+):
+    monkeypatch.setattr(settings, "OTP_DELIVERY", "email")
+    user = await make_async_user(async_session, email=EMAIL)
+
+    response = await async_client.post(
+        "/api/v1/me/phone/send-otp", headers=auth_header(user), json={"new_phone": "+919800077788"}
+    )
+
+    assert response.status_code == 503
+    assert response.json()["errors"][0]["code"] == "phone_change_unavailable"
+
+
+@pytest.mark.parametrize(
+    ("channel", "is_enabled"), [("email", False), ("sms", True), ("both", True)]
+)
+async def test_meta_phone_change_enabled_follows_otp_delivery_when_read(
+    async_client, monkeypatch, channel, is_enabled
+):
+    monkeypatch.setattr(settings, "OTP_DELIVERY", channel)
+
+    response = await async_client.get("/api/v1/meta")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["phone_change_enabled"] is is_enabled

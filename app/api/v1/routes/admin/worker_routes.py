@@ -45,13 +45,19 @@ ONE_WORKER: dict[int | str, dict[str, Any]] = {
 @router.get(
     "",
     response_model=ApiResponse[PageResponse[UserResponse]],
-    summary="Workers in your area; active ones unless is_active says otherwise",
+    summary="Workers in your area: active ones by default, or the invited ones with pending_invite",
     responses=ADMIN_ONLY,
 )
 async def list_workers(
     is_online: Optional[bool] = Query(None),
-    is_active: Optional[bool] = Query(True, description="Omit for active workers only"),
-    pending_invite: Optional[bool] = Query(None, description="Invited, never signed in"),
+    is_active: Optional[bool] = Query(
+        True,
+        description="Omit for active workers only; false for deactivated ones. "
+        "Ignored with pending_invite=true",
+    ),
+    pending_invite: Optional[bool] = Query(
+        None, description="true: invited and never signed in (these are inactive until then)"
+    ),
     ward: Optional[str] = Query(None),
     department: Optional[str] = Query(None),
     search: Optional[str] = Query(None, max_length=100, description="Name or phone"),

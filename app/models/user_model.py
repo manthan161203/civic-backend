@@ -169,3 +169,9 @@ class User(Base):
     messages_received: Mapped[list["AdminMessage"]] = relationship(
         "AdminMessage", foreign_keys="AdminMessage.receiver_id", back_populates="receiver"
     )
+
+    @property
+    def has_password(self) -> bool:
+        """Whether the account has a password; the apps offer "set a password" when it has none.
+        Read by ``UserResponse``, so the hash itself never leaves the server."""
+        return bool(self.password_hash)

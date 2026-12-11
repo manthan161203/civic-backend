@@ -18,6 +18,9 @@ DEFAULT_SLA_HOURS = 72
 # An open issue this close to its deadline shows as at risk on the SLA dashboard.
 AT_RISK_HOURS = 2
 
+# SLA compliance on the dashboard is measured over issues resolved in this many days.
+SLA_COMPLIANCE_WINDOW_DAYS = 30
+
 
 def sla_hours_for(priority: str | None) -> int:
     """The SLA for a priority, or the default for a missing or unknown one."""

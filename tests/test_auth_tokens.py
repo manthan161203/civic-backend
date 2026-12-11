@@ -24,6 +24,7 @@ pytest_plugins = ["tests.support.async_db"]
 OLD_PASSWORD = "OldPassw0rd!"  # pragma: allowlist secret
 NEW_PASSWORD = "NewPassw0rd!"  # pragma: allowlist secret
 TEMP_PASSWORD = "TempPassw0rd!"  # pragma: allowlist secret
+WRONG_PASSWORD = "Wrong-1234"  # pragma: allowlist secret
 
 
 async def count_live_refresh_tokens(async_session, user_id) -> int:
@@ -91,7 +92,7 @@ async def test_tokens_valid_from_retires_existing_access_tokens(async_client, as
 async def test_password_change_revokes_all_sessions(async_client, async_session):
     """An attacker's stolen refresh token must stop working when the victim changes password."""
     user = await make_async_user(async_session, password_hash=hash_password(OLD_PASSWORD))
-    issue_token_pair(async_session, user.id)
+    stolen = issue_token_pair(async_session, user.id)
     await async_session.flush()
     assert await count_live_refresh_tokens(async_session, user.id) == 1
 
@@ -104,10 +105,106 @@ async def test_password_change_revokes_all_sessions(async_client, async_session)
             "confirm_password": NEW_PASSWORD,
         },
     )
+    refreshed = await async_client.post(
+        "/api/v1/auth/refresh", json={"refresh_token": stolen.refresh_token}
+    )
 
     assert response.status_code == 200, response.text
     assert user.tokens_valid_from is not None
-    assert await count_live_refresh_tokens(async_session, user.id) == 0
+    assert refreshed.status_code == 401
+    # Only the pair just issued to the caller is left.
+    assert await count_live_refresh_tokens(async_session, user.id) == 1
+
+
+async def _change_password(async_client, headers: dict, **fields):
+    return await async_client.post(
+        "/api/v1/auth/change-password",
+        headers=headers,
+        json={"new_password": NEW_PASSWORD, "confirm_password": NEW_PASSWORD, **fields},
+    )
+
+
+@pytest.mark.asyncio
+async def test_change_password_returns_working_tokens_and_ends_old_access_tokens_on_first_sign_in(
+    async_client, async_session
+):
+    """B39: a worker who set their password was signed out with no message."""
+    worker = await make_async_user(
+        async_session,
+        UserRole.WORKER,
+        password_hash=hash_password(TEMP_PASSWORD),
+        must_change_password=True,
+        invitation_sent_at=now_utc(),
+    )
+    old_header = auth_header(worker)
+
+    response = await _change_password(async_client, old_header)
+
+    assert response.status_code == 200, response.text
+    tokens = response.json()["data"]
+    assert tokens["must_change_password"] is False
+    me = await async_client.get(
+        "/api/v1/me", headers={"Authorization": f"Bearer {tokens['access_token']}"}
+    )
+    assert me.status_code == 200, me.text
+    assert me.json()["data"]["must_change_password"] is False
+    assert (await async_client.get("/api/v1/me", headers=old_header)).status_code == 401
+    login = await async_client.post(
+        "/api/v1/auth/login", json={"identifier": worker.phone, "password": NEW_PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+
+
+@pytest.mark.asyncio
+async def test_change_password_sets_cookies_and_blanks_tokens_in_cookie_mode(
+    async_client, async_session
+):
+    user = await make_async_user(async_session, password_hash=hash_password(OLD_PASSWORD))
+
+    response = await _change_password(
+        async_client,
+        {**auth_header(user), "X-Auth-Mode": "cookie"},
+        current_password=OLD_PASSWORD,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["access_token"] == ""
+    cookie_names = {header.split("=", 1)[0] for header in response.headers.get_list("set-cookie")}
+    assert {"civic_access", "civic_refresh", "civic_csrf"} <= cookie_names
+
+
+@pytest.mark.asyncio
+async def test_change_password_sets_a_first_password_without_current_for_a_code_only_account(
+    async_client, async_session
+):
+    """C8 / B72: an account that signs in by code or Google had no way to get a password."""
+    admin = await make_async_user(async_session, UserRole.WARD_ADMIN, password_hash=None)
+    before = await async_client.get("/api/v1/me", headers=auth_header(admin))
+
+    response = await _change_password(async_client, auth_header(admin))
+
+    assert before.json()["data"]["has_password"] is False
+    assert "password_hash" not in before.json()["data"]
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["user"]["has_password"] is True
+    login = await async_client.post(
+        "/api/v1/auth/login", json={"identifier": admin.phone, "password": NEW_PASSWORD}
+    )
+    assert login.status_code == 200, login.text
+
+
+@pytest.mark.asyncio
+async def test_change_password_returns_400_without_current_password_when_one_is_set(
+    async_client, async_session
+):
+    user = await make_async_user(async_session, password_hash=hash_password(OLD_PASSWORD))
+
+    missing = await _change_password(async_client, auth_header(user))
+    wrong = await _change_password(async_client, auth_header(user), current_password=WRONG_PASSWORD)
+
+    assert missing.status_code == 400
+    assert wrong.status_code == 400
+    assert missing.json()["message"] == "Current password is incorrect"
 
 
 @pytest.mark.asyncio

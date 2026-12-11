@@ -16,6 +16,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.constants.auth import NO_EMAIL_FOR_CODE_CODE, PHONE_CHANGE_UNAVAILABLE_CODE
 from app.core.config import settings
 from app.core.exceptions import InvalidRequestError, ServiceUnavailableError
 from app.core.logger import get_logger
@@ -59,7 +60,19 @@ class NoEmailForCodeError(InvalidRequestError):
     """Codes go by email only, and the phone number's account has no email address."""
 
     def __init__(self) -> None:
-        super().__init__(NO_EMAIL_FOR_CODE_MESSAGE)
+        super().__init__(NO_EMAIL_FOR_CODE_MESSAGE, code=NO_EMAIL_FOR_CODE_CODE)
+
+
+def are_codes_email_only() -> bool:
+    """Whether sign-in and reset codes go only to the account's email, so an account needs an
+    email address to sign in with a code."""
+    return settings.OTP_DELIVERY == "email"
+
+
+def is_phone_change_available() -> bool:
+    """Whether a phone-number change can send its code: only by SMS, so not while codes go
+    by email only. ``GET /api/v1/meta`` tells the apps, so they can hide the option."""
+    return not are_codes_email_only()
 
 
 async def plan_code_delivery(
@@ -74,8 +87,10 @@ async def plan_code_delivery(
     """
     channel = settings.OTP_DELIVERY
     if purpose == OtpPurpose.PHONE_CHANGE:
-        if channel == "email":
-            raise ServiceUnavailableError(PHONE_CHANGE_NEEDS_SMS_MESSAGE)
+        if not is_phone_change_available():
+            raise ServiceUnavailableError(
+                PHONE_CHANGE_NEEDS_SMS_MESSAGE, code=PHONE_CHANGE_UNAVAILABLE_CODE
+            )
         return CodeDelivery(phone=phone, email=None)
 
     email: Optional[str] = None

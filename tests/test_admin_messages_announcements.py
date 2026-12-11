@@ -323,3 +323,122 @@ async def test_a_message_must_use_listed_values_and_another_admin(async_client, 
     )
 
     assert response.status_code == 422
+
+
+@pytest_asyncio.fixture
+async def chain(async_session, async_hierarchy):
+    """Admins of the first ward's chain, the same roles in the other district, and two super
+    admins. The ward admin has only their ward recorded, as many do."""
+    place = async_hierarchy
+
+    async def admin(role, name, **fields):
+        return await make_async_user(async_session, role, name=name, **fields)
+
+    return dict(
+        ward=await admin(UserRole.WARD_ADMIN, "Ward A", ward_id=place["ward"].id),
+        taluka=await admin(
+            UserRole.TALUKA_ADMIN,
+            "Taluka A",
+            taluka_id=place["taluka"].id,
+            district_id=place["district"].id,
+        ),
+        district=await admin(
+            UserRole.DISTRICT_ADMIN, "District A", district_id=place["district"].id
+        ),
+        other_ward=await admin(UserRole.WARD_ADMIN, "Ward B", ward_id=place["other_ward"].id),
+        other_taluka=await admin(
+            UserRole.TALUKA_ADMIN,
+            "Taluka B",
+            taluka_id=place["other_taluka"].id,
+            district_id=place["other_district"].id,
+        ),
+        other_district=await admin(
+            UserRole.DISTRICT_ADMIN, "District B", district_id=place["other_district"].id
+        ),
+        super_admin=await admin(UserRole.ADMIN, "State A"),
+        other_super_admin=await admin(UserRole.ADMIN, "State B"),
+        removed_super_admin=await admin(UserRole.ADMIN, "State Gone", is_active=False),
+    )
+
+
+async def _recipient_names(async_client, admin) -> list[str]:
+    response = await async_client.get(
+        "/api/v1/admin/messages/recipients", headers=auth_header(admin)
+    )
+    assert response.status_code == 200, response.text
+    return [recipient["name"] for recipient in response.json()["data"]]
+
+
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        ("ward", ["State A", "State B", "District A", "Taluka A"]),
+        ("taluka", ["State A", "State B", "District A", "Ward A"]),
+        ("district", ["State A", "State B", "Taluka A", "Ward A"]),
+        (
+            "super_admin",
+            ["State B", "District A", "District B", "Taluka A", "Taluka B", "Ward A", "Ward B"],
+        ),
+    ],
+)
+async def test_message_recipients_list_the_chain_up_and_the_area_below_for_each_role(
+    async_client, chain, caller, expected
+):
+    """B77, B80: ward admins had no recipients, and nobody could write upward."""
+    assert await _recipient_names(async_client, chain[caller]) == expected
+
+
+async def test_message_recipients_show_role_and_place_but_no_contact_details(async_client, chain):
+    response = await async_client.get(
+        "/api/v1/admin/messages/recipients", headers=auth_header(chain["ward"])
+    )
+
+    by_name = {recipient["name"]: recipient for recipient in response.json()["data"]}
+    assert set(by_name["Taluka A"]) == {"id", "name", "role", "place_name"}
+    assert (by_name["Taluka A"]["role"], by_name["Taluka A"]["place_name"]) == (
+        "taluka_admin",
+        "Test Taluka",
+    )
+    assert by_name["State A"]["place_name"] is None
+
+
+async def test_send_message_returns_403_for_an_admin_outside_the_chain_and_area(
+    async_client, chain
+):
+    upward = await async_client.post(
+        "/api/v1/admin/messages",
+        headers=auth_header(chain["ward"]),
+        json={"receiver_id": str(chain["district"].id), "subject": "Help", "body": "Flooding"},
+    )
+    elsewhere = await async_client.post(
+        "/api/v1/admin/messages",
+        headers=auth_header(chain["ward"]),
+        json={"receiver_id": str(chain["other_district"].id), "subject": "s", "body": "b"},
+    )
+
+    assert upward.status_code == 201, upward.text
+    assert elsewhere.status_code == 403
+
+
+async def test_send_message_allows_a_reply_to_an_admin_who_wrote_from_outside_the_chain(
+    async_client, async_session, chain
+):
+    from app.models.admin_message_model import AdminMessage
+
+    async_session.add(
+        AdminMessage(
+            sender_id=chain["other_district"].id,
+            receiver_id=chain["ward"].id,
+            subject="Heads up",
+            body="Flood water is heading your way",
+        )
+    )
+    await async_session.flush()
+
+    reply = await async_client.post(
+        "/api/v1/admin/messages",
+        headers=auth_header(chain["ward"]),
+        json={"receiver_id": str(chain["other_district"].id), "subject": "Re", "body": "Thanks"},
+    )
+
+    assert reply.status_code == 201, reply.text

@@ -47,5 +47,16 @@ class AdminMessageResponse(BaseModel):
     related_resource: Optional[RelatedResource] = None
 
 
+class MessageRecipientResponse(BaseModel):
+    """An admin the caller may write to. No phone number or email: a name, a role and a place."""
+
+    id: uuid.UUID
+    name: Optional[str] = None
+    role: str
+    place_name: Optional[str] = Field(
+        None, description="The ward, taluka or district they run; null for a super admin"
+    )
+
+
 class UnreadCountResponse(BaseModel):
     unread_count: int

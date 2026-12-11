@@ -109,26 +109,20 @@ class AdminIssueRepository(BaseRepository[Issue]):
         return int(count or 0)
 
     def select_for_export(
-        self,
-        admin: User,
-        *,
-        since: datetime,
-        status: Optional[str],
-        issue_type: Optional[str],
-        ward: Optional[str],
+        self, admin: User, filters: AdminIssueFilters, *, since: datetime
     ) -> Select[Any]:
-        """Live issues in the admin's area reported since ``since``, newest first."""
+        """Live issues in the admin's area reported since ``since``, newest first, with the
+        issue list's filters: the export took only status, type and ward, so it held issues
+        the filtered list did not show."""
         statement = restrict_to_listable_issues(select(Issue), admin).where(
             Issue.created_at >= since
         )
-        for column, value in (
-            (Issue.status, status),
-            (Issue.issue_type, issue_type),
-            (Issue.ward, ward),
-        ):
-            if value is not None:
-                statement = statement.where(column == value)
-        return statement.order_by(Issue.created_at.desc(), Issue.id.desc())
+        return _apply_filters(statement, filters).order_by(Issue.created_at.desc(), Issue.id.desc())
+
+    async def find_in_scope(self, admin: User, issue_id: uuid.UUID) -> Optional[Issue]:
+        """One live issue inside the admin's area, with its people; None when outside it."""
+        statement = restrict_to_listable_issues(select_issues_with_people(), admin)
+        return await self.session.scalar(statement.where(Issue.id == issue_id))
 
     async def count_active_tasks(self, worker_id: uuid.UUID) -> int:
         count = await self.session.scalar(
