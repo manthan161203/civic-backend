@@ -139,6 +139,37 @@ async def test_granting_and_revoking_through_the_api_is_audited(
     assert events == {"override_revoke", "override_grant"}
 
 
+async def test_override_grant_list_and_audit_log_show_names_not_only_ids(async_client, setting):
+    """B57: the console showed "ward 8bfcf7e8" and admin "571489e8"."""
+    headers = auth_header(setting["super_admin"])
+    granted = await async_client.post(
+        "/api/v1/admin/overrides",
+        headers=headers,
+        json={
+            "target_admin_id": str(setting["ward_admin"].id),
+            "scope_level": "ward",
+            "target_scope_id": str(setting["hierarchy"]["other_ward"].id),
+            "reason": "Flood response",
+        },
+    )
+
+    live = await async_client.get("/api/v1/admin/overrides", headers=headers)
+    log = await async_client.get("/api/v1/admin/overrides/audit-log", headers=headers)
+
+    assert granted.status_code == 201, granted.text
+    assert granted.json()["data"]["target_scope_name"] == "Other Ward"
+    [grant] = live.json()["data"]["items"]
+    assert (grant["admin_name"], grant["target_scope_name"]) == (
+        setting["ward_admin"].name,
+        "Other Ward",
+    )
+    [entry] = log.json()["data"]["items"]
+    assert (entry["admin_name"], entry["target_scope_name"]) == (
+        setting["ward_admin"].name,
+        "Other Ward",
+    )
+
+
 @pytest.mark.parametrize(
     ("change", "status"),
     [
