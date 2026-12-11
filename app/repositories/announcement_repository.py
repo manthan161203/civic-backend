@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from sqlalchemy import Select, and_, func, or_, select
 
-from app.constants.enums import UserRole
+from app.constants.enums import AnnouncementScope, UserRole
 from app.core.deps import apply_admin_scope
 from app.models.announcement_model import Announcement
 from app.models.user_model import User
@@ -27,14 +27,35 @@ class AnnouncementRepository(BaseRepository[Announcement]):
         district_ids: Collection[uuid.UUID],
     ) -> AnySelect:
         """Unexpired announcements for the whole state or for any of the places, newest first,
-        each with its ward's name."""
-        audiences = [Announcement.scope == "state"]
+        each with its ward's name.
+
+        Each place matches only an announcement of its own scope. A ward announcement also
+        carries its taluka and district, so matching any id showed it to the whole district,
+        and a taluka one to the whole district too (B84). The hourly push
+        (``announcement_push_job``) picks its recipients by scope the same way.
+        """
+        audiences = [Announcement.scope == AnnouncementScope.STATE]
         if ward_ids:
-            audiences.append(Announcement.ward_id.in_(ward_ids))
+            audiences.append(
+                and_(
+                    Announcement.scope == AnnouncementScope.WARD,
+                    Announcement.ward_id.in_(ward_ids),
+                )
+            )
         if taluka_ids:
-            audiences.append(Announcement.taluka_id.in_(taluka_ids))
+            audiences.append(
+                and_(
+                    Announcement.scope == AnnouncementScope.TALUKA,
+                    Announcement.taluka_id.in_(taluka_ids),
+                )
+            )
         if district_ids:
-            audiences.append(Announcement.district_id.in_(district_ids))
+            audiences.append(
+                and_(
+                    Announcement.scope == AnnouncementScope.DISTRICT,
+                    Announcement.district_id.in_(district_ids),
+                )
+            )
         return (
             select(Announcement, Ward.name)
             .outerjoin(Ward, Ward.id == Announcement.ward_id)

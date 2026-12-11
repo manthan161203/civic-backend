@@ -99,6 +99,15 @@ class LocationLevel(StrEnum):
     WARD = "ward"
 
 
+class AnnouncementScope(StrEnum):
+    """Postgres ``announcement_scope``: who an announcement is for."""
+
+    WARD = "ward"
+    TALUKA = "taluka"
+    DISTRICT = "district"
+    STATE = "state"
+
+
 class ComplaintReason(StrEnum):
     """Postgres ``complaint_reason``: why a citizen complains about a worker."""
 
