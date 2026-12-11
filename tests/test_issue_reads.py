@@ -327,23 +327,77 @@ async def test_sla_dashboard_counts_only_the_admins_ward(
 ):
     """The dashboard counted every open issue in the state for any admin."""
     overdue = now_utc() - timedelta(hours=200)
-    await make_async_issue(
-        async_session, people["citizen"], ward_id=async_hierarchy["ward"].id, created_at=overdue
-    )
-    await make_async_issue(
-        async_session,
-        people["citizen"],
-        ward_id=async_hierarchy["other_ward"].id,
-        created_at=overdue,
-    )
+    for ward in (async_hierarchy["ward"], async_hierarchy["other_ward"]):
+        await make_async_issue(
+            async_session, people["citizen"], ward_id=ward.id, created_at=overdue
+        )
+        await make_async_issue(
+            async_session,
+            people["citizen"],
+            ward_id=ward.id,
+            created_at=overdue,
+            status="resolved",
+            resolved_at=now_utc() - timedelta(hours=1),
+        )
 
     response = await async_client.get(
         "/api/v1/issues/sla/dashboard", headers=auth_header(people["ward_admin"])
     )
 
-    compliance = response.json()["data"]["compliance_by_priority"]
-    assert compliance["medium"]["total"] == 1
-    assert compliance["medium"]["violated"] == 1
+    data = response.json()["data"]
+    assert data["compliance_by_priority"]["medium"]["total"] == 1
+    assert data["compliance_by_priority"]["medium"]["violated"] == 1
+    assert data["open_overdue"] == 1
+
+
+async def test_sla_dashboard_excludes_open_issue_from_compliance_when_nothing_resolved(
+    async_client, async_session, people
+):
+    """One fresh open issue showed as "Medium 100% · 1/1" resolved within SLA."""
+    await make_async_issue(async_session, people["citizen"], priority="medium")
+
+    response = await async_client.get(
+        "/api/v1/issues/sla/dashboard", headers=auth_header(people["super_admin"])
+    )
+
+    data = response.json()["data"]
+    assert response.status_code == 200, response.text
+    assert data["compliance_by_priority"] == {}
+    assert (data["open_on_track"], data["open_overdue"]) == (1, 0)
+
+
+async def test_sla_dashboard_measures_compliance_from_resolutions_when_resolved_on_time_or_late(
+    async_client, async_session, people
+):
+    now = now_utc()
+    # Urgent SLA is 24 hours: one fixed in 10 hours, one in 30 hours.
+    for hours_taken in (10, 30):
+        created_at = now - timedelta(hours=40)
+        await make_async_issue(
+            async_session,
+            people["citizen"],
+            priority="urgent",
+            created_at=created_at,
+            status="resolved",
+            resolved_at=created_at + timedelta(hours=hours_taken),
+        )
+    # Resolved before the window: not counted.
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        priority="urgent",
+        created_at=now - timedelta(days=60),
+        status="resolved",
+        resolved_at=now - timedelta(days=59),
+    )
+
+    response = await async_client.get(
+        "/api/v1/issues/sla/dashboard", headers=auth_header(people["super_admin"])
+    )
+
+    urgent = response.json()["data"]["compliance_by_priority"]["urgent"]
+    assert (urgent["total"], urgent["compliant"], urgent["violated"]) == (2, 1, 1)
+    assert urgent["compliance_rate"] == 50.0
 
 
 async def test_issue_sla_returns_404_for_out_of_scope_admin(

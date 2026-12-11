@@ -22,7 +22,7 @@ from app.constants.issues import (
     NEARBY_MAX_RESULTS,
     SLA_DASHBOARD_MAX_LISTED,
 )
-from app.constants.sla import AT_RISK_HOURS, sla_hours_for
+from app.constants.sla import AT_RISK_HOURS, SLA_COMPLIANCE_WINDOW_DAYS, sla_hours_for
 from app.core.exceptions import ResourceNotFoundError
 from app.core.pagination import PageParams, build_page
 from app.core.time import now_utc
@@ -299,33 +299,46 @@ def summarize_sla(issue: Issue, now: datetime) -> SlaIssueSummary:
 
 
 async def get_sla_dashboard(session: AsyncSession, admin: User) -> SlaDashboardResponse:
-    """Escalated and at-risk open issues, and SLA compliance by priority, in the admin's scope."""
+    """Escalated and at-risk open issues, and SLA compliance by priority, in the admin's scope.
+
+    Compliance is "resolved within SLA": issues resolved in the last
+    ``SLA_COMPLIANCE_WINDOW_DAYS`` days, on time or late. An open issue has not been
+    resolved at all, so it is never counted as compliant; open issues are reported apart,
+    as on track or overdue.
+    """
     now = now_utc()
-    open_issues = await IssueRepository(session).list_open_listable(admin)
+    repository = IssueRepository(session)
+    open_issues = await repository.list_open_listable(admin)
     summaries = [summarize_sla(issue, now) for issue in open_issues]
     escalated = sorted((s for s in summaries if s.is_escalated), key=lambda s: s.created_at)
     at_risk = sorted(
         (s for s in summaries if not s.is_escalated and s.hours_remaining < AT_RISK_HOURS),
         key=lambda s: s.hours_remaining,
     )
+    resolved_by_priority = await repository.count_resolved_by_priority(
+        admin, now - timedelta(days=SLA_COMPLIANCE_WINDOW_DAYS)
+    )
     compliance: dict[str, SlaCompliance] = {}
     for priority in IssuePriority:
-        in_priority = [s for s in summaries if s.priority == priority]
-        if not in_priority:
+        resolved, on_time = resolved_by_priority.get(priority.value, (0, 0))
+        if not resolved:
             continue
-        compliant = sum(1 for s in in_priority if s.hours_remaining >= 0)
         compliance[priority.value] = SlaCompliance(
-            total=len(in_priority),
-            compliant=compliant,
-            violated=len(in_priority) - compliant,
-            compliance_rate=round(compliant / len(in_priority) * 100, 1),
+            total=resolved,
+            compliant=on_time,
+            violated=resolved - on_time,
+            compliance_rate=round(on_time / resolved * 100, 1),
         )
+    open_overdue = sum(1 for s in summaries if s.hours_remaining < 0)
     return SlaDashboardResponse(
         escalated_count=len(escalated),
         escalated_issues=escalated[:SLA_DASHBOARD_MAX_LISTED],
         at_risk_count=len(at_risk),
         at_risk_issues=at_risk[:SLA_DASHBOARD_MAX_LISTED],
         compliance_by_priority=compliance,
+        compliance_period_days=SLA_COMPLIANCE_WINDOW_DAYS,
+        open_on_track=len(summaries) - open_overdue,
+        open_overdue=open_overdue,
         updated_at=now,
     )
 

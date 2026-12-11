@@ -11,11 +11,12 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import ScalarResult, Select, func, or_, select
+from sqlalchemy import ScalarResult, Select, case, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.constants.issues import OPEN_ISSUE_STATUSES
 from app.constants.enums import IssueStatus
+from app.constants.sla import DEFAULT_SLA_HOURS, SLA_HOURS_BY_PRIORITY
 from app.models.issue_model import Issue
 from app.models.issue_comment_model import IssueComment
 from app.models.issue_vote_model import IssueVote
@@ -211,6 +212,31 @@ class IssueRepository(BaseRepository[Issue]):
             select(Issue).where(Issue.status.in_(OPEN_ISSUE_STATUSES)), user
         )
         return (await self.session.scalars(statement)).all()
+
+    async def count_resolved_by_priority(
+        self, user: User, since: datetime
+    ) -> dict[str, tuple[int, int]]:
+        """Issues ``user`` may list that were resolved since ``since``, per priority:
+        (resolved, resolved within their SLA). A resolution on time is one whose
+        ``resolved_at`` is no later than ``created_at`` plus the priority's SLA hours."""
+        sla_hours = case(
+            *(
+                (Issue.priority == priority, hours)
+                for priority, hours in SLA_HOURS_BY_PRIORITY.items()
+            ),
+            else_=DEFAULT_SLA_HOURS,
+        )
+        deadline = Issue.created_at + func.make_interval(0, 0, 0, 0, sla_hours)
+        statement = restrict_to_listable_issues(
+            select(
+                Issue.priority,
+                func.count(Issue.id),
+                func.count(Issue.id).filter(Issue.resolved_at <= deadline),
+            ).where(Issue.resolved_at.is_not(None), Issue.resolved_at >= since),
+            user,
+        ).group_by(Issue.priority)
+        rows = await self.session.execute(statement)
+        return {priority: (resolved, on_time) for priority, resolved, on_time in rows.all()}
 
     async def count_comments(
         self, issue_ids: Iterable[uuid.UUID], *, include_internal: bool
