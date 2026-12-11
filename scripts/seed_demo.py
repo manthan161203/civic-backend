@@ -20,8 +20,9 @@ here hangs off it. Run that first if the tree is empty.
 
 ── Safety ───────────────────────────────────────────────────────────────────
 
-This deletes rows. It refuses to run against a database whose URL does not look
-like a local one unless `--force` is passed, on the same principle as the guard
+This deletes rows. It refuses to run unless `ENVIRONMENT` is `development` and
+the database URL looks local, unless `--force` is passed (production's database
+host is also called `db`, so the host alone proves nothing), on the same principle as the guard
 in `tests/conftest.py`: a seeder pointed at production is not a recoverable
 mistake.
 
@@ -363,6 +364,30 @@ SURVEY_FEEDBACK = [
 ]
 
 
+# Database hosts that count as this machine's own. Production's host is also "db"
+# (docker-compose.yml), so the host alone never proves a database is safe to wipe;
+# ENVIRONMENT is checked first.
+_LOCAL_DATABASE_HOSTS = ("db", "localhost", "127.0.0.1", "testdb", "")
+
+
+def build_refusal_reason(environment: str, database_url: str, is_forced: bool) -> str | None:
+    """Return why the seeder must not run here, or None when it may.
+
+    The production server's database host is "db", the same name the dev compose
+    file uses, so a host check alone would let this script wipe production. The
+    deciding signal is ENVIRONMENT: anything other than "development" is refused
+    unless the operator passes --force on purpose.
+    """
+    if is_forced:
+        return None
+    if environment != "development":
+        return f"ENVIRONMENT is {environment!r}; this seeder only runs in development."
+    host = (make_url(database_url).host or "").lower()
+    if host not in _LOCAL_DATABASE_HOSTS:
+        return f"DATABASE_URL host is {host!r}, which does not look local."
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -371,11 +396,13 @@ def main() -> int:
     parser.add_argument("--force", action="store_true", help="Run against a non-local database.")
     args = parser.parse_args()
 
-    url = make_url(settings.DATABASE_URL)
-    host = (url.host or "").lower()
-    local = host in ("db", "localhost", "127.0.0.1", "testdb", "")
-    if not local and not args.force:
-        print(f"Refusing to run: DATABASE_URL host is {host!r}, which does not look local.")
+    refusal = build_refusal_reason(
+        environment=settings.ENVIRONMENT,
+        database_url=settings.DATABASE_URL,
+        is_forced=args.force,
+    )
+    if refusal:
+        print(f"Refusing to run: {refusal}")
         print("Pass --force if you are certain.")
         return 1
 

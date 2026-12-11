@@ -30,7 +30,12 @@ def run_escalation_pass(db, now=None) -> int:
     escalated_count = 0
 
     open_issues = (
-        db.query(Issue).filter(Issue.status.in_(["open", "assigned", "in_progress"])).all()
+        db.query(Issue)
+        .filter(
+            Issue.status.in_(["open", "assigned", "in_progress"]),
+            Issue.is_deleted.is_(False),
+        )
+        .all()
     )
     if not open_issues:
         return 0
