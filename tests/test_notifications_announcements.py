@@ -177,11 +177,16 @@ async def test_a_new_issue_pushes_to_the_wards_subscribers(
     )
 
     assert response.status_code == 201, response.text
-    tokens = [
-        message.payload.get("token")
+    pushes = {
+        message.payload.get("token"): message.payload
         for message in (await async_session.scalars(select(OutboxMessage))).all()
-    ]
-    assert "follower-device" in tokens
+    }
+    assert "follower-device" in pushes
+    # B42: a tapped push opened nothing, because it did not say which issue it was about.
+    assert pushes["follower-device"]["data"] == {
+        "issue_id": response.json()["data"]["id"],
+        "action_type": "open_issue",
+    }
 
 
 # ── Announcements ─────────────────────────────────────────────────────────────
