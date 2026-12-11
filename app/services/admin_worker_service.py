@@ -80,15 +80,21 @@ async def _get_worker(
 
 async def _place_for_ward(
     session: AsyncSession, admin: User, ward_id: uuid.UUID
-) -> tuple[uuid.UUID, uuid.UUID]:
-    """The ward's taluka and district; 404 for an unknown ward, 403 outside the admin's area."""
+) -> tuple[str, uuid.UUID, uuid.UUID]:
+    """The ward's name, taluka and district; 404 for an unknown ward, 403 outside the area.
+
+    The name is copied into the worker's ``ward`` text, so a worker placed by ward id
+    shows its ward instead of a blank.
+    """
     wards = WardRepository(session)
     place = await wards.find_place_ids(ward_id)
-    if place is None:
+    ward = await wards.find_by_id(ward_id)
+    if place is None or ward is None:
         raise ResourceNotFoundError("Ward", ward_id)
     if not await wards.is_in_admin_scope(ward_id, admin):
         raise AuthorizationError("place a worker in", "a ward outside your area")
-    return place
+    taluka_id, district_id = place
+    return ward.name, taluka_id, district_id
 
 
 # ── Reads ─────────────────────────────────────────────────────────────────────
@@ -227,10 +233,11 @@ async def create_worker(
     if await users.is_phone_taken(request.phone) or await users.is_email_taken(request.email):
         raise ConflictError(DUPLICATE_ACCOUNT_MESSAGE)
     ward_id = admin.ward_id if admin.role == UserRole.WARD_ADMIN else request.ward_id
+    ward_name = request.ward
     taluka_id: Optional[uuid.UUID]
     district_id: Optional[uuid.UUID]
     if ward_id is not None:
-        taluka_id, district_id = await _place_for_ward(session, admin, ward_id)
+        ward_name, taluka_id, district_id = await _place_for_ward(session, admin, ward_id)
     elif admin.role == UserRole.ADMIN:
         taluka_id, district_id = request.taluka_id, request.district_id
     else:
@@ -244,7 +251,7 @@ async def create_worker(
         # The inviting admin vouches for the address (the user's decision, 2026-12-07).
         email_verified_at=now_utc(),
         name=request.name,
-        ward=request.ward,
+        ward=ward_name,
         ward_id=ward_id,
         taluka_id=taluka_id,
         district_id=district_id,
@@ -301,7 +308,7 @@ async def update_worker(
     if request.department is not None:
         worker.department = request.department
     if request.ward_id is not None:
-        worker.taluka_id, worker.district_id = await _place_for_ward(
+        worker.ward, worker.taluka_id, worker.district_id = await _place_for_ward(
             session, admin, request.ward_id
         )
         worker.ward_id = request.ward_id
