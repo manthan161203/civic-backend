@@ -30,6 +30,11 @@ class CustomIssueTypeRepository(BaseRepository[CustomIssueType]):
             )
         )
 
+    async def find_by_slug(self, slug: str) -> Optional[CustomIssueType]:
+        return await self.session.scalar(
+            select(CustomIssueType).where(CustomIssueType.slug == slug)
+        )
+
     async def list_all(self, *, is_approved: Optional[bool] = None) -> Sequence[CustomIssueType]:
         """Most used first."""
         statement = select(CustomIssueType)

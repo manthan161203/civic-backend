@@ -15,7 +15,7 @@ from sqlalchemy import Select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.cache import WARD_HEALTH_CACHE_SECONDS
-from app.constants.enums import IssuePriority, IssueStatus
+from app.constants.enums import DECIDED_DISPUTE_STATUSES, IssuePriority, IssueStatus
 from app.constants.issues import (
     FINISHED_ISSUE_STATUSES,
     NEARBY_MAX_CANDIDATES,
@@ -29,9 +29,11 @@ from app.core.time import now_utc
 from app.models.issue_model import Issue
 from app.models.user_model import User
 from app.repositories.bookmark_repository import BookmarkRepository
+from app.repositories.dispute_repository import DisputeRepository
 from app.repositories.issue_repository import IssueRepository, matches_search_text
 from app.schemas.api_response_schemas import PageResponse
 from app.schemas.issue_schemas import (
+    IssueLatestDispute,
     IssueResponse,
     IssueSlaResponse,
     IssueTimelineEvent,
@@ -103,14 +105,45 @@ async def to_issue_responses(
     bookmarked_ids = await BookmarkRepository(repository.session).find_bookmarked_ids(
         user.id, issue_ids
     )
+    latest_disputes = await find_visible_latest_disputes(repository.session, issue_ids, user)
+    is_staff = can_read_internal_comments(user)
     responses = []
     for issue in issues:
         response = IssueResponse.model_validate(issue)
         response.comment_count = comment_counts.get(issue.id, 0)
         response.user_upvoted = issue.id in upvoted_ids
         response.user_bookmarked = issue.id in bookmarked_ids
+        response.latest_dispute = latest_disputes.get(issue.id)
+        if not is_staff:
+            # Staff only, like the internal comment the same note is kept in (B52).
+            response.admin_unblock_note = None
         responses.append(response)
     return responses
+
+
+async def find_visible_latest_disputes(
+    session: AsyncSession, issue_ids: Sequence[uuid.UUID], user: User
+) -> dict[uuid.UUID, IssueLatestDispute]:
+    """The newest dispute on each issue that ``user`` may see on the issue itself.
+
+    The citizen who filed it sees it, with the admin's note (B67: the note reached nobody);
+    staff who may read the issue see it too. Other citizens, who may open any issue, do not.
+    """
+    disputes = await DisputeRepository(session).find_latest_for_issues(issue_ids)
+    is_staff = can_read_internal_comments(user)
+    return {
+        issue_id: IssueLatestDispute(
+            id=dispute.id,
+            status=dispute.status,
+            admin_notes=dispute.admin_notes,
+            created_at=dispute.created_at,
+            reviewed_at=(
+                dispute.updated_at if dispute.status in DECIDED_DISPUTE_STATUSES else None
+            ),
+        )
+        for issue_id, dispute in disputes.items()
+        if is_staff or dispute.citizen_id == user.id
+    }
 
 
 # ── Lists ─────────────────────────────────────────────────────────────────────

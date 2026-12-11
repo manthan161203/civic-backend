@@ -177,11 +177,16 @@ async def test_a_new_issue_pushes_to_the_wards_subscribers(
     )
 
     assert response.status_code == 201, response.text
-    tokens = [
-        message.payload.get("token")
+    pushes = {
+        message.payload.get("token"): message.payload
         for message in (await async_session.scalars(select(OutboxMessage))).all()
-    ]
-    assert "follower-device" in tokens
+    }
+    assert "follower-device" in pushes
+    # B42: a tapped push opened nothing, because it did not say which issue it was about.
+    assert pushes["follower-device"]["data"] == {
+        "issue_id": response.json()["data"]["id"],
+        "action_type": "open_issue",
+    }
 
 
 # ── Announcements ─────────────────────────────────────────────────────────────
@@ -222,6 +227,42 @@ async def test_a_citizen_sees_their_own_places_and_followed_wards_by_default(
         item for item in current.json()["data"]["items"] if item["title"] == "home ward"
     )
     assert home_item["ward_name"] == "Test Ward"
+
+
+async def test_announcement_reaches_only_its_own_scope_when_it_carries_its_parent_places(
+    async_client, async_session, async_hierarchy
+):
+    """B84: a ward announcement carries its taluka and district, and the reader filter matched
+    those ids whatever the scope, so the whole district saw it; a taluka one leaked the same."""
+    taluka, district = async_hierarchy["taluka"], async_hierarchy["district"]
+    ward_one = async_hierarchy["ward"]
+    ward_two = await _ward(async_session, taluka, 2)
+    other_taluka_in_district = async_hierarchy["other_taluka"]
+    other_taluka_in_district.district_id = district.id
+    ward_three = await _ward(async_session, other_taluka_in_district, 3)
+    author = await make_async_user(async_session, UserRole.ADMIN)
+    places = {"ward_id": ward_one.id, "taluka_id": taluka.id, "district_id": district.id}
+    for title, scope, place in (
+        ("ward one only", "ward", places),
+        ("taluka only", "taluka", {"taluka_id": taluka.id, "district_id": district.id}),
+        ("district", "district", {"district_id": district.id}),
+    ):
+        async_session.add(
+            Announcement(title=title, body="b", scope=scope, author_id=author.id, **place)
+        )
+    await async_session.flush()
+
+    async def titles_for(ward):
+        citizen = await make_async_user(
+            async_session, ward_id=ward.id, taluka_id=ward.taluka_id, district_id=district.id
+        )
+        response = await async_client.get("/api/v1/announcements", headers=auth_header(citizen))
+        assert response.status_code == 200, response.text
+        return {item["title"] for item in response.json()["data"]["items"]}
+
+    assert await titles_for(ward_one) == {"ward one only", "taluka only", "district"}
+    assert await titles_for(ward_two) == {"taluka only", "district"}
+    assert await titles_for(ward_three) == {"district"}
 
 
 async def test_a_citizen_naming_a_taluka_or_an_unfollowed_ward_gets_403(

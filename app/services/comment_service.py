@@ -6,6 +6,7 @@
 - Internal notes are for staff (``can_read_internal_comments``); a citizen's comment is
   always public. Citizens see workers' public comments, which they are notified about.
 - A comment is deleted by its author, or by an admin who may open the issue.
+- Services add staff notes of their own (``add_staff_note``): always internal.
 """
 
 import uuid
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.enums import ADMIN_ROLES, UserRole
 from app.core.exceptions import AuthorizationError, ResourceNotFoundError, ValidationError
+from app.core.sanitize import sanitize_comment
 from app.models.issue_comment_model import IssueComment
 from app.models.user_model import User
 from app.repositories.comment_repository import CommentRepository
@@ -146,6 +148,24 @@ async def add_comment(
             notification_type="status_update",
         )
     return response
+
+
+def add_staff_note(
+    session: AsyncSession, issue_id: uuid.UUID, author_id: uuid.UUID, body: str
+) -> None:
+    """Stage an internal note on the issue in the caller's transaction; the caller commits.
+
+    For what workers and admins say to each other about a task (a reply to a block, a
+    rejection reason). These went into ``resolution_notes``, which every citizen reads (B52).
+    """
+    session.add(
+        IssueComment(
+            issue_id=issue_id,
+            author_id=author_id,
+            body=sanitize_comment(body.strip()) or "",
+            is_internal=True,
+        )
+    )
 
 
 async def delete_comment(

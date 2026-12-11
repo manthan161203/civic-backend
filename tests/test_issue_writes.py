@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 
 from app.constants.enums import UserRole
 from app.core.time import now_utc
+from app.models.issue_model import Issue
 from app.models.reward_model import RewardTransaction
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
@@ -30,7 +31,7 @@ NEW_ISSUE = {
 
 
 @pytest_asyncio.fixture
-async def people(async_session, async_hierarchy):
+async def people(async_session, async_hierarchy, covered_ward):
     return {
         "citizen": await make_async_user(async_session),
         "worker": await make_async_user(async_session, UserRole.WORKER),
@@ -71,7 +72,7 @@ async def test_report_sos_is_urgent_and_escalated(async_client, people):
     response = await async_client.post(
         "/api/v1/issues",
         headers=auth_header(people["citizen"]),
-        json={**NEW_ISSUE, "latitude": 21.5, "is_sos": True},
+        json={**NEW_ISSUE, "latitude": 23.05, "is_sos": True},
     )
 
     created = response.json()["data"]
@@ -411,9 +412,16 @@ async def test_report_without_a_ward_is_filed_in_the_ward_nearest_its_pin(
     assert (issue["ward_id"], issue["ward"]) == (str(near_pin.id), near_pin.name)
 
 
-async def test_report_far_from_every_ward_never_takes_the_reporters_home_ward(
-    async_client, async_session, async_hierarchy
+@pytest.mark.parametrize(
+    ("latitude", "longitude"),
+    [(22.5589, 72.9115), (39.24, -123.15)],
+    ids=["60 km from the nearest ward", "California"],
+)
+async def test_report_returns_422_and_files_nothing_when_no_ward_is_near_the_pin(
+    async_client, async_session, async_hierarchy, latitude, longitude
 ):
+    """B4: such a report was filed with no ward, outside every admin's area, on the public map;
+    the reporter's home ward was never a fallback, and is not one now."""
     home = async_hierarchy["ward"]
     home.centroid_lat, home.centroid_lon = 23.02, 72.57
     await async_session.flush()
@@ -422,12 +430,18 @@ async def test_report_far_from_every_ward_never_takes_the_reporters_home_ward(
     response = await async_client.post(
         "/api/v1/issues",
         headers=auth_header(citizen),
-        json={**NEW_ISSUE, "latitude": 22.5589, "longitude": 72.9115},
+        json={**NEW_ISSUE, "latitude": latitude, "longitude": longitude, "ward": home.name},
+    )
+    filed = await async_session.scalar(
+        select(func.count()).select_from(Issue).where(Issue.reporter_id == citizen.id)
     )
 
-    assert response.status_code == 201
-    issue = response.json()["data"]
-    assert (issue["ward_id"], issue["ward"]) == (None, None)
+    assert response.status_code == 422, response.text
+    assert (
+        "outside the areas Civic Seva covers. Move the pin to your ward."
+        in (response.json()["message"])
+    )
+    assert filed == 0
 
 
 async def test_report_keeps_the_ward_the_citizen_picked_over_the_nearest(
@@ -447,3 +461,124 @@ async def test_report_keeps_the_ward_the_citizen_picked_over_the_nearest(
     assert response.status_code == 201
     issue = response.json()["data"]
     assert (issue["ward_id"], issue["ward"]) == (str(picked.id), picked.name)
+
+
+# ── A different problem nearby (B41) ─────────────────────────────────────────
+
+
+@pytest.fixture
+def report_side_effects(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.services import issue_command_service
+
+    assign, subscribers = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(issue_command_service, "_auto_assign_new_issue", assign)
+    monkeypatch.setattr(issue_command_service, "_tell_ward_subscribers", subscribers)
+    return assign, subscribers
+
+
+async def test_report_confirmed_as_a_different_problem_is_not_a_duplicate_and_is_routed(
+    async_client, async_session, people, report_side_effects
+):
+    """The citizen chose "It is a different problem: report it" on the nearby warning; the
+    server still linked it as a duplicate, assigned nobody and told no ward subscriber."""
+    await make_async_issue(
+        async_session, people["citizen"], latitude=23.02, longitude=72.57, issue_type="pothole"
+    )
+
+    response = await async_client.post(
+        "/api/v1/issues",
+        headers=auth_header(people["citizen"]),
+        json={**NEW_ISSUE, "confirmed_not_duplicate": True},
+    )
+
+    created = response.json()["data"]
+    assert response.status_code == 201, response.text
+    assert (created["is_duplicate"], created["parent_issue_id"]) == (False, None)
+    assign, subscribers = report_side_effects
+    assign.assert_awaited_once()
+    subscribers.assert_awaited_once()
+
+
+# ── Telling the reporter of the assignment (B43) ─────────────────────────────
+
+
+async def test_report_auto_assigned_on_arrival_tells_the_reporter_and_the_worker(
+    async_client, async_session, people, monkeypatch
+):
+    """Only an SMS went to the reporter, and SMS is off: they first heard at "work started"."""
+    from app.constants.enums import IssueStatus
+    from app.models.notification_model import Notification
+    from app.services import geo_service
+
+    worker = people["worker"]
+
+    def assign_to_worker(issue, db, *, notify_admins_if_unassigned=True):
+        issue.assigned_worker_id = worker.id
+        issue.status = IssueStatus.ASSIGNED
+        return True
+
+    monkeypatch.setattr(geo_service, "auto_assign", assign_to_worker)
+
+    response = await async_client.post(
+        "/api/v1/issues", headers=auth_header(people["citizen"]), json=NEW_ISSUE
+    )
+
+    assert response.status_code == 201, response.text
+    issue_id = uuid.UUID(response.json()["data"]["id"])
+    told = (
+        await async_session.execute(
+            select(Notification.user_id, Notification.title).where(
+                Notification.issue_id == issue_id
+            )
+        )
+    ).all()
+    assert sorted(told, key=lambda row: row.title) == [
+        (people["citizen"].id, "A worker has your issue"),
+        (worker.id, "New task assigned"),
+    ]
+
+
+# ── Reopen forgets the rating (B68) ──────────────────────────────────────────
+
+
+async def test_reopen_clears_the_citizen_rating_of_the_undone_resolution(
+    async_client, async_session, people
+):
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        status="resolved",
+        resolved_at=now_utc(),
+        assigned_worker_id=people["worker"].id,
+        citizen_rating=4,
+    )
+
+    response = await async_client.post(
+        f"/api/v1/issues/{issue.id}/reopen", headers=auth_header(people["citizen"])
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["citizen_rating"] is None
+
+
+async def test_admin_moving_a_closed_issue_back_to_open_clears_the_citizen_rating(
+    async_client, async_session, people
+):
+    issue = await make_async_issue(
+        async_session,
+        people["citizen"],
+        status="closed",
+        resolved_at=now_utc(),
+        citizen_rating=2,
+    )
+
+    response = await async_client.patch(
+        f"/api/v1/issues/{issue.id}",
+        headers=auth_header(people["super_admin"]),
+        json={"status": "open"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["citizen_rating"] is None

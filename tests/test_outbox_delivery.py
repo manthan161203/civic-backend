@@ -39,6 +39,7 @@ def firebase_send(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("covered_ward")
 async def test_sos_report_makes_no_push_call_inside_the_request(
     async_client, async_session, firebase_send
 ):

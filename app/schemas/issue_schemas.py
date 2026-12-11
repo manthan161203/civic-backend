@@ -94,13 +94,12 @@ class IssueCreate(BaseModel):
     address: Optional[str] = Field(
         None, max_length=500, description="Human-readable address for display"
     )
-    ward: Optional[str] = Field(
-        None,
-        max_length=200,
-        description="Ward name, kept only when no ward is picked or near the pin",
-    )
     ward_id: Optional[UUID] = Field(
-        None, description="Structured ward UUID (from /locations/talukas/{id}/wards)"
+        None,
+        description=(
+            "Structured ward UUID (from /locations/talukas/{id}/wards). Without it the report "
+            "goes to the ward nearest the pin; with no ward near the pin it is refused (422)"
+        ),
     )
     severity: Optional[IssueSeverityEnum] = Field(
         IssueSeverityEnum.medium, description="high | medium | low"
@@ -114,6 +113,13 @@ class IssueCreate(BaseModel):
     is_sos: bool = Field(
         False,
         description="Emergency SOS flag — immediately broadcasts to nearby citizens within 500m",
+    )
+    confirmed_not_duplicate: bool = Field(
+        False,
+        description=(
+            "The citizen was warned of a similar report nearby and chose 'It is a different "
+            "problem': the report is filed as its own issue, never linked as a duplicate"
+        ),
     )
 
     @field_validator("description")
@@ -296,6 +302,27 @@ class IssueCommentResponse(BaseModel):
 IssueCommentResponse.model_rebuild()
 
 
+class IssueLatestDispute(BaseModel):
+    """The newest dispute on an issue and the admin's decision, as the issue shows it.
+
+    Shown to the citizen who filed it and to staff; null for every other citizen, since the
+    reason and the admin's note are between the disputer and the admins (B67).
+
+    Attributes:
+        id:          Dispute UUID.
+        status:      open | under_review | accepted | rejected.
+        admin_notes: The admin's note to the citizen, if any.
+        created_at:  When the citizen disputed the resolution.
+        reviewed_at: When an admin accepted or rejected it; null while it is undecided.
+    """
+
+    id: UUID
+    status: str
+    admin_notes: Optional[str] = None
+    created_at: datetime
+    reviewed_at: Optional[datetime] = None
+
+
 class IssueResponse(BaseModel):
     """Full issue response returned by most issue endpoints.
 
@@ -332,6 +359,10 @@ class IssueResponse(BaseModel):
         updated_at:              Last modification timestamp.
         resolved_at:             When the issue was resolved (null if not resolved).
         reporter:                Embedded reporter info (id, name, phone).
+        admin_unblock_note:      The admin's note when a block was cleared; staff only
+                                 (null for citizens).
+        latest_dispute:          The newest dispute and its decision; for the citizen who
+                                 filed it and for staff, null for everyone else.
     """
 
     id: UUID
@@ -387,6 +418,7 @@ class IssueResponse(BaseModel):
     updated_at: datetime
     resolved_at: Optional[datetime] = None
     reporter: Optional[IssueReporterInfo] = None
+    latest_dispute: Optional[IssueLatestDispute] = None
 
     comment_count: int = 0
     model_config = {"from_attributes": True}

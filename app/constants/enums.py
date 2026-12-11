@@ -64,6 +64,7 @@ class DisputeStatus(StrEnum):
 
 
 ACTIVE_DISPUTE_STATUSES = (DisputeStatus.OPEN, DisputeStatus.UNDER_REVIEW)
+DECIDED_DISPUTE_STATUSES = (DisputeStatus.ACCEPTED, DisputeStatus.REJECTED)
 
 
 class IssuePriority(StrEnum):
@@ -97,6 +98,15 @@ class LocationLevel(StrEnum):
     DISTRICT = "district"
     TALUKA = "taluka"
     WARD = "ward"
+
+
+class AnnouncementScope(StrEnum):
+    """Postgres ``announcement_scope``: who an announcement is for."""
+
+    WARD = "ward"
+    TALUKA = "taluka"
+    DISTRICT = "district"
+    STATE = "state"
 
 
 class ComplaintReason(StrEnum):

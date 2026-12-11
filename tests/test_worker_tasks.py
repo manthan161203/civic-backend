@@ -12,8 +12,10 @@ import pytest
 from sqlalchemy import select
 
 from app.constants.enums import UserRole
+from app.models.issue_comment_model import IssueComment
 from app.models.issue_model import Issue
 from app.models.reward_model import RewardTransaction
+from app.models.user_model import User
 from app.services import issue_command_service, worker_task_service
 from tests.conftest import auth_header
 from tests.support.async_db import make_async_issue, make_async_user
@@ -264,7 +266,42 @@ async def test_rejecting_a_task_reopens_it_and_remembers_the_worker(
     assert row.status == "open"
     assert row.assigned_worker_id is None
     assert str(worker.id) in row.rejected_by_ids
-    assert "Needs a crane" in row.resolution_notes
+    assert row.resolution_notes is None
+
+
+async def test_rejection_reason_is_an_internal_note_and_the_reporter_is_told_once(
+    async_client, async_session, notify
+):
+    """B52: the reason went into resolution_notes, which every citizen reads. B43: the
+    reporter hears of the handover from the rejection notice, not again from reassignment."""
+    worker = await make_async_user(async_session, UserRole.WORKER)
+    task = await _task(async_session, worker)
+    reason = "The shopkeeper threatened me"
+
+    response = await async_client.post(
+        f"/api/v1/workers/me/tasks/{task.id}/reject",
+        headers=auth_header(worker),
+        json={"action": "reject", "reason": reason},
+    )
+    reporter = await async_session.get(User, task.reporter_id)
+    shown = await async_client.get(f"/api/v1/issues/{task.id}", headers=auth_header(reporter))
+
+    assert response.status_code == 200, response.text
+    notes = (
+        await async_session.execute(
+            select(IssueComment.author_id, IssueComment.body, IssueComment.is_internal).where(
+                IssueComment.issue_id == task.id
+            )
+        )
+    ).all()
+    assert notes == [(worker.id, f"Handed this task back: {reason}", True)]
+    assert reason not in shown.text
+    assert _alerted(notify, "rejection") == {task.reporter_id}
+    reassignment = worker_task_service.reassign_reopened_issue.await_args
+    assert (reassignment.args[1], reassignment.kwargs) == (
+        task.id,
+        {"should_tell_reporter": False},
+    )
 
 
 async def test_the_third_rejection_escalates_to_the_admins_over_the_issue(

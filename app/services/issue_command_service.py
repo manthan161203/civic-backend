@@ -6,7 +6,6 @@ through ``session.run_sync`` against the same transaction's connection.
 """
 
 import asyncio
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -44,6 +43,7 @@ from app.repositories.custom_issue_type_repository import CustomIssueTypeReposit
 from app.repositories.issue_repository import IssueRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.issue_schemas import IssueCreate, IssueResponse, IssueUpdate
+from app.services.custom_issue_type_service import build_custom_type_slug
 from app.services.issue_query_service import to_issue_responses
 from app.services.location_service import find_nearest_ward
 from app.services.manual_assignment_service import ensure_assignable
@@ -61,6 +61,9 @@ FAST_RESOLUTION_WINDOW = timedelta(hours=24)
 SUBSCRIBER_PUSH_BODY_LENGTH = 120
 SHORT_ID_LENGTH = 8
 REOPENED_NOTE_PREFIX = "[REOPENED] "
+OUTSIDE_COVERED_AREA_MESSAGE = (
+    "This place is outside the areas Civic Seva covers. Move the pin to your ward."
+)
 
 
 class PhotoKind:
@@ -130,6 +133,16 @@ def set_issue_status(issue: Issue, new_status: str) -> None:
         issue.started_at = now_utc()
     elif new_status in (IssueStatus.OPEN, IssueStatus.ASSIGNED):
         issue.started_at = None
+
+
+def clear_resolution_feedback(issue: Issue) -> None:
+    """Forget the citizen's rating of a resolution that was undone.
+
+    After a reopen the stars stayed on the issue (B68), rating work that no longer counted,
+    and the citizen could not rate the next fix. The rating reward is keyed on the issue, so
+    rating again does not pay twice.
+    """
+    issue.citizen_rating = None
 
 
 async def respond_with_issue(
@@ -211,20 +224,21 @@ async def _ensure_under_daily_limit(session: AsyncSession, reporter: User) -> No
 
 async def _remember_custom_type(session: AsyncSession, label: str, suggested_by: uuid.UUID) -> None:
     """Count a free-text "other" type, so admins can approve the common ones as real types."""
-    slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+    slug = build_custom_type_slug(label)
     if slug:
         await CustomIssueTypeRepository(session).count_use(slug, label, suggested_by)
 
 
 async def _resolve_report_ward(
     session: AsyncSession, request: IssueCreate
-) -> tuple[Optional[uuid.UUID], Optional[str]]:
+) -> tuple[uuid.UUID, str]:
     """The ward a new report is filed in: its id and name, which always agree.
 
     A ward the citizen picked wins. Otherwise the report goes to the ward nearest its pin. The
     reporter's home ward is never used: an issue is where its pin is, and a home ward's name
     with no ward behind it hid the issue from the local admins and sent routing state-wide.
-    With no ward near the pin, the issue keeps only the name the client sent, if any.
+    With no ward near the pin the report is refused (422): it used to be filed with no ward,
+    outside every admin's area and on the public map, even from another country (B4).
     """
     if request.ward_id:
         ward = await session.get(Ward, request.ward_id)
@@ -234,9 +248,9 @@ async def _resolve_report_ward(
     nearest = await find_nearest_ward(
         session, request.latitude, request.longitude, NEAREST_WARD_RADIUS_KM
     )
-    if nearest is not None:
-        return nearest.id, nearest.name
-    return None, request.ward
+    if nearest is None:
+        raise ValidationError("location", OUTSIDE_COVERED_AREA_MESSAGE)
+    return nearest.id, nearest.name
 
 
 async def report_issue(
@@ -299,11 +313,16 @@ async def report_issue(
     if reported_at is not None:
         issue.created_at = reported_at
 
-    duplicate = await repository.find_duplicate_nearby(
-        issue_type, request.latitude, request.longitude, now - NEARBY_DUPLICATE_WINDOW
-    ) or await repository.find_recent_in_same_ward(
-        issue_type, now - SAME_WARD_DUPLICATE_WINDOW, ward_id=ward_id, ward_name=ward_name
-    )
+    # A citizen who was warned of a nearby report and said theirs is a different problem has
+    # decided: the report was still linked as a duplicate, never assigned and announced to nobody.
+    should_check_duplicates = not request.confirmed_not_duplicate
+    duplicate = None
+    if should_check_duplicates:
+        duplicate = await repository.find_duplicate_nearby(
+            issue_type, request.latitude, request.longitude, now - NEARBY_DUPLICATE_WINDOW
+        ) or await repository.find_recent_in_same_ward(
+            issue_type, now - SAME_WARD_DUPLICATE_WINDOW, ward_id=ward_id, ward_name=ward_name
+        )
     if duplicate is not None:
         issue.is_duplicate = True
         issue.parent_issue_id = duplicate.id
@@ -314,6 +333,7 @@ async def report_issue(
     if not is_duplicate:
         from app.services.semantic_duplicate_service import find_duplicate_by_meaning
 
+        # Run even when the citizen confirmed: it stores the embedding later reports match.
         parent_id = await find_duplicate_by_meaning(
             session,
             issue_id,
@@ -323,13 +343,13 @@ async def report_issue(
             reported_at=reported_at or now,
             user_id=reporter.id,
         )
-        if parent_id is not None:
+        if parent_id is not None and should_check_duplicates:
             await _mark_duplicate(session, issue_id, parent_id)
             is_duplicate = True
     logger.info("Issue %s reported (duplicate: %s)", issue_id, is_duplicate)
 
     if not is_duplicate:
-        await _auto_assign_new_issue(session, issue_id, reporter)
+        await _auto_assign_new_issue(session, issue_id)
     if request.is_sos:
         await _broadcast_sos(session, issue)
     if not is_duplicate:
@@ -372,11 +392,67 @@ async def _tell_ward_subscribers(session: AsyncSession, issue_id: uuid.UUID) -> 
     await _run_side_effect(session, "ward subscriber push", push)
 
 
-async def _auto_assign_new_issue(
-    session: AsyncSession, issue_id: uuid.UUID, reporter: User
+def _tell_reporter_assigned(sync_session: Session, issue: Issue) -> None:
+    """The reporter's notice that a worker has their issue: in the app, and by SMS.
+
+    Only the SMS was sent, and SMS is off, so the reporter first heard of their issue when
+    work started (B43). Every path that gives a waiting issue its worker calls this once.
+    """
+    from app.services.notification_service import notify_localized, queue_status_sms
+
+    reporter = issue.reporter
+    if reporter is None:
+        return
+    type_label = build_issue_type_label(issue.issue_type, issue.custom_issue_type_label)
+    notify_localized(
+        db=sync_session,
+        user=reporter,
+        key="issue_assigned",
+        notification_type="status_update",
+        issue_id=str(issue.id),
+        action_type="open_issue",
+        issue_type=type_label,
+        ward=issue.ward or "your area",
+    )
+    queue_status_sms(
+        sync_session,
+        phone=reporter.phone,
+        lang=reporter.language,
+        sms_key="assigned",
+        issue_type=type_label,
+        issue_id_short=str(issue.id)[:SHORT_ID_LENGTH],
+    )
+
+
+async def announce_assignment(
+    session: AsyncSession,
+    issue_id: uuid.UUID,
+    worker_id: Optional[uuid.UUID],
+    *,
+    is_first_assignment: bool,
 ) -> None:
+    """Tell the worker they have the issue and, when it had no worker before, its reporter.
+
+    For an admin's assignment by hand (assign, bulk assign, PATCH ``assigned_worker_id``). A
+    reassignment from one worker to another tells only the new worker.
+    """
+    await notify_about_issue(
+        session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+    )
+    if not is_first_assignment:
+        return
+
+    def tell_reporter(sync_session: Session) -> None:
+        issue = sync_session.get(Issue, issue_id)
+        if issue is not None:
+            _tell_reporter_assigned(sync_session, issue)
+
+    await _run_side_effect(session, "reporter assignment notice", tell_reporter)
+
+
+async def _auto_assign_new_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
     from app.services.geo_service import auto_assign
-    from app.services.notification_service import notify, queue_status_sms
+    from app.services.notification_service import notify
 
     def assign_and_tell(sync_session: Session) -> None:
         issue = sync_session.get(Issue, issue_id, with_for_update=True, populate_existing=True)
@@ -402,14 +478,7 @@ async def _auto_assign_new_issue(
             fcm_token=worker.fcm_token,
             action_type="view_task",
         )
-        queue_status_sms(
-            sync_session,
-            phone=reporter.phone,
-            lang=reporter.language,
-            sms_key="assigned",
-            issue_type=type_label,
-            issue_id_short=str(issue.id)[:SHORT_ID_LENGTH],
-        )
+        _tell_reporter_assigned(sync_session, issue)
 
     await _run_side_effect(session, "auto-assignment", assign_and_tell)
 
@@ -906,6 +975,8 @@ async def update_issue(
         set_issue_status(issue, IssueStatus.ASSIGNED)
 
     is_undoing_resolution = was_finished and issue.status == IssueStatus.OPEN
+    if is_undoing_resolution:
+        clear_resolution_feedback(issue)
     await session.commit()
     worker_id = issue.assigned_worker_id
     logger.info("Issue %s updated by user %s", issue_id, user.id)
@@ -925,8 +996,8 @@ async def update_issue(
                 note="Citizen gave 5 stars",
             )
     if is_admin and request.assigned_worker_id is not None:
-        await notify_about_issue(
-            session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+        await announce_assignment(
+            session, issue_id, worker_id, is_first_assignment=resolving_worker_id is None
         )
     if request.status is not None and (user.role == UserRole.WORKER or is_admin):
         if request.status == IssueStatus.RESOLVED:
@@ -990,6 +1061,7 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     issue.ai_is_resolved = None
     issue.ai_resolution_quality = None
     issue.ai_resolution_notes = None
+    clear_resolution_feedback(issue)
     await session.commit()
     logger.info("Issue %s reopened by user %s", issue_id, user.id)
     await take_back_resolution(session, issue_id, resolving_worker_id, reporter_id)
@@ -1000,8 +1072,15 @@ async def reopen_issue(session: AsyncSession, user: User, issue_id: uuid.UUID) -
     return await respond_with_issue(session, issue_id, user)
 
 
-async def reassign_reopened_issue(session: AsyncSession, issue_id: uuid.UUID) -> None:
-    await auto_assign_waiting_issue(session, issue_id, description="reassignment after reopen")
+async def reassign_reopened_issue(
+    session: AsyncSession, issue_id: uuid.UUID, *, should_tell_reporter: bool = True
+) -> None:
+    await auto_assign_waiting_issue(
+        session,
+        issue_id,
+        description="reassignment after reopen",
+        should_tell_reporter=should_tell_reporter,
+    )
 
 
 async def auto_assign_waiting_issue(
@@ -1010,10 +1089,12 @@ async def auto_assign_waiting_issue(
     *,
     description: str,
     notify_admins_if_unassigned: bool = True,
+    should_tell_reporter: bool = True,
 ) -> bool:
     """Route an open, unassigned issue to a worker and tell them; whether it was assigned.
 
-    The issue is locked first, so an admin who assigned someone in the meantime wins.
+    The issue is locked first, so an admin who assigned someone in the meantime wins. The
+    reporter is told too, unless the caller already tells them (a worker's rejection does).
     """
     from app.services.geo_service import auto_assign
     from app.services.notification_service import notify_localized
@@ -1041,6 +1122,8 @@ async def auto_assign_waiting_issue(
                 issue_type=build_issue_type_label(issue.issue_type, issue.custom_issue_type_label),
                 ward=issue.ward or "your area",
             )
+        if should_tell_reporter:
+            _tell_reporter_assigned(sync_session, issue)
 
     await _run_side_effect(session, description, assign)
     return assigned

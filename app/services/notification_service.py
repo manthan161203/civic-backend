@@ -39,6 +39,9 @@ logger = get_logger("notification")
 
 _firebase_initialized = False
 
+# What a tapped push about an issue does when its sender names no other action.
+DEFAULT_ISSUE_PUSH_ACTION = "open_issue"
+
 # ── Multilingual notification templates ──────────────────────────────────────
 # Each key maps to {lang: (title_template, body_template)}.
 # Use {placeholders} for dynamic values — filled at runtime via str.format(**kwargs).
@@ -51,6 +54,21 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "hi": ("नया कार्य सौंपा गया", "{ward} में एक {issue_type} समस्या आपको सौंपी गई है।"),
         "gu": ("નવું કાર્ય સોંપાયું", "{ward} માં {issue_type} સમસ્યા તમને સોંપવામાં આવી છે।"),
+    },
+    # To the reporter when a worker gets their issue; only an SMS was sent for this step (B43).
+    "issue_assigned": {
+        "en": (
+            "A worker has your issue",
+            "Your {issue_type} report in {ward} has been assigned to a worker.",
+        ),
+        "hi": (
+            "आपकी समस्या एक कर्मचारी को सौंपी गई",
+            "{ward} में आपकी {issue_type} रिपोर्ट एक कर्मचारी को सौंपी गई है।",
+        ),
+        "gu": (
+            "તમારી સમસ્યા કર્મચારીને સોંપાઈ",
+            "{ward} માં તમારી {issue_type} ફરિયાદ એક કર્મચારીને સોંપવામાં આવી છે.",
+        ),
     },
     "in_progress": {
         "en": (
@@ -264,6 +282,24 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "gu": ("વિવાદ ઉકેલાયો", "સમસ્યા #{issue_id_short} પર તમારો વિવાદ {outcome} કરવામાં આવ્યો છે."),
     },
+    # The same decision with the admin's note to the citizen, which reached nobody (B67).
+    "dispute_resolved_with_note": {
+        "en": (
+            "Dispute resolved",
+            "Your dispute on issue #{issue_id_short} has been {outcome}. Note from the admin: "
+            "{admin_note}",
+        ),
+        "hi": (
+            "विवाद सुलझाया गया",
+            "समस्या #{issue_id_short} पर आपका विवाद {outcome} कर दिया गया है। एडमिन की टिप्पणी: "
+            "{admin_note}",
+        ),
+        "gu": (
+            "વિવાદ ઉકેલાયો",
+            "સમસ્યા #{issue_id_short} પર તમારો વિવાદ {outcome} કરવામાં આવ્યો છે. એડમિનની નોંધ: "
+            "{admin_note}",
+        ),
+    },
     "worker_complaint": {
         "en": (
             "Worker complaint received",
@@ -428,6 +464,34 @@ def _localize(lang: Optional[str], key: str, **kwargs) -> tuple[str, str]:
     return title_tpl.format(**kwargs), body_tpl.format(**kwargs)
 
 
+def build_push_data(
+    *,
+    notification_id: Optional[str] = None,
+    issue_id: Optional[str] = None,
+    action_type: Optional[str] = None,
+    location_lat: Optional[float] = None,
+    location_lng: Optional[float] = None,
+) -> dict[str, str]:
+    """The data a push carries so a tap opens the right screen; every value a string (FCM).
+
+    It carried only a map location, so tapping a push about an issue opened nothing (B42).
+    A push about an issue says which one and what to do with it (``open_issue`` unless the
+    caller names another action).
+    """
+    data: dict[str, str] = {}
+    if notification_id:
+        data["notification_id"] = notification_id
+    if issue_id:
+        data["issue_id"] = str(issue_id)
+        data["action_type"] = action_type or DEFAULT_ISSUE_PUSH_ACTION
+    elif action_type:
+        data["action_type"] = action_type
+    if location_lat is not None and location_lng is not None:
+        data["location_lat"] = str(location_lat)
+        data["location_lng"] = str(location_lng)
+    return data
+
+
 def notify(
     db: Session,
     user_id: str,
@@ -497,10 +561,13 @@ def notify(
     try:
         db.add(notif)
         if fcm_token:
-            data = {}
-            if location_lat is not None and location_lng is not None:
-                data["location_lat"] = str(location_lat)
-                data["location_lng"] = str(location_lng)
+            data = build_push_data(
+                notification_id=str(notif.id),
+                issue_id=issue_id,
+                action_type=action_type,
+                location_lat=location_lat,
+                location_lng=location_lng,
+            )
             # Queued with the notification row; the jobs process sends it (outbox_service).
             queue_push(db, token=fcm_token, title=title, body=body, data=data, commit=False)
         db.commit()
@@ -631,7 +698,14 @@ def notify_ward_subscribers(
             .distinct()
         ).all()
         for token in tokens:
-            queue_push(db, token=token, title=title, body=body, commit=False)
+            queue_push(
+                db,
+                token=token,
+                title=title,
+                body=body,
+                data=build_push_data(issue_id=str(issue.id)),
+                commit=False,
+            )
         count = len(tokens)
         db.commit()
 

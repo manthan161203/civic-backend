@@ -13,7 +13,8 @@
   for an unknown priority. The auto-assign sweep answered 500 on every call.
 - Unblocking, one or many, tells each worker; the bulk route told nobody, and the single
   route and the reply to a block had no message templates, so they answered 500 after
-  saving.
+  saving. A reply that lets the worker proceed clears the block the same way.
+- Giving a waiting issue its first worker tells the reporter too (``announce_assignment``).
 """
 
 import uuid
@@ -50,7 +51,10 @@ from app.services.manual_assignment_service import (
     get_assignable_worker,
     was_refused_by,
 )
+from app.services.comment_service import add_staff_note
+from app.services.issue_query_service import find_visible_latest_disputes
 from app.services.issue_command_service import (
+    announce_assignment,
     auto_assign_waiting_issue,
     lock_live_issue,
     notify_about_issue,
@@ -65,6 +69,7 @@ SECONDS_PER_HOUR = 3600
 NOTIFICATION_TEXT_LENGTH = 150
 SINGLE_UNBLOCK = "unblock"
 BULK_UNBLOCK = "bulk_unblock"
+BLOCK_RESPONSE_UNBLOCK = "block_response"
 
 
 def _to_admin_response(issue: Issue) -> IssueAdminResponse:
@@ -97,6 +102,18 @@ async def list_issues(
         repository.select_in_scope(admin, filters), offset=page.offset, limit=page.size
     )
     return build_page([_to_admin_response(issue) for issue in issues], total, page)
+
+
+async def get_issue(session: AsyncSession, admin: User, issue_id: uuid.UUID) -> IssueAdminResponse:
+    """One issue as the admin list shows it, with its latest dispute; 404 outside the admin's
+    area. The console could open only an issue on the list page it had loaded (C19)."""
+    issue = await AdminIssueRepository(session).find_in_scope(admin, issue_id)
+    if issue is None:
+        raise ResourceNotFoundError("Issue", issue_id)
+    response = _to_admin_response(issue)
+    disputes = await find_visible_latest_disputes(session, [issue_id], admin)
+    response.latest_dispute = disputes.get(issue_id)
+    return response
 
 
 async def list_blocked(
@@ -158,8 +175,8 @@ async def assign_worker(
         previous_worker_id,
     )
     if previous_worker_id != worker_id:
-        await notify_about_issue(
-            session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+        await announce_assignment(
+            session, issue_id, worker_id, is_first_assignment=previous_worker_id is None
         )
     return await _respond(session, issue_id)
 
@@ -179,7 +196,8 @@ async def act_on_many(
             raise InvalidRequestError("worker_id is required for the assign action")
         await get_assignable_worker(session, admin, worker_id)
         active_tasks = await repository.count_active_tasks(worker_id)
-    newly_assigned: list[uuid.UUID] = []
+    # (issue id, whether it had no worker before): the reporter hears only of a first one.
+    newly_assigned: list[tuple[uuid.UUID, bool]] = []
     processed = 0
     for issue in await repository.lock_live_in_scope(admin, request.issue_ids):
         if request.action == "close":
@@ -204,15 +222,16 @@ async def act_on_many(
                 or active_tasks >= ADMIN_ASSIGNMENT_TASK_LIMIT
             ):
                 continue
+            is_first_assignment = issue.assigned_worker_id is None
             issue.assigned_worker_id = worker_id
             set_issue_status(issue, IssueStatus.ASSIGNED)
             active_tasks += 1
-            newly_assigned.append(issue.id)
+            newly_assigned.append((issue.id, is_first_assignment))
         processed += 1
     await session.commit()
-    for issue_id in newly_assigned:
-        await notify_about_issue(
-            session, "assignment", worker_id, "assignment", issue_id, notification_type="assignment"
+    for issue_id, is_first_assignment in newly_assigned:
+        await announce_assignment(
+            session, issue_id, worker_id, is_first_assignment=is_first_assignment
         )
     logger.info(
         "Admin %s bulk %s: %d of %d issue(s) changed",
@@ -281,17 +300,22 @@ async def delete_issue(session: AsyncSession, admin: User, issue_id: uuid.UUID) 
     logger.info("Admin %s soft-deleted issue %s", admin.id, issue_id)
 
 
+def _clear_block(issue: Issue, admin: User, note: str, resolved_by: str) -> None:
+    """Lift the block on a locked issue, recording who did it, when, how and why."""
+    issue.is_blocked = False
+    issue.unblocked_at = now_utc()
+    issue.unblocked_by_id = admin.id
+    issue.admin_unblock_note = note
+    issue.block_resolved_by = resolved_by
+
+
 async def unblock_issue(
     session: AsyncSession, admin: User, issue_id: uuid.UUID, admin_notes: str
 ) -> IssueAdminResponse:
     issue = await lock_issue_in_scope(session, issue_id, admin)
     if not issue.is_blocked:
         raise InvalidRequestError("Task is not blocked")
-    issue.is_blocked = False
-    issue.unblocked_at = now_utc()
-    issue.unblocked_by_id = admin.id
-    issue.admin_unblock_note = admin_notes
-    issue.block_resolved_by = SINGLE_UNBLOCK
+    _clear_block(issue, admin, admin_notes, SINGLE_UNBLOCK)
     worker_id = issue.assigned_worker_id
     await session.commit()
     logger.info("Admin %s unblocked issue %s", admin.id, issue_id)
@@ -302,18 +326,22 @@ async def unblock_issue(
 async def respond_to_block(
     session: AsyncSession, admin: User, issue_id: uuid.UUID, request: BlockResponseRequest
 ) -> IssueAdminResponse:
-    """A reply to the worker about their blocked task; the task stays blocked."""
+    """A reply to the worker about their blocked task.
+
+    The reply is an internal comment, for the worker and the admins: it was appended to
+    ``resolution_notes``, which every citizen reads (B52). "Yes, they can proceed" clears the
+    block the way unblocking does; the task used to stay blocked (B46). Otherwise it stays
+    blocked.
+    """
     issue = await lock_issue_in_scope(session, issue_id, admin)
     if not issue.is_blocked:
         raise InvalidRequestError("Task is not blocked")
-    reply = f"[Admin Response from {admin.name or admin.id}]: {request.message}"
+    reply = request.message.strip()
     if request.resources_provided:
-        reply += f"\nResources provided: {request.resources_provided}"
+        reply += f"\nResources provided: {request.resources_provided.strip()}"
+    add_staff_note(session, issue_id, admin.id, reply)
     if request.can_proceed:
-        reply += "\nYou can proceed with the task."
-    issue.resolution_notes = (
-        f"{issue.resolution_notes}\n{reply}" if issue.resolution_notes else reply
-    )
+        _clear_block(issue, admin, reply, BLOCK_RESPONSE_UNBLOCK)
     worker_id = issue.assigned_worker_id
     await session.commit()
     logger.info("Admin %s replied to the block on issue %s", admin.id, issue_id)
