@@ -219,6 +219,47 @@ async def test_the_narrative_is_returned_and_dated(async_client, async_session, 
     assert body["narrative_generated_at"] is not None
 
 
+async def test_insights_hold_no_open_transaction_when_the_model_is_called(
+    async_client, async_session, people, summary
+):
+    open_during_call: list[bool] = []
+
+    async def write(*_args, **_kwargs):
+        open_during_call.append(async_session.in_transaction())
+        return "Pothole reports doubled."
+
+    summary.side_effect = write
+    await _issue(async_session, people, ai_confidence=0.2)
+
+    body = await _insights(async_client, people["super_admin"], narrative="true")
+
+    assert body["narrative"] == "Pothole reports doubled."
+    assert open_during_call == [False]
+
+
+async def test_ward_digest_holds_no_open_transaction_when_the_model_is_called(
+    async_client, async_session, people, async_hierarchy, monkeypatch
+):
+    ward = async_hierarchy["ward"]
+    open_during_call: list[bool] = []
+
+    async def write(*_args, **_kwargs):
+        open_during_call.append(async_session.in_transaction())
+        return "A quiet week."
+
+    monkeypatch.setattr(settings, "AI_WARD_DIGEST_ENABLED", True)
+    monkeypatch.setattr(admin_insight_service, "_write", write)
+
+    response = await async_client.get(
+        "/api/v1/admin/insights/ward-digest",
+        params={"ward_id": str(ward.id)},
+        headers=auth_header(people["ward_admin"]),
+    )
+
+    assert response.status_code == 200, response.text
+    assert open_during_call == [False]
+
+
 async def test_narrative_false_skips_the_provider(async_client, async_session, people, summary):
     body = await _insights(async_client, people["super_admin"], narrative="false")
 

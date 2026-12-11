@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.constants.enums import UserRole
 from app.constants.issues import FINISHED_ISSUE_STATUSES, UNNAMED_WORKER_LABEL
 from app.core.config import settings
-from app.core.database import flush_or_conflict
+from app.core.database import end_read_transaction, flush_or_conflict
 from app.core.exceptions import (
     AuthorizationError,
     ConflictError,
@@ -428,6 +428,8 @@ async def suggest_workers(
     if explain and ranked and settings.AI_WORKER_SUGGESTION_EXPLANATION_ENABLED:
         from app.services.insight_ai_service import explain_worker_suggestions
 
+        # The model may take longer than Postgres lets a transaction sit idle.
+        await end_read_transaction(session)
         explanation = await explain_worker_suggestions(
             {"type": issue.issue_type, "priority": issue.priority, "department": issue.department},
             [
