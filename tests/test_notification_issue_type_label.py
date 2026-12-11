@@ -77,3 +77,13 @@ def test_escalation_notification_names_the_custom_label_when_the_type_is_other(d
     [notification] = db.query(Notification).filter(Notification.user_id == admin.id).all()
     assert "broken bench" in notification.body
     assert "other" not in notification.body
+
+
+def test_reopened_alert_reads_neutrally_when_an_admin_or_citizen_reopens():
+    """The text said "reopened by the citizen" even when an admin reopened the issue."""
+    for language in ("en", "hi", "gu"):
+        _title, body = _localize(
+            language, "reopened", issue_id_short="ab12cd34", issue_type="pothole", ward="W1"
+        )
+        assert "citizen" not in body
+        assert "नागरिक" not in body and "નાગરિક" not in body

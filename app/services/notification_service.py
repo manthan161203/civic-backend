@@ -231,15 +231,15 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "reopened": {
         "en": (
             "Issue reopened",
-            "Issue #{issue_id_short} ({issue_type}, {ward}) was reopened by the citizen and needs reassignment.",
+            "Issue #{issue_id_short} ({issue_type}, {ward}) was reopened and needs reassignment.",
         ),
         "hi": (
             "समस्या पुनः खोली गई",
-            "समस्या #{issue_id_short} ({issue_type}, {ward}) नागरिक द्वारा पुनः खोली गई और पुन: सौंपने की जरूरत है।",
+            "समस्या #{issue_id_short} ({issue_type}, {ward}) पुनः खोली गई और पुन: सौंपने की जरूरत है।",
         ),
         "gu": (
             "સમસ્યા ફરી ખોલવામાં આવી",
-            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) નાગરિક દ્વારા ફરી ખોલવામાં આવી, ફરી સોંપણી જરૂરી.",
+            "સમસ્યા #{issue_id_short} ({issue_type}, {ward}) ફરી ખોલવામાં આવી, ફરી સોંપણી જરૂરી.",
         ),
     },
     "dispute_opened": {
