@@ -256,11 +256,13 @@ async def get_ward_health(
         ward=ward_name,
         window_days=days,
         score=health.score,
+        handling_score=health.handling_score,
         resolution_rate=health.resolution_rate,
         speed_score=health.speed_score,
         rating_score=health.rating_score,
         total_issues=stats.total_issues,
         open_issues=stats.open_issues,
+        open_overdue_issues=stats.open_overdue_issues,
         resolved_issues=stats.resolved_issues,
         avg_resolution_hours=(
             round(stats.average_resolution_hours, 1)

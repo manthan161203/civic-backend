@@ -423,13 +423,23 @@ async def test_sla_dashboard_is_for_admins_only(async_client, people):
 
 
 async def test_ward_health_formula_weights_and_neutral_parts():
-    nothing_resolved = calculate_ward_health(
+    nothing_resolved_all_overdue = calculate_ward_health(
         WardStats(
             total_issues=4,
             open_issues=4,
             resolved_issues=0,
             average_resolution_hours=None,
             average_rating=None,
+            open_overdue_issues=4,
+        )
+    )
+    slow_and_unhappy = calculate_ward_health(
+        WardStats(
+            total_issues=2,
+            open_issues=0,
+            resolved_issues=2,
+            average_resolution_hours=168,
+            average_rating=1,
         )
     )
     all_fast_and_happy = calculate_ward_health(
@@ -451,9 +461,80 @@ async def test_ward_health_formula_weights_and_neutral_parts():
         )
     )
 
-    assert nothing_resolved.score == 30.0  # 0 * 0.4 + 50 * 0.3 + 50 * 0.3
+    # Only handling has data: 100 * (1 - 4 / (4 + 3)).
+    assert nothing_resolved_all_overdue.score == 42.9
+    # Handling 100 at 50%, speed 0 and rating 0 at 25% each.
+    assert slow_and_unhappy.score == 50.0
     assert all_fast_and_happy.score == 100.0
     assert empty.score == 100.0
+
+
+async def test_ward_health_stays_good_when_one_fresh_report_is_open():
+    """One report filed five minutes ago turned a ward from 100 to 30, "Needs attention"."""
+    health = calculate_ward_health(
+        WardStats(
+            total_issues=1,
+            open_issues=1,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+            open_overdue_issues=0,
+        )
+    )
+
+    assert health.score == 97.5
+    assert health.score >= 80  # "Good" on the citizen home card
+
+
+async def test_ward_health_drops_to_red_when_many_overdue_issues_are_open():
+    one_overdue = calculate_ward_health(
+        WardStats(
+            total_issues=1,
+            open_issues=1,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+            open_overdue_issues=1,
+        )
+    )
+    ten_overdue = calculate_ward_health(
+        WardStats(
+            total_issues=10,
+            open_issues=10,
+            resolved_issues=0,
+            average_resolution_hours=None,
+            average_rating=None,
+            open_overdue_issues=10,
+        )
+    )
+
+    assert one_overdue.score == 75.0
+    assert ten_overdue.score < 50  # "Needs attention"
+
+
+async def test_ward_health_endpoint_counts_overdue_open_issues_when_past_sla(
+    async_client, async_session, people
+):
+    # Medium SLA is 72 hours.
+    await make_async_issue(
+        async_session,
+        people["citizen"],
+        ward="Overdue Ward",
+        created_at=now_utc() - timedelta(hours=80),
+    )
+    await make_async_issue(
+        async_session, people["citizen"], ward="Overdue Ward", created_at=now_utc()
+    )
+
+    response = await async_client.get(
+        "/api/v1/issues/ward-health",
+        params={"ward": "Overdue Ward"},
+        headers=auth_header(people["citizen"]),
+    )
+
+    data = response.json()["data"]
+    assert response.status_code == 200, response.text
+    assert (data["open_issues"], data["open_overdue_issues"]) == (2, 1)
 
 
 async def test_ward_health_endpoint_uses_the_shared_formula(async_client, async_session, people):
@@ -482,6 +563,7 @@ async def test_ward_health_endpoint_uses_the_shared_formula(async_client, async_
         resolved_issues=2,
         average_resolution_hours=55.0,
         average_rating=3.5,
+        open_overdue_issues=1,
     )
     assert health.json()["data"]["score"] == calculate_ward_health(stats).score
 

@@ -419,11 +419,13 @@ class WardHealthResponse(BaseModel):
     ward: str
     window_days: int
     score: float
+    handling_score: float
     resolution_rate: float
     speed_score: float
     rating_score: float
     total_issues: int
     open_issues: int
+    open_overdue_issues: int
     resolved_issues: int
     avg_resolution_hours: Optional[float] = None
     avg_citizen_rating: Optional[float] = None

@@ -36,6 +36,18 @@ def select_issues_with_people() -> Select[Any]:
     return select(Issue).options(selectinload(Issue.reporter), selectinload(Issue.assigned_worker))
 
 
+def sla_deadline() -> Any:
+    """``created_at`` plus the SLA hours of the issue's priority, as a SQL expression.
+
+    The hours are the one definition in ``app/constants/sla.py`` (``sla_hours_for``).
+    """
+    sla_hours = case(
+        *((Issue.priority == priority, hours) for priority, hours in SLA_HOURS_BY_PRIORITY.items()),
+        else_=DEFAULT_SLA_HOURS,
+    )
+    return Issue.created_at + func.make_interval(0, 0, 0, 0, sla_hours)
+
+
 class IssueRepository(BaseRepository[Issue]):
     model = Issue
 
@@ -219,14 +231,7 @@ class IssueRepository(BaseRepository[Issue]):
         """Issues ``user`` may list that were resolved since ``since``, per priority:
         (resolved, resolved within their SLA). A resolution on time is one whose
         ``resolved_at`` is no later than ``created_at`` plus the priority's SLA hours."""
-        sla_hours = case(
-            *(
-                (Issue.priority == priority, hours)
-                for priority, hours in SLA_HOURS_BY_PRIORITY.items()
-            ),
-            else_=DEFAULT_SLA_HOURS,
-        )
-        deadline = Issue.created_at + func.make_interval(0, 0, 0, 0, sla_hours)
+        deadline = sla_deadline()
         statement = restrict_to_listable_issues(
             select(
                 Issue.priority,
