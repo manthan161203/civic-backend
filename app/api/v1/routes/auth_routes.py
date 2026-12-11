@@ -32,6 +32,7 @@ from app.schemas.auth_schemas import (
     SendOTPResponse,
     TokenResponse,
     VerifyOTPRequest,
+    VerifyResetCodeRequest,
 )
 from app.services import auth_service
 
@@ -159,6 +160,22 @@ async def request_password_reset(
 
 
 @router.post(
+    "/verify-reset-code",
+    response_model=ApiResponse[None],
+    summary="Check a password-reset code without using it; a wrong code counts as a guess",
+    responses={**WRONG_CODE, **TOO_SOON, **INVALID},
+)
+@limiter.limit("10/minute")
+async def verify_reset_code(
+    request: Request,
+    body: VerifyResetCodeRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> ApiResponse[None]:
+    await auth_service.verify_reset_code(session, body.phone, body.code)
+    return ApiResponse(message="Code verified. Set a new password.")
+
+
+@router.post(
     "/reset-password",
     response_model=ApiResponse[TokenResponse],
     summary="Set a new password with a reset code; ends every other session and signs in",
@@ -177,19 +194,30 @@ async def reset_password(
 
 @router.post(
     "/change-password",
-    response_model=ApiResponse[None],
-    summary="Change the password; every session ends, this one included",
-    responses={400: {"description": "Wrong current password"}, **NOT_SIGNED_IN, **INVALID},
+    response_model=ApiResponse[TokenResponse],
+    summary=(
+        "Change the password, or set a first one; other sessions end and this one gets new tokens"
+    ),
+    responses={
+        400: {"description": "Wrong or missing current password"},
+        **NOT_SIGNED_IN,
+        **INVALID,
+    },
 )
 async def change_password(
+    request: Request,
+    response: Response,
     body: ChangePasswordRequest,
     current_user: User = Depends(get_current_user_async),
     session: AsyncSession = Depends(get_async_session),
-) -> ApiResponse[None]:
-    await auth_service.change_password(
+) -> ApiResponse[TokenResponse]:
+    tokens = await auth_service.change_password(
         session, current_user, body.current_password, body.new_password
     )
-    return ApiResponse(message="Password changed successfully. Please sign in again.")
+    return ApiResponse(
+        data=deliver_tokens(request, response, tokens),
+        message="Password changed. Other devices have been signed out.",
+    )
 
 
 @router.post(
