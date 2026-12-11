@@ -176,11 +176,13 @@ tests/                    pytest on real Postgres; helpers in tests/conftest.py 
   (`setup_service`, under an advisory lock), the website's contact form (`contact_service`, sent by `email_service.send_contact_message`), the public leaderboard and map (`public_service`; the leaderboard
   shares `ward_health_service.list_ward_stats`), health probes (`health_service`, `app/api/health_routes.py`), offline sync (`sync_service`: each action
   goes through the online service, claimed in `synced_actions` in the same transaction), resolving an issue (`announce_resolution` in `issue_command_service`: points,
-  push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`).
+  push, SMS and bookmark alerts, the same for PATCH and the task route) and SLA hours (`sla_hours_for` in `app/constants/sla.py`; the same deadline in SQL is `issue_repository.sla_deadline`), and how an issue's type reads in a notification (`build_issue_type_label` in `app/utils/issue_type_label.py`).
 - **Database:** one engine, asyncpg (`app/core/database.py`). `AsyncSession` per request,
   `expire_on_commit=False`, load relationships with `selectinload`, never call blocking code inside
   `async def` (wrap it in `asyncio.to_thread`; argon2 and the storage and Google clients are
-  blocking). Code written for a sync `Session` (the outbox, notifications, rewards, the jobs, the
+  blocking). A request that has read the database and then waits on Gemini calls
+  `end_read_transaction(session)` first, so Postgres's idle-in-transaction timeout cannot end its
+  connection mid-call. Code written for a sync `Session` (the outbox, notifications, rewards, the jobs, the
   seed scripts) runs through `AsyncSession.run_sync` or `run_in_sync_session`; there is no sync
   engine and no `psycopg2`. Never copy such code into an async twin; move it to async when its
   domain is next changed.
