@@ -6,7 +6,6 @@ through ``session.run_sync`` against the same transaction's connection.
 """
 
 import asyncio
-import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -44,6 +43,7 @@ from app.repositories.custom_issue_type_repository import CustomIssueTypeReposit
 from app.repositories.issue_repository import IssueRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.issue_schemas import IssueCreate, IssueResponse, IssueUpdate
+from app.services.custom_issue_type_service import build_custom_type_slug
 from app.services.issue_query_service import to_issue_responses
 from app.services.location_service import find_nearest_ward
 from app.services.manual_assignment_service import ensure_assignable
@@ -204,7 +204,7 @@ async def _ensure_under_daily_limit(session: AsyncSession, reporter: User) -> No
 
 async def _remember_custom_type(session: AsyncSession, label: str, suggested_by: uuid.UUID) -> None:
     """Count a free-text "other" type, so admins can approve the common ones as real types."""
-    slug = re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+    slug = build_custom_type_slug(label)
     if slug:
         await CustomIssueTypeRepository(session).count_use(slug, label, suggested_by)
 
