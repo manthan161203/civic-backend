@@ -273,6 +273,8 @@ Markdown docs are named in UPPER-KEBAB-CASE (`docs/PRODUCTION-READINESS.md`, `RU
   backstop (`PersonalNumberFilter`), and Sentry gets breadcrumbs only from WARNING up. No
   `print()` (ruff T20).
 - Raise `CivicException` subclasses from `app/core/exceptions.py` instead of building errors in routes.
+  When a client must react to an error, pass `code=` (a constant, e.g. in `app/constants/auth.py`);
+  the global handler sends it as `errors[].code`.
 - Every new route has a typed response model, a `summary`, and its error codes in `responses=`.
 - Comments explain why, in plain full sentences, on their own line. No commented-out code.
 
